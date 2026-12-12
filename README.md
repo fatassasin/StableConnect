@@ -138,6 +138,8 @@ New-NetFirewallRule -DisplayName "StableConnect 遥控器" -Direction Inbound -P
 - **编译**：没有 Mac，所以每次把代码推到 GitHub，GitHub 的苹果电脑会自动编译出安装包（`.github/workflows/ios.yml`）。在仓库的 Actions 页面打开最新一次运行，下载 `StableConnect-ipa`，解压得到 `StableConnect.ipa`。
   更省事：在项目文件夹运行 `powershell -ExecutionPolicy Bypass -File .\tools\ios-build.ps1`，会显示编译进度条，成功后自动把 ipa 下载到 `publish\ios\StableConnect.ipa`（加 `-Start` 是手动开始一次新编译）。
 - **安装和续签**：用 AltStore。电脑上运行 AltServer（管理员身份），iPhone 里的 AltStore 安装 ipa。免费 Apple ID 签的 App 7 天过期，手机和电脑在同一个 Wi-Fi 时 AltStore 会在后台自动续签。
+  这台电脑自带的 Bonjour（3.0.0.10）一启动就崩溃，AltStore 因此找不到 AltServer。解决办法是 `tools/AltServerLauncher`：它先启动 iTunes 安装包里的新版 Bonjour（`mDNSResponderDLL.dll`），在 127.0.0.1:5354 上把旧版连接转过去，再启动 AltServer。部署在 `H:\H-Program\AltServer\StableConnect\`，由计划任务“StableConnect AltServer”在登录时以管理员身份运行，日志是旁边的 `launcher.log`。
+- **电脑端也能下载安装包**：网页遥控器里有“下载 iPhone 安装包”按钮（接口 `/api/ipa`），把电脑上 `publish\ios\StableConnect.ipa` 发到手机，再到 AltStore 里安装。
 - **第一次打开**：填电脑的 Tailscale 地址、端口 18765、令牌（在电脑的 `data\config.json` 里），点“测试连接”再保存。令牌存在 iPhone 钥匙串里。
 
 ## 项目结构

@@ -157,6 +157,17 @@ api.MapPost("/apps/{name}", (string name) =>
     return Ok($"已打开 {name}");
 });
 
+// 手机 App 的安装包：tools\ios-build.ps1 会把最新的 ipa 下载到项目的 publish\ios 里，
+// 手机用网页下载后交给 AltStore 安装
+api.MapGet("/ipa", () =>
+{
+    var ipa = FindIpa();
+    if (ipa == null)
+        return Results.NotFound(new { error = "电脑上还没有安装包，请先运行 tools\\ios-build.ps1 下载" });
+    Log($"下载安装包 {ipa.Name}（{ipa.Length / 1024 / 1024.0:F1} MB，{ipa.LastWriteTime:MM-dd HH:mm}）");
+    return Results.File(ipa.FullName, "application/octet-stream", "StableConnect.ipa");
+});
+
 // ── 4. 启动 ─────────────────────────────────────────────────────────────
 Console.WriteLine("StableConnect 遥控器已启动");
 Console.WriteLine($"  本机测试： http://127.0.0.1:{config.Port}");
@@ -173,3 +184,14 @@ app.Run();
 static IResult Ok(string message) => Results.Ok(new { ok = true, message });
 
 static void Log(string message) => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");
+
+// 从程序所在文件夹往上找 publish\ios\StableConnect.ipa（程序在项目里的 bin 下运行）
+static FileInfo? FindIpa()
+{
+    for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+    {
+        var file = new FileInfo(Path.Combine(dir.FullName, "publish", "ios", "StableConnect.ipa"));
+        if (file.Exists) return file;
+    }
+    return null;
+}

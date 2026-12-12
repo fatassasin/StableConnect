@@ -146,6 +146,13 @@
       <div class="grid" id="apps"></div>
     </section>
 
+    <section>
+      <h2>iPhone App</h2>
+      <div class="grid">
+        <button onclick="downloadIpa()">下载 iPhone 安装包</button>
+      </div>
+    </section>
+
     <div style="text-align:center"><button class="linkbtn" onclick="resetToken()">更换令牌</button></div>
   </div>
 </main>
@@ -267,6 +274,23 @@
   }
 
   let lastShotUrl;
+  // 安装包要带令牌才能下载，所以先用 fetch 拿到文件，再交给 Safari 保存到「文件」App 的「下载」里
+  async function downloadIpa() {
+    toast("正在下载…");
+    try {
+      const res = await api("GET", "/ipa", undefined, true);
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "StableConnect.ipa";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      toast("已下载，到 AltStore 里安装");
+    } catch (e) { toast(e.message, true); }
+  }
+
   async function shot(scale) {
     toast("截图中…");
     try {
