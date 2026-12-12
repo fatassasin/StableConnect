@@ -25,6 +25,7 @@ string configPath = Path.Combine(AppContext.BaseDirectory, "data", "config.json"
 var config = AppConfig.LoadOrCreate(configPath);
 // 上次看主屏时改过分辨率/缩放、没来得及改回来（比如遥控器被强行关掉）：先改回原样
 MainDisplay.Init(Path.GetDirectoryName(configPath)!, Log);
+DisplayTopology.Init(Path.GetDirectoryName(configPath)!, Log);
 
 IPAddress? tailscaleIp = await TailscaleNet.WaitForIpAsync(TimeSpan.FromSeconds(120));
 
@@ -174,7 +175,8 @@ api.MapGet("/ipa", () =>
 // /api/stream/offer?fps=60&mbps=12                       看电脑主屏（分辨率、缩放保持原样）
 // /api/stream/offer?fps=60&mbps=12&w=1920&h=1080&scale=150 看电脑主屏，临时换成 1920×1080、缩放 150%（停止后自动改回）
 // /api/stream/offer?fps=60&mbps=12&virtual=1&w=1179&h=2556 看虚拟屏幕（分辨率由手机定；scale 不填 = 自动）
-api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @virtual, int? w, int? h, int? scale) =>
+//   加 &solo=1：只用虚拟屏（看的时候暂时关掉其他显示器，所有窗口挪到虚拟屏幕上，停止后恢复）
+api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @virtual, int? w, int? h, int? scale, int? solo) =>
 {
     var body = await JsonSerializer.DeserializeAsync<Dictionary<string, string>>(req.Body);
     if (body == null || !body.TryGetValue("sdp", out var offer) || string.IsNullOrWhiteSpace(offer))
@@ -190,7 +192,8 @@ api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @
         Virtual: isVirtual,
         Width: width,
         Height: height,
-        Scale: Math.Clamp(scale ?? 0, 0, 500));
+        Scale: Math.Clamp(scale ?? 0, 0, 500),
+        Solo: isVirtual && solo == 1);
     try
     {
         var answer = await ScreenStream.StartAsync(offer, tailscaleIp, options, Log);
@@ -228,6 +231,7 @@ app.Lifetime.ApplicationStopping.Register(() =>
 {
     ScreenStream.StopAll();
     MainDisplay.RestoreNow(Log);
+    DisplayTopology.RestoreNow(Log);
     VirtualDisplay.TurnOffNow(Log);
 });
 

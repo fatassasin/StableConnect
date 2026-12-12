@@ -134,6 +134,9 @@ New-NetFirewallRule -DisplayName "StableConnect 遥控器" -Direction Inbound -P
   - 分辨率方案：本机（手机自己的分辨率）、720p / 900p / 1080p / 2K / 4K、16:10 几档，还能输入自定义宽高。方案按横屏写，竖屏时自动对调。
   - 方向：打开“跟随手机方向”，手机横过来电脑屏幕就变成横的分辨率，竖过来就变成竖的（真的改分辨率，不只是旋转画面）；关掉后可以手动选横屏 / 竖屏。
   - 换成表里已有的尺寸约 1 秒；第一次用某个新尺寸要等约 5 秒（电脑要重启虚拟屏幕驱动）。
+  - **只用虚拟屏**（默认开）：看的时候暂时关掉电脑的其他显示器，Windows 会把所有窗口都挪到虚拟屏幕上；停止看约 5 秒后恢复原来的显示器，窗口也会回去。
+    这段时间电脑前的显示器是黑的。切换不写进系统设置，万一遥控器崩了，重启电脑或按 Win+P 选“扩展”就能恢复；遥控器下次启动也会自动恢复（原样记在 `data\display-layout.json`）。
+    注意：用网易 UU 远程等软件连着电脑时，它们的虚拟显示器也会被暂时关掉。
   - 缩放（Windows 的 100% / 125% / 150%…，决定电脑上字和按钮有多大）：“自动”= Windows 推荐值。能选的最大档位由 Windows 按屏幕大小决定（比如手机竖屏大小的虚拟屏最多 175%）。
 - **电脑主屏**：直接看主显示器（网页版只能看主屏）。App 里可以临时改主屏的**分辨率**（从显示器支持的列表里选）和**缩放**；
   停止看画面约 5 秒后、或者关掉遥控器时，自动改回原样。分辨率用的是“临时切换”，电脑重启也会回到原来的；
@@ -155,7 +158,7 @@ New-NetFirewallRule -DisplayName "StableConnect 遥控器" -Direction Inbound -P
 
 **技术细节**：
 
-- 接口：`POST /api/stream/offer?fps=60&mbps=12[&virtual=1][&w=1920&h=1080][&scale=150]`，请求体 `{"sdp": "..."}`，返回电脑的 answer（不带 virtual 时 w/h/scale 是主屏的临时设置，不填 = 原样）；`POST /api/stream/stop` 停止；`GET /api/stream/info` 看虚拟屏幕驱动装没装、主屏现在 / 原来的分辨率和缩放、支持的分辨率。
+- 接口：`POST /api/stream/offer?fps=60&mbps=12[&virtual=1][&w=1920&h=1080][&scale=150][&solo=1]`，请求体 `{"sdp": "..."}`，返回电脑的 answer（不带 virtual 时 w/h/scale 是主屏的临时设置，不填 = 原样）；`POST /api/stream/stop` 停止；`GET /api/stream/info` 看虚拟屏幕驱动装没装、主屏现在 / 原来的分辨率和缩放、支持的分辨率。
 - 缩放用的是 Windows 设置页自己用的未公开接口（DisplayConfig 的 -3 / -4 类型，见 `DisplayScale.cs`），不需要管理员权限。
 - 操作和换分辨率走 WebRTC 数据通道（JSON 小消息，格式见 `InputInjector.cs` 开头的注释），和视频一样加密。设环境变量 `SC_DEBUG_INPUT=1` 会把收到的操作打印出来（排查用，平时别开：打的字也会显示出来）。
 - 视频的 UDP 端口只开在 Tailscale 地址上，防火墙规则“StableConnect 实时画面 (UDP)”只允许 100.64.0.0/10。

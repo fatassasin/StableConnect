@@ -111,6 +111,7 @@ class RemoteApi {
   /// virtualSize 不为空时看虚拟屏幕（电脑把它调成这个分辨率），否则看电脑主屏。
   /// mainSize：看主屏时临时换成的分辨率（null = 保持原样）。
   /// scale：Windows 缩放百分比（虚拟屏幕 0 = 自动；主屏 0 = 保持原样）。
+  /// solo：只用虚拟屏（看的时候暂时关掉电脑的其他显示器）。
   Future<String> streamOffer(
     String sdp, {
     int fps = 60,
@@ -118,6 +119,7 @@ class RemoteApi {
     (int, int)? virtualSize,
     (int, int)? mainSize,
     int scale = 0,
+    bool solo = false,
   }) async {
     final query = {'fps': '$fps', 'mbps': '$mbps'};
     if (virtualSize != null) {
@@ -126,6 +128,7 @@ class RemoteApi {
       query.addAll({'w': '${mainSize.$1}', 'h': '${mainSize.$2}'});
     }
     if (scale > 0) query['scale'] = '$scale';
+    if (solo && virtualSize != null) query['solo'] = '1';
     final res = await _send(
       () => _client.post(
         _uri(['stream', 'offer'], query),

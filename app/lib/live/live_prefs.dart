@@ -61,6 +61,7 @@ class LivePrefs {
     this.virtualScale = 0,
     this.mainSize,
     this.mainScale = 0,
+    this.virtualOnly = true,
   });
 
   /// true = 看虚拟屏幕（分辨率可调）；false = 看电脑主屏
@@ -87,6 +88,9 @@ class LivePrefs {
   /// 看电脑主屏时临时换成的缩放（百分比）。0 = 保持原样
   int mainScale;
 
+  /// 只用虚拟屏：看虚拟屏幕时暂时关掉电脑的其他显示器，所有窗口都挪到虚拟屏幕上
+  bool virtualOnly;
+
   static const _storage = FlutterSecureStorage();
   static const _key = 'live_prefs';
 
@@ -107,6 +111,7 @@ class LivePrefs {
         virtualScale: m['vscale'] as int? ?? 0,
         mainSize: m['msize'] is List ? ((m['msize'] as List)[0] as int, (m['msize'] as List)[1] as int) : null,
         mainScale: m['mscale'] as int? ?? 0,
+        virtualOnly: m['solo'] as bool? ?? true,
       );
     } catch (_) {
       return LivePrefs();
@@ -126,6 +131,7 @@ class LivePrefs {
           'vscale': virtualScale,
           if (mainSize != null) 'msize': [mainSize!.$1, mainSize!.$2],
           'mscale': mainScale,
+          'solo': virtualOnly,
         }),
       );
 

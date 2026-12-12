@@ -1,0 +1,206 @@
+﻿using System.Runtime.InteropServices;
+using System.Text.Json;
+
+namespace StableConnect.Remote;
+
+/// <summary>
+/// "只用虚拟屏"：看虚拟屏幕时，把电脑的其他显示器（主屏、副屏）暂时关掉，
+/// Windows 就会把所有窗口都挪到虚拟屏幕上；停止看之后恢复原来的显示器布局，窗口也会回去。
+///
+/// 安全设计：
+///   - 用 SetDisplayConfig 切换，但不写进系统设置（不带 SDC_SAVE_TO_DATABASE），
+///     所以万一遥控器崩了，重启电脑或按 Win+P 就能恢复；
+///   - 关之前把原来的布局记在 data\display-layout.json，恢复后删掉；
+///     遥控器下次启动发现这个文件还在（上次没来得及恢复），会先恢复。
+/// </summary>
+public static class DisplayTopology
+{
+    sealed record Saved(int Paths, string PathData, int Modes, string ModeData);
+
+    const int PathSize = 72, ModeSize = 64;
+
+    static readonly object Lock = new();
+    static Saved? saved;
+    static string? statePath;
+    static CancellationTokenSource? restoreTimer;
+
+    /// <summary>现在是不是"只用虚拟屏"</summary>
+    public static bool IsSolo => saved != null;
+
+    public static void Init(string dataDir, Action<string> log)
+    {
+        statePath = Path.Combine(dataDir, "display-layout.json");
+        try
+        {
+            if (!File.Exists(statePath)) return;
+            saved = JsonSerializer.Deserialize<Saved>(File.ReadAllText(statePath));
+            log("显示器：上次关掉的显示器还没恢复，现在恢复");
+            RestoreNow(log);
+        }
+        catch (Exception e) { log("显示器：恢复失败 " + e.Message); }
+    }
+
+    public enum SoloResult { Failed, AlreadyAlone, Switched }
+
+    /// <summary>
+    /// 只留 deviceName（\\.\DISPLAYn）这一块屏，其他显示器暂时关掉。
+    /// validateOnly = true 时只让 Windows 检查这个布局行不行，不真的切换（测试用）
+    /// </summary>
+    public static SoloResult Solo(string deviceName, Action<string> log, bool validateOnly = false)
+    {
+        CancelRestore();
+        lock (Lock)
+        {
+            if (!Query(out var paths, out int numPaths, out var modes, out int numModes)) return SoloResult.Failed;
+            int keep = -1;
+            for (int i = 0; i < numPaths; i++)
+                if (string.Equals(SourceName(paths, i), deviceName, StringComparison.OrdinalIgnoreCase)) keep = i;
+            if (keep < 0) { log("显示器：找不到虚拟屏幕"); return SoloResult.Failed; }
+            if (numPaths == 1) return SoloResult.AlreadyAlone;
+
+            bool firstTime = saved == null && !validateOnly;
+            if (firstTime)
+            {
+                saved = new Saved(numPaths, Convert.ToBase64String(paths, 0, numPaths * PathSize),
+                                  numModes, Convert.ToBase64String(modes, 0, numModes * ModeSize));
+                Persist();
+            }
+
+            // 只保留这一条"显卡输出 → 屏幕"的线路，它用到的两个模式（输出模式、屏幕模式）重新编号成 0 和 1
+            var path = paths.AsSpan(keep * PathSize, PathSize).ToArray();
+            uint srcIdx = BitConverter.ToUInt32(path, 12), tgtIdx = BitConverter.ToUInt32(path, 32);
+            var newModes = new List<byte>();
+            if (srcIdx < numModes)
+            {
+                var m = modes.AsSpan((int)srcIdx * ModeSize, ModeSize).ToArray();
+                BitConverter.GetBytes(0).CopyTo(m, 28); // 位置放到 (0,0)：它就是主屏
+                BitConverter.GetBytes(0).CopyTo(m, 32);
+                BitConverter.GetBytes(newModes.Count / ModeSize).CopyTo(path, 12);
+                newModes.AddRange(m);
+            }
+            if (tgtIdx < numModes)
+            {
+                BitConverter.GetBytes(newModes.Count / ModeSize).CopyTo(path, 32);
+                newModes.AddRange(modes.AsSpan((int)tgtIdx * ModeSize, ModeSize).ToArray());
+            }
+
+            int r = SetDisplayConfig(1, path, (uint)(newModes.Count / ModeSize), newModes.ToArray(),
+                                     (validateOnly ? SDC_VALIDATE : SDC_APPLY) | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES);
+            if (validateOnly)
+            {
+                log($"显示器：检查“只用虚拟屏”布局 → {(r == 0 ? "可行" : $"不行（{r}）")}（共 {numPaths} 块，留第 {keep + 1} 块）");
+                return r == 0 ? SoloResult.Switched : SoloResult.Failed;
+            }
+            if (r != 0)
+            {
+                log($"显示器：关其他显示器失败（{r}）");
+                if (firstTime) Forget();
+                return SoloResult.Failed;
+            }
+            log($"显示器：只用虚拟屏（暂时关掉其他 {numPaths - 1} 块显示器）");
+            return SoloResult.Switched;
+        }
+    }
+
+    /// <summary>过一会儿恢复（中途重连时不用来回切）</summary>
+    public static void ScheduleRestore(TimeSpan delay, Action<string> log)
+    {
+        if (saved == null) return;
+        var cts = new CancellationTokenSource();
+        Interlocked.Exchange(ref restoreTimer, cts)?.Cancel();
+        _ = Task.Run(async () =>
+        {
+            try { await Task.Delay(delay, cts.Token); } catch { return; }
+            lock (Lock)
+            {
+                if (cts.IsCancellationRequested || saved == null) return;
+                RestoreLocked(log);
+            }
+        });
+    }
+
+    public static void RestoreNow(Action<string> log)
+    {
+        CancelRestore();
+        lock (Lock) { if (saved != null) RestoreLocked(log); }
+    }
+
+    static void CancelRestore() => Interlocked.Exchange(ref restoreTimer, null)?.Cancel();
+
+    static void RestoreLocked(Action<string> log)
+    {
+        var s = saved!;
+        // 先按记下的原样恢复；不行（比如虚拟屏幕中途重启过，编号变了）就用系统设置里记着的布局
+        int r = SetDisplayConfig((uint)s.Paths, Convert.FromBase64String(s.PathData), (uint)s.Modes, Convert.FromBase64String(s.ModeData),
+                                 SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES);
+        if (r != 0) r = SetDisplayConfig(0, null, 0, null, SDC_APPLY | SDC_USE_DATABASE_CURRENT);
+        log(r == 0 ? "显示器：恢复原来的显示器" : $"显示器：恢复失败（{r}），可以按 Win+P 选“扩展”");
+        Forget();
+    }
+
+    static void Forget()
+    {
+        saved = null;
+        try { if (statePath != null) File.Delete(statePath); } catch { }
+    }
+
+    static void Persist()
+    {
+        try
+        {
+            if (statePath == null || saved == null) return;
+            Directory.CreateDirectory(Path.GetDirectoryName(statePath)!);
+            File.WriteAllText(statePath, JsonSerializer.Serialize(saved));
+        }
+        catch { }
+    }
+
+    static bool Query(out byte[] paths, out int numPaths, out byte[] modes, out int numModes)
+    {
+        paths = modes = [];
+        numPaths = numModes = 0;
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, out uint np, out uint nm) != 0) return false;
+            paths = new byte[np * PathSize];
+            modes = new byte[nm * ModeSize];
+            int r = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, ref np, paths, ref nm, modes, IntPtr.Zero);
+            if (r == 122) continue; // ERROR_INSUFFICIENT_BUFFER：刚好有屏幕变化，再来一次
+            if (r != 0) return false;
+            numPaths = (int)np;
+            numModes = (int)nm;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>第 i 条线路的输出源叫什么（\\.\DISPLAYn）</summary>
+    static string? SourceName(byte[] paths, int i)
+    {
+        var name = new SOURCE_NAME();
+        name.header.type = 1; // DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME
+        name.header.size = Marshal.SizeOf<SOURCE_NAME>();
+        name.header.adapterLow = BitConverter.ToUInt32(paths, i * PathSize);
+        name.header.adapterHigh = BitConverter.ToInt32(paths, i * PathSize + 4);
+        name.header.id = BitConverter.ToUInt32(paths, i * PathSize + 8);
+        return DisplayConfigGetDeviceInfo(ref name) == 0 ? name.gdiName : null;
+    }
+
+    const uint QDC_ONLY_ACTIVE_PATHS = 2;
+    const uint SDC_USE_DATABASE_CURRENT = 0xF, SDC_USE_SUPPLIED_DISPLAY_CONFIG = 0x20, SDC_VALIDATE = 0x40, SDC_APPLY = 0x80, SDC_ALLOW_CHANGES = 0x400;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct HEADER { public int type, size; public uint adapterLow; public int adapterHigh; public uint id; }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct SOURCE_NAME
+    {
+        public HEADER header;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string gdiName;
+    }
+
+    [DllImport("user32")] static extern int GetDisplayConfigBufferSizes(uint flags, out uint numPaths, out uint numModes);
+    [DllImport("user32")] static extern int QueryDisplayConfig(uint flags, ref uint numPaths, byte[] paths, ref uint numModes, byte[] modes, IntPtr topologyId);
+    [DllImport("user32")] static extern int SetDisplayConfig(uint numPaths, byte[]? paths, uint numModes, byte[]? modes, uint flags);
+    [DllImport("user32")] static extern int DisplayConfigGetDeviceInfo(ref SOURCE_NAME packet);
+}

@@ -30,6 +30,9 @@ class LiveScreen extends StatefulWidget {
   State<LiveScreen> createState() => _LiveScreenState();
 }
 
+/// 要电脑把屏幕调成的样子
+typedef _Display = ({int w, int h, int scale, bool solo});
+
 /// 画质档位：名字 → 码率（Mbps）
 const _qualities = {'流畅': 6, '标准': 12, '清晰': 20};
 
@@ -56,8 +59,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   int _screenW = 0, _screenH = 0;
   final _screenScale = ValueNotifier<ScreenScale>((current: 0, allowed: const []));
 
-  /// 上次告诉电脑的（宽, 高, 缩放）
-  (int, int, int)? _requested;
+  /// 上次告诉电脑的（宽, 高, 缩放, 只用虚拟屏）
+  _Display? _requested;
   final _orientationDebounce = Debouncer(const Duration(milliseconds: 600));
 
   /// 手机屏幕（物理像素）和方向。从 MediaQuery 读，这样电脑上的模拟器也能"假装"成手机
@@ -237,9 +240,10 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       final answer = await widget.api.streamOffer(
         offer!.sdp!,
         mbps: _qualities[_prefs.quality] ?? 12,
-        virtualSize: _useVirtual ? (want.$1, want.$2) : null,
-        mainSize: !_useVirtual && want.$1 > 0 ? (want.$1, want.$2) : null,
-        scale: want.$3,
+        virtualSize: _useVirtual ? (want.w, want.h) : null,
+        mainSize: !_useVirtual && want.w > 0 ? (want.w, want.h) : null,
+        scale: want.scale,
+        solo: want.solo,
       );
       if (pc != _pc) return;
       await pc.setRemoteDescription(RTCSessionDescription(answer, 'answer'));
@@ -303,14 +307,14 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     c.send(RTCDataChannelMessage(jsonEncode(message)));
   }
 
-  /// 现在要的（宽, 高, 缩放）。看主屏时宽高为 0 = 保持原样；缩放 0 = 自动 / 保持原样
-  (int, int, int) get _wantedDisplay {
+  /// 现在要的屏幕设置。看主屏时宽高为 0 = 保持原样；缩放 0 = 自动 / 保持原样
+  _Display get _wantedDisplay {
     if (_useVirtual) {
       final (w, h) = _targetSize;
-      return (w, h, _prefs.virtualScale);
+      return (w: w, h: h, scale: _prefs.virtualScale, solo: _prefs.virtualOnly);
     }
     final size = _prefs.mainSize ?? (0, 0);
-    return (size.$1, size.$2, _prefs.mainScale);
+    return (w: size.$1, h: size.$2, scale: _prefs.mainScale, solo: false);
   }
 
   /// 把现在要的分辨率和缩放告诉电脑（和上次一样就不发）
@@ -318,11 +322,13 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     if (!mounted || _pc == null) return;
     final want = _wantedDisplay;
     if (want == _requested) return;
-    final sizeChanged = _requested == null || want.$1 != _requested!.$1 || want.$2 != _requested!.$2;
+    final old = _requested;
     _requested = want;
-    _send({'t': 'res', 'w': want.$1, 'h': want.$2, 'scale': want.$3});
-    if (sizeChanged) {
-      setState(() => _serverStatus = want.$1 > 0 ? '正在切换到 ${want.$1}×${want.$2}…' : '正在恢复原来的分辨率…');
+    _send({'t': 'res', 'w': want.w, 'h': want.h, 'scale': want.scale, 'solo': want.solo});
+    if (old == null || want.w != old.w || want.h != old.h) {
+      setState(() => _serverStatus = want.w > 0 ? '正在切换到 ${want.w}×${want.h}…' : '正在恢复原来的分辨率…');
+    } else if (want.solo != old.solo) {
+      setState(() => _serverStatus = want.solo ? '正在关掉电脑的其他显示器…' : '正在恢复电脑的其他显示器…');
     }
   }
 

@@ -30,8 +30,9 @@ public static class ScreenStream
     /// <summary>
     /// Virtual=true 时看虚拟屏幕（Width×Height），否则看电脑主屏（Width/Height 为 0 = 保持原样）。
     /// Scale 是 Windows 缩放百分比：虚拟屏幕 0 = 自动（系统推荐值），主屏 0 = 保持原样。
+    /// Solo = 只用虚拟屏：看的时候暂时关掉其他显示器，所有窗口都会挪到虚拟屏幕上。
     /// </summary>
-    public sealed record Options(int Fps, int Mbps, bool Virtual, int Width, int Height, int Scale);
+    public sealed record Options(int Fps, int Mbps, bool Virtual, int Width, int Height, int Scale, bool Solo);
 
     static readonly object Gate = new();
     static Session? current;
@@ -90,7 +91,8 @@ public static class ScreenStream
         InputInjector? input;
         Process? ffmpeg;
         Task? pump;
-        (int W, int H, int Scale) wanted; // 手机最新要的分辨率和缩放
+        (int W, int H, int Scale, bool Solo) wanted; // 手机最新要的分辨率、缩放、要不要只用虚拟屏
+        bool soloApplied;
         VirtualDisplay.Screen? screen;    // 正在看的屏幕
         int started, closed;
 
@@ -99,7 +101,7 @@ public static class ScreenStream
             this.options = options;
             this.ffmpegPath = ffmpegPath;
             this.log = log;
-            wanted = (options.Width, options.Height, options.Scale);
+            wanted = (options.Width, options.Height, options.Scale, options.Solo);
 
             pc = new RTCPeerConnection(new RTCConfiguration
             {
@@ -159,9 +161,10 @@ public static class ScreenStream
                             int w = m.TryGetProperty("w", out var pw) ? pw.GetInt32() : wanted.W;
                             int h = m.TryGetProperty("h", out var ph) ? ph.GetInt32() : wanted.H;
                             int scale = m.TryGetProperty("scale", out var ps) ? ps.GetInt32() : wanted.Scale;
+                            bool solo = m.TryGetProperty("solo", out var po) ? po.GetBoolean() : wanted.Solo;
                             if (options.Virtual) (w, h) = VirtualDisplay.Normalize(w, h);
                             else if (w <= 0 || h <= 0) (w, h) = (0, 0);
-                            wanted = (w, h, Math.Max(0, scale));
+                            wanted = (w, h, Math.Max(0, scale), solo);
                         }
                         _ = Task.Run(() => RestartCaptureAsync(first: false));
                         return;
@@ -179,12 +182,13 @@ public static class ScreenStream
             try
             {
                 if (closed != 0) return;
-                (int W, int H, int Scale) target;
+                (int W, int H, int Scale, bool Solo) target;
                 lock (this) target = wanted;
                 var size = options.Virtual ? (target.W, target.H) : MainDisplay.Resolve(target.W, target.H);
+                bool soloSame = !options.Virtual || target.Solo == soloApplied;
 
                 // 只改缩放、分辨率没变：不用重启抓屏（画面尺寸不变，桌面内容会自己重新排版）
-                if (!first && screen != null && ffmpeg != null && screen.Width == size.Item1 && screen.Height == size.Item2)
+                if (!first && screen != null && ffmpeg != null && soloSame && screen.Width == size.Item1 && screen.Height == size.Item2)
                 {
                     if (options.Virtual) SetVirtualScale(screen, target.Scale);
                     else screen = MainDisplay.Apply(target.W, target.H, target.Scale, log);
@@ -199,6 +203,7 @@ public static class ScreenStream
                 if (options.Virtual)
                 {
                     screen = await VirtualDisplay.EnsureAsync(target.W, target.H, log);
+                    screen = await ApplySoloAsync(screen, target.Solo);
                     SetVirtualScale(screen, target.Scale);
                 }
                 else
@@ -230,6 +235,41 @@ public static class ScreenStream
             // scales：这块屏能选的缩放档位（Windows 按屏幕大小限制，比如手机形状的虚拟屏幕最多 175%）
             var info = DisplayScale.Get(s.DeviceName);
             Send(new { t = "screen", w = s.Width, h = s.Height, @virtual = options.Virtual, scale = info?.Current ?? 0, scales = info?.Allowed ?? [] });
+        }
+
+        /// <summary>
+        /// 只用虚拟屏：关掉 / 开回其他显示器。显示器一变，虚拟屏幕的位置和句柄也会变，所以重新找一次
+        /// </summary>
+        async Task<VirtualDisplay.Screen> ApplySoloAsync(VirtualDisplay.Screen s, bool solo)
+        {
+            bool changed;
+            if (solo)
+            {
+                var r = DisplayTopology.Solo(s.DeviceName, log);
+                changed = r == DisplayTopology.SoloResult.Switched;
+                if (r == DisplayTopology.SoloResult.Failed) Send(new { t = "error", msg = "没能关掉其他显示器，先照常看虚拟屏幕" });
+            }
+            else
+            {
+                changed = DisplayTopology.IsSolo;
+                DisplayTopology.RestoreNow(log);
+            }
+            soloApplied = solo && DisplayTopology.IsSolo;
+            if (!changed) return s;
+
+            // 等系统切换好（最多约 3 秒）：只用虚拟屏时它会被挪到 (0,0) 成为主屏
+            await Task.Delay(450);
+            for (int i = 0; i < 18; i++)
+            {
+                var now = VirtualDisplay.Find();
+                if (now != null && (!soloApplied || (now.X == 0 && now.Y == 0)))
+                {
+                    await Task.Delay(300);
+                    return VirtualDisplay.Find() ?? now;
+                }
+                await Task.Delay(150);
+            }
+            return VirtualDisplay.Find() ?? s;
         }
 
         /// <summary>虚拟屏幕的缩放：0 = 系统推荐值</summary>
@@ -399,7 +439,12 @@ public static class ScreenStream
             try { pc.close(); } catch { }
             lock (Gate) { if (current == this) current = null; }
             // 虚拟屏幕过半分钟再关：手机切到后台再回来、或者换画质重连时，不用重新开屏
-            if (options.Virtual) VirtualDisplay.ScheduleOff(TimeSpan.FromSeconds(30), log);
+            if (options.Virtual)
+            {
+                // 关掉的显示器 5 秒后开回来（这几秒内重连就接着用）；虚拟屏幕半分钟后再关
+                DisplayTopology.ScheduleRestore(TimeSpan.FromSeconds(5), log);
+                VirtualDisplay.ScheduleOff(TimeSpan.FromSeconds(30), log);
+            }
             // 主屏改过分辨率/缩放的话，过几秒改回原样（这几秒内重连就接着用，不来回切）
             else MainDisplay.ScheduleRestore(TimeSpan.FromSeconds(5), log);
         }

@@ -126,6 +126,13 @@ Future<void> showLiveSettings(
                   ),
                 ),
                 if (prefs.virtualScreen && virtualAvailable) ...[
+                  SwitchListTile(
+                    title: const Text('只用虚拟屏'),
+                    subtitle: const Text('看的时候暂时关掉电脑的其他显示器，所有窗口都会挪到虚拟屏幕上；'
+                        '停止看约 5 秒后恢复，窗口也会回去。这段时间电脑前的显示器是黑的。'),
+                    value: prefs.virtualOnly,
+                    onChanged: (v) => change(() => prefs.virtualOnly = v),
+                  ),
                   section('方向'),
                   SwitchListTile(
                     title: const Text('跟随手机方向'),

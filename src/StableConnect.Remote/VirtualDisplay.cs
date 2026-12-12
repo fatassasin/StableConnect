@@ -83,6 +83,7 @@ public static class VirtualDisplay
             try
             {
                 if (cts.IsCancellationRequested || Find() == null) return;
+                DisplayTopology.RestoreNow(log); // 先把其他显示器开回来，免得一块屏都不剩
                 log("虚拟屏幕：没人看了，关闭");
                 await RunHelperAsync("off");
             }
@@ -98,6 +99,7 @@ public static class VirtualDisplay
         try
         {
             if (!IsInstalled || Find() == null) return;
+            DisplayTopology.RestoreNow(log);
             log("虚拟屏幕：遥控器要退出了，关闭");
             RunHelperAsync("off").Wait(TimeSpan.FromSeconds(5));
         }
@@ -283,6 +285,12 @@ public static class VirtualDisplay
         dm.dmPelsHeight = h;
         dm.dmDisplayFrequency = 60;
         dm.dmDisplayOrientation = 0;
+        if (attached && DisplayTopology.IsSolo)
+        {
+            // "只用虚拟屏"时：只临时改这块屏，不写系统设置（写了会把关掉的显示器又开回来）
+            dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY | DM_DISPLAYORIENTATION;
+            return ChangeDisplaySettingsExW(device, ref dm, IntPtr.Zero, 0, IntPtr.Zero);
+        }
         dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY | DM_POSITION | DM_DISPLAYORIENTATION;
         int r = ChangeDisplaySettingsExW(device, ref dm, IntPtr.Zero, CDS_UPDATEREGISTRY | CDS_NORESET, IntPtr.Zero);
         if (r != 0) return r;
