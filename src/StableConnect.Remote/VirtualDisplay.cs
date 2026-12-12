@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Xml;
 
@@ -313,11 +313,11 @@ public static class VirtualDisplay
 
     // ── Win32 ───────────────────────────────────────────────────────────────
 
-    const int ENUM_CURRENT_SETTINGS = -1;
-    const int DM_POSITION = 0x20, DM_DISPLAYORIENTATION = 0x80, DM_PELSWIDTH = 0x80000, DM_PELSHEIGHT = 0x100000, DM_DISPLAYFREQUENCY = 0x400000;
-    const int CDS_UPDATEREGISTRY = 0x1, CDS_NORESET = 0x10000000;
+    internal const int ENUM_CURRENT_SETTINGS = -1;
+    internal const int DM_POSITION = 0x20, DM_DISPLAYORIENTATION = 0x80, DM_PELSWIDTH = 0x80000, DM_PELSHEIGHT = 0x100000, DM_DISPLAYFREQUENCY = 0x400000;
+    internal const int CDS_UPDATEREGISTRY = 0x1, CDS_NORESET = 0x10000000;
 
-    static DEVMODE NewDevMode() => new() { dmSize = (short)Marshal.SizeOf<DEVMODE>() };
+    internal static DEVMODE NewDevMode() => new() { dmSize = (short)Marshal.SizeOf<DEVMODE>() };
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct DISPLAY_DEVICE
@@ -331,7 +331,7 @@ public static class VirtualDisplay
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct DEVMODE
+    internal struct DEVMODE
     {
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
         public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
@@ -359,9 +359,9 @@ public static class VirtualDisplay
     delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdc, IntPtr rect, IntPtr data);
 
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern bool EnumDisplayDevicesW(string? device, int index, ref DISPLAY_DEVICE dd, int flags);
-    [DllImport("user32", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string device, int mode, ref DEVMODE dm);
-    [DllImport("user32", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsExW(string device, ref DEVMODE dm, IntPtr hwnd, int flags, IntPtr param);
-    [DllImport("user32", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsExW(string? device, IntPtr dm, IntPtr hwnd, int flags, IntPtr param);
+    [DllImport("user32", CharSet = CharSet.Unicode)] internal static extern bool EnumDisplaySettingsW(string device, int mode, ref DEVMODE dm);
+    [DllImport("user32", CharSet = CharSet.Unicode)] internal static extern int ChangeDisplaySettingsExW(string device, ref DEVMODE dm, IntPtr hwnd, int flags, IntPtr param);
+    [DllImport("user32", CharSet = CharSet.Unicode)] internal static extern int ChangeDisplaySettingsExW(string? device, IntPtr dm, IntPtr hwnd, int flags, IntPtr param);
     [DllImport("user32")] static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clip, MonitorEnumProc proc, IntPtr data);
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern bool GetMonitorInfoW(IntPtr hMonitor, ref MONITORINFOEX mi);
     [DllImport("user32")] static extern IntPtr MonitorFromPoint(POINT pt, int flags);

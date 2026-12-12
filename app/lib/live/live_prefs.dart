@@ -58,6 +58,9 @@ class LivePrefs {
     this.inputMode = InputMode.touch,
     this.quality = '标准',
     this.customs = const [],
+    this.virtualScale = 0,
+    this.mainSize,
+    this.mainScale = 0,
   });
 
   /// true = 看虚拟屏幕（分辨率可调）；false = 看电脑主屏
@@ -74,6 +77,15 @@ class LivePrefs {
 
   /// 用户输入过的自定义分辨率（最多记 5 个）
   List<Resolution> customs;
+
+  /// 虚拟屏幕的 Windows 缩放（百分比）。0 = 自动（Windows 推荐值）
+  int virtualScale;
+
+  /// 看电脑主屏时临时换成的分辨率（宽, 高）。null = 保持原样
+  (int, int)? mainSize;
+
+  /// 看电脑主屏时临时换成的缩放（百分比）。0 = 保持原样
+  int mainScale;
 
   static const _storage = FlutterSecureStorage();
   static const _key = 'live_prefs';
@@ -92,6 +104,9 @@ class LivePrefs {
         inputMode: m['input'] == 'mouse' ? InputMode.mouse : InputMode.touch,
         quality: m['quality'] as String? ?? '标准',
         customs: [for (final c in (m['customs'] as List? ?? [])) res(c as List)],
+        virtualScale: m['vscale'] as int? ?? 0,
+        mainSize: m['msize'] is List ? ((m['msize'] as List)[0] as int, (m['msize'] as List)[1] as int) : null,
+        mainScale: m['mscale'] as int? ?? 0,
       );
     } catch (_) {
       return LivePrefs();
@@ -108,6 +123,9 @@ class LivePrefs {
           'input': inputMode.name,
           'quality': quality,
           'customs': [for (final c in customs) [c.long, c.short]],
+          'vscale': virtualScale,
+          if (mainSize != null) 'msize': [mainSize!.$1, mainSize!.$2],
+          'mscale': mainScale,
         }),
       );
 

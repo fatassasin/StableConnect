@@ -134,7 +134,10 @@ New-NetFirewallRule -DisplayName "StableConnect 遥控器" -Direction Inbound -P
   - 分辨率方案：本机（手机自己的分辨率）、720p / 900p / 1080p / 2K / 4K、16:10 几档，还能输入自定义宽高。方案按横屏写，竖屏时自动对调。
   - 方向：打开“跟随手机方向”，手机横过来电脑屏幕就变成横的分辨率，竖过来就变成竖的（真的改分辨率，不只是旋转画面）；关掉后可以手动选横屏 / 竖屏。
   - 换成表里已有的尺寸约 1 秒；第一次用某个新尺寸要等约 5 秒（电脑要重启虚拟屏幕驱动）。
-- **电脑主屏**：直接看主显示器，分辨率不变（网页版只能看主屏）。
+  - 缩放（Windows 的 100% / 125% / 150%…，决定电脑上字和按钮有多大）：“自动”= Windows 推荐值。能选的最大档位由 Windows 按屏幕大小决定（比如手机竖屏大小的虚拟屏最多 175%）。
+- **电脑主屏**：直接看主显示器（网页版只能看主屏）。App 里可以临时改主屏的**分辨率**（从显示器支持的列表里选）和**缩放**；
+  停止看画面约 5 秒后、或者关掉遥控器时，自动改回原样。分辨率用的是“临时切换”，电脑重启也会回到原来的；
+  缩放改了 Windows 会记住，所以改之前遥控器把原样记在 `data\main-display.json`，万一遥控器被强行关掉，下次启动时先恢复。
 
 **操作方式**（工具栏的手指 / 鼠标按钮切换）：
 
@@ -152,11 +155,22 @@ New-NetFirewallRule -DisplayName "StableConnect 遥控器" -Direction Inbound -P
 
 **技术细节**：
 
-- 接口：`POST /api/stream/offer?fps=60&mbps=12[&virtual=1&w=1920&h=1080]`，请求体 `{"sdp": "..."}`，返回电脑的 answer；`POST /api/stream/stop` 停止；`GET /api/stream/info` 看虚拟屏幕驱动装了没有。
+- 接口：`POST /api/stream/offer?fps=60&mbps=12[&virtual=1][&w=1920&h=1080][&scale=150]`，请求体 `{"sdp": "..."}`，返回电脑的 answer（不带 virtual 时 w/h/scale 是主屏的临时设置，不填 = 原样）；`POST /api/stream/stop` 停止；`GET /api/stream/info` 看虚拟屏幕驱动装没装、主屏现在 / 原来的分辨率和缩放、支持的分辨率。
+- 缩放用的是 Windows 设置页自己用的未公开接口（DisplayConfig 的 -3 / -4 类型，见 `DisplayScale.cs`），不需要管理员权限。
 - 操作和换分辨率走 WebRTC 数据通道（JSON 小消息，格式见 `InputInjector.cs` 开头的注释），和视频一样加密。设环境变量 `SC_DEBUG_INPUT=1` 会把收到的操作打印出来（排查用，平时别开：打的字也会显示出来）。
 - 视频的 UDP 端口只开在 Tailscale 地址上，防火墙规则“StableConnect 实时画面 (UDP)”只允许 100.64.0.0/10。
 - 同一时间只能一个人看；手机断开约 15 秒后电脑自动停止抓屏；遥控器退出时会关掉虚拟屏幕。
 - 开发时可以在电脑上测试手机端代码：`flutter run -d windows -t tool/live_preview.dart --dart-define=TOKEN=...`
+
+## 电脑上的手机模拟器（开发用）
+
+在 `app` 目录运行 `flutter run -d windows -t tool/simulator.dart`：在电脑上跑真正的 App，但让它以为自己在
+iPhone 16 Pro / iPad Pro 13" / iPad Pro 11" / 另一台电脑的窗口里（屏幕大小、像素密度、刘海安全区、横竖屏、软键盘都模拟出来），改界面后按 `r` 热重载马上看到效果。
+
+- 鼠标在手机屏幕上会变成手指：拖动 = 一指，Ctrl + 拖 = 两指张合，Shift + 拖 = 两指一起滑，滚轮照常滚。
+- App 锁定方向时，模拟的 iPhone 会跟着转；iPad 和真机一样不听锁定（支持分屏的 iPad App 锁不住方向）。
+- 输入框获得焦点时弹出一块假键盘（只占位置），打字用电脑键盘。
+- 第一次打开时，如果 App 里还没填令牌，会自动从本机遥控器的 `data\config.json` 读（只在本机内部传，不显示）。
 
 ## 已知限制
 

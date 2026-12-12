@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -23,6 +23,8 @@ Native.SetProcessDpiAwarenessContext(Native.DPI_AWARENESS_CONTEXT_PER_MONITOR_AW
 
 string configPath = Path.Combine(AppContext.BaseDirectory, "data", "config.json");
 var config = AppConfig.LoadOrCreate(configPath);
+// 上次看主屏时改过分辨率/缩放、没来得及改回来（比如遥控器被强行关掉）：先改回原样
+MainDisplay.Init(Path.GetDirectoryName(configPath)!, Log);
 
 IPAddress? tailscaleIp = await TailscaleNet.WaitForIpAsync(TimeSpan.FromSeconds(120));
 
@@ -169,21 +171,26 @@ api.MapGet("/ipa", () =>
 });
 
 // 实时看屏幕（WebRTC）。请求体 {"sdp": "..."}（手机生成的 offer），返回 {"type":"answer","sdp":"..."}
-// /api/stream/offer?fps=60&mbps=12                       看电脑主屏
-// /api/stream/offer?fps=60&mbps=12&virtual=1&w=1179&h=2556 看虚拟屏幕（分辨率由手机定）
-api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @virtual, int? w, int? h) =>
+// /api/stream/offer?fps=60&mbps=12                       看电脑主屏（分辨率、缩放保持原样）
+// /api/stream/offer?fps=60&mbps=12&w=1920&h=1080&scale=150 看电脑主屏，临时换成 1920×1080、缩放 150%（停止后自动改回）
+// /api/stream/offer?fps=60&mbps=12&virtual=1&w=1179&h=2556 看虚拟屏幕（分辨率由手机定；scale 不填 = 自动）
+api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @virtual, int? w, int? h, int? scale) =>
 {
     var body = await JsonSerializer.DeserializeAsync<Dictionary<string, string>>(req.Body);
     if (body == null || !body.TryGetValue("sdp", out var offer) || string.IsNullOrWhiteSpace(offer))
         return Results.BadRequest(new { error = "缺少 sdp" });
 
-    var (width, height) = VirtualDisplay.Normalize(w ?? 1920, h ?? 1080);
+    bool isVirtual = @virtual == 1;
+    var (width, height) = isVirtual
+        ? VirtualDisplay.Normalize(w ?? 1920, h ?? 1080)
+        : (w is > 0 && h is > 0 ? (w.Value, h.Value) : (0, 0));
     var options = new ScreenStream.Options(
         Fps: Math.Clamp(fps ?? 60, 5, 60),
         Mbps: Math.Clamp(mbps ?? 12, 1, 50),
-        Virtual: @virtual == 1,
+        Virtual: isVirtual,
         Width: width,
-        Height: height);
+        Height: height,
+        Scale: Math.Clamp(scale ?? 0, 0, 500));
     try
     {
         var answer = await ScreenStream.StartAsync(offer, tailscaleIp, options, Log);
@@ -195,8 +202,13 @@ api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @
     }
 });
 
-// 虚拟屏幕驱动装了没有（手机据此决定显示哪些选项）
-api.MapGet("/stream/info", () => Results.Ok(new { virtualDisplay = VirtualDisplay.IsInstalled }));
+// 手机据此决定显示哪些选项：虚拟屏幕驱动装了没有、能选的缩放、主屏现在/原来的分辨率和缩放、主屏支持的分辨率
+api.MapGet("/stream/info", () => Results.Ok(new
+{
+    virtualDisplay = VirtualDisplay.IsInstalled,
+    virtualScales = new[] { 100, 125, 150, 175, 200, 225, 250, 300 },
+    main = MainDisplay.Info(),
+}));
 
 api.MapPost("/stream/stop", () => { ScreenStream.StopAll(); return Ok("已停止"); });
 
@@ -211,10 +223,11 @@ Console.WriteLine($"  访问令牌在配置文件里：{configPath}");
 Console.WriteLine("关闭这个窗口即可停止。");
 Console.WriteLine();
 
-// 遥控器关闭时：停止看屏幕，关掉虚拟屏幕（不留一块多余的屏）
+// 遥控器关闭时：停止看屏幕，关掉虚拟屏幕（不留一块多余的屏），主屏改回原样
 app.Lifetime.ApplicationStopping.Register(() =>
 {
     ScreenStream.StopAll();
+    MainDisplay.RestoreNow(Log);
     VirtualDisplay.TurnOffNow(Log);
 });
 

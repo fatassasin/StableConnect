@@ -12,6 +12,7 @@ import '../api.dart';
 import '../live/input_layers.dart';
 import '../live/live_prefs.dart';
 import '../live/live_settings_sheet.dart';
+import '../platform/device_shell.dart';
 
 /// 实时看电脑屏幕并操作（WebRTC）。
 ///
@@ -48,26 +49,34 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   double? _lastTimestamp;
 
   LivePrefs _prefs = LivePrefs();
-  bool _virtualAvailable = false;
+  StreamInfo? _info;
   bool _ready = false;
 
-  /// 电脑那边正在被看的屏幕大小（像素）
+  /// 电脑那边正在被看的屏幕大小（像素）和缩放
   int _screenW = 0, _screenH = 0;
-  (int, int)? _requestedSize;
+  final _screenScale = ValueNotifier<ScreenScale>((current: 0, allowed: const []));
+
+  /// 上次告诉电脑的（宽, 高, 缩放）
+  (int, int, int)? _requested;
   final _orientationDebounce = Debouncer(const Duration(milliseconds: 600));
+
+  /// 手机屏幕（物理像素）和方向。从 MediaQuery 读，这样电脑上的模拟器也能"假装"成手机
+  Size _phonePhysical = Size.zero;
+  bool? _lastPortrait;
 
   // 鼠标模式下手机本地的放大和平移（只影响手机上怎么显示）
   double _zoom = 1;
   Offset _pan = Offset.zero;
   Size _area = Size.zero;
 
+  bool get _virtualAvailable => _info?.virtualDisplay ?? false;
   bool get _useVirtual => _prefs.virtualScreen && _virtualAvailable;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    DeviceShell.setImmersive(true);
     // 看画面时手机不会自动锁屏；离开这个页面就恢复
     WakelockPlus.enable();
     _renderer.onResize = () {
@@ -80,9 +89,9 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     await _renderer.initialize();
     _prefs = await LivePrefs.load();
     try {
-      _virtualAvailable = await widget.api.virtualDisplayAvailable();
+      _info = await widget.api.streamInfo();
     } catch (_) {
-      _virtualAvailable = false; // 老版本的电脑端没有这个接口
+      _info = null; // 老版本的电脑端没有这个接口
     }
     if (!mounted) return;
     setState(() => _ready = true);
@@ -94,8 +103,9 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _orientationDebounce.cancel();
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    SystemChrome.setPreferredOrientations([]);
+    DeviceShell.setImmersive(false);
+    DeviceShell.setPreferredOrientations([]);
+    _screenScale.dispose();
     WakelockPlus.disable();
     _disconnect();
     _renderer.dispose();
@@ -112,20 +122,20 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     }
   }
 
-  /// 手机转动了（屏幕尺寸变了）
-  @override
-  void didChangeMetrics() {
-    if (_useVirtual && _prefs.followPhone) _orientationDebounce(_sendResolution);
-  }
-
   // ── 手机屏幕信息 ───────────────────────────────────────────────────────
 
-  Size get _phonePhysical => WidgetsBinding.instance.platformDispatcher.views.first.physicalSize;
-
-  bool get _phoneIsPortrait {
-    final s = _phonePhysical;
-    return s.height >= s.width;
+  /// 每次重建时调用：记下手机屏幕大小；手机转动了就（稍等转完）告诉电脑新的分辨率
+  void _trackPhone(BuildContext context) {
+    final mq = MediaQuery.of(context);
+    _phonePhysical = mq.size * mq.devicePixelRatio;
+    final portrait = mq.orientation == Orientation.portrait;
+    if (_lastPortrait != null && _lastPortrait != portrait && _useVirtual && _prefs.followPhone) {
+      _orientationDebounce(_sendDisplay);
+    }
+    _lastPortrait = portrait;
   }
+
+  bool get _phoneIsPortrait => _phonePhysical.height >= _phonePhysical.width;
 
   Resolution get _phoneResolution {
     final s = _phonePhysical;
@@ -137,15 +147,15 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   /// 跟随手机方向时手机可以随便转；手动选方向时，把手机界面固定在那个方向，画面正好铺满
   void _applyOrientationLock() {
     if (!_useVirtual || _prefs.followPhone) {
-      SystemChrome.setPreferredOrientations([
+      DeviceShell.setPreferredOrientations([
         DeviceOrientation.portraitUp,
         DeviceOrientation.landscapeLeft,
         DeviceOrientation.landscapeRight,
       ]);
     } else if (_prefs.portrait) {
-      SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+      DeviceShell.setPreferredOrientations([DeviceOrientation.portraitUp]);
     } else {
-      SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+      DeviceShell.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
     }
   }
 
@@ -222,12 +232,14 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       await gathered.future.timeout(const Duration(seconds: 2), onTimeout: () {});
       final offer = await pc.getLocalDescription();
 
-      final size = _useVirtual ? _targetSize : null;
-      _requestedSize = size;
+      final want = _wantedDisplay;
+      _requested = want;
       final answer = await widget.api.streamOffer(
         offer!.sdp!,
         mbps: _qualities[_prefs.quality] ?? 12,
-        virtualSize: size,
+        virtualSize: _useVirtual ? (want.$1, want.$2) : null,
+        mainSize: !_useVirtual && want.$1 > 0 ? (want.$1, want.$2) : null,
+        scale: want.$3,
       );
       if (pc != _pc) return;
       await pc.setRemoteDescription(RTCSessionDescription(answer, 'answer'));
@@ -266,6 +278,10 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
           case 'screen':
             _screenW = (m['w'] as num).toInt();
             _screenH = (m['h'] as num).toInt();
+            _screenScale.value = (
+              current: (m['scale'] as num?)?.toInt() ?? 0,
+              allowed: [for (final v in (m['scales'] as List? ?? [])) (v as num).toInt()],
+            );
             _serverStatus = null;
           case 'status':
             _serverStatus = m['msg'] as String?;
@@ -287,14 +303,27 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     c.send(RTCDataChannelMessage(jsonEncode(message)));
   }
 
-  /// 把现在要的分辨率告诉电脑（和上次一样就不发）
-  void _sendResolution() {
-    if (!_useVirtual || !mounted) return;
-    final size = _targetSize;
-    if (size == _requestedSize) return;
-    _requestedSize = size;
-    _send({'t': 'res', 'w': size.$1, 'h': size.$2});
-    setState(() => _serverStatus = '正在切换到 ${size.$1}×${size.$2}…');
+  /// 现在要的（宽, 高, 缩放）。看主屏时宽高为 0 = 保持原样；缩放 0 = 自动 / 保持原样
+  (int, int, int) get _wantedDisplay {
+    if (_useVirtual) {
+      final (w, h) = _targetSize;
+      return (w, h, _prefs.virtualScale);
+    }
+    final size = _prefs.mainSize ?? (0, 0);
+    return (size.$1, size.$2, _prefs.mainScale);
+  }
+
+  /// 把现在要的分辨率和缩放告诉电脑（和上次一样就不发）
+  void _sendDisplay() {
+    if (!mounted || _pc == null) return;
+    final want = _wantedDisplay;
+    if (want == _requested) return;
+    final sizeChanged = _requested == null || want.$1 != _requested!.$1 || want.$2 != _requested!.$2;
+    _requested = want;
+    _send({'t': 'res', 'w': want.$1, 'h': want.$2, 'scale': want.$3});
+    if (sizeChanged) {
+      setState(() => _serverStatus = want.$1 > 0 ? '正在切换到 ${want.$1}×${want.$2}…' : '正在恢复原来的分辨率…');
+    }
   }
 
   Future<void> _updateStats() async {
@@ -338,6 +367,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       phone: _phoneResolution,
       phoneIsPortrait: _phoneIsPortrait,
       virtualAvailable: _virtualAvailable,
+      info: _info,
+      screenScale: _screenScale,
       onChanged: ({bool reconnect = false}) {
         _prefs.save();
         _applyOrientationLock();
@@ -348,7 +379,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
           _connect();
         } else {
           // 手动改方向时手机界面也会跟着转，等它转完再发
-          _orientationDebounce(_sendResolution);
+          _orientationDebounce(_sendDisplay);
         }
       },
     );
@@ -396,6 +427,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    _trackPhone(context);
     final waiting = _error ?? (_status.isNotEmpty ? _status : _serverStatus) ??
         (_connected && _renderer.videoWidth == 0 ? '正在准备画面…' : null);
     return Scaffold(

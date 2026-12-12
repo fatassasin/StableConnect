@@ -1,17 +1,26 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../api.dart';
 import 'live_prefs.dart';
+
+/// 正在看的那块屏幕现在的缩放，以及 Windows 允许选的档位（电脑连上后告诉我们）
+typedef ScreenScale = ({int current, List<int> allowed});
 
 /// 实时画面的设置面板（从底部弹出）。每改一项就立刻通知外面生效。
 ///
 /// [phone] 是手机自己的分辨率（物理像素），会作为"本机"方案放在第一个。
+/// [info] 是电脑端的屏幕信息（主屏能选的分辨率、缩放）；老版本电脑端没有，为 null。
+/// [screenScale] 是正在看的屏幕的缩放，会随电脑的通知更新。
 Future<void> showLiveSettings(
   BuildContext context, {
   required LivePrefs prefs,
   required Resolution phone,
   required bool phoneIsPortrait,
   required bool virtualAvailable,
+  StreamInfo? info,
+  ValueListenable<ScreenScale>? screenScale,
   required void Function({bool reconnect}) onChanged,
 }) {
   return showModalBottomSheet<void>(
@@ -37,6 +46,48 @@ Future<void> showLiveSettings(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
               child: Text(title, style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.primary)),
             );
+        Widget hint(String text) => Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+              child: Text(text, style: theme.textTheme.bodySmall),
+            );
+        Widget chips(List<Widget> children) => Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Wrap(spacing: 8, runSpacing: 4, children: children),
+            );
+        final useVirtual = prefs.virtualScreen && virtualAvailable;
+        final main = info?.main;
+
+        /// 缩放档位：电脑告诉过我们这块屏真正能选的，就用那个
+        Widget scaleChips({
+          required List<int> fallback,
+          required String zeroLabel,
+          required int selected,
+          required void Function(int) onSelect,
+          int? skip,
+        }) {
+          Widget build(ScreenScale? live) {
+            final allowed = live != null && live.allowed.isNotEmpty ? live.allowed : fallback;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                chips([
+                  ChoiceChip(
+                    label: Text(zeroLabel),
+                    selected: selected == 0,
+                    onSelected: (_) => onSelect(0),
+                  ),
+                  for (final v in allowed)
+                    if (v != skip) ChoiceChip(label: Text('$v%'), selected: selected == v, onSelected: (_) => onSelect(v)),
+                ]),
+                if (live != null && live.current > 0) hint('现在电脑上是 ${live.current}%。'),
+              ],
+            );
+          }
+
+          return screenScale == null
+              ? build(null)
+              : ValueListenableBuilder<ScreenScale>(valueListenable: screenScale, builder: (_, v, _) => build(v));
+        }
 
         return SafeArea(
           child: SingleChildScrollView(
@@ -68,7 +119,9 @@ Future<void> showLiveSettings(
                         ? '电脑上还没装虚拟屏幕驱动，只能看主屏。'
                         : prefs.virtualScreen
                             ? '电脑会多出一块专门给手机用的屏幕，分辨率按下面的设置来；不看时自动关掉。'
-                            : '直接看电脑现在的主屏，分辨率不变。',
+                            : main != null
+                                ? '直接看电脑的主屏。分辨率和缩放可以在下面临时改。'
+                                : '直接看电脑现在的主屏，分辨率不变。',
                     style: theme.textTheme.bodySmall,
                   ),
                 ),
@@ -125,13 +178,42 @@ Future<void> showLiveSettings(
                       ],
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
-                    child: Text(
-                      '方案按横屏写（长×短），竖屏时自动对调。第一次用某个新尺寸要等几秒（电脑要重启虚拟屏幕）。',
-                      style: theme.textTheme.bodySmall,
-                    ),
+                  hint('方案按横屏写（长×短），竖屏时自动对调。第一次用某个新尺寸要等几秒（电脑要重启虚拟屏幕）。'),
+                  section('缩放（电脑上文字和按钮的大小）'),
+                  scaleChips(
+                    fallback: info?.virtualScales ?? const [100, 125, 150, 175, 200],
+                    zeroLabel: '自动',
+                    selected: prefs.virtualScale,
+                    onSelect: (v) => change(() => prefs.virtualScale = v),
                   ),
+                  hint('数字越大，字和按钮越大，手机上更好点。"自动" = Windows 推荐的大小。'
+                      '能选的最大档位由 Windows 按屏幕大小决定。'),
+                ],
+                if (!useVirtual && main != null) ...[
+                  section('主屏分辨率'),
+                  chips([
+                    ChoiceChip(
+                      label: Text('原样 ${main.originalWidth}×${main.originalHeight}'),
+                      selected: prefs.mainSize == null,
+                      onSelected: (_) => change(() => prefs.mainSize = null),
+                    ),
+                    for (final m in main.modes)
+                      if (m != (main.originalWidth, main.originalHeight))
+                        ChoiceChip(
+                          label: Text('${m.$1}×${m.$2}'),
+                          selected: prefs.mainSize == m,
+                          onSelected: (_) => change(() => prefs.mainSize = m),
+                        ),
+                  ]),
+                  section('主屏缩放'),
+                  scaleChips(
+                    fallback: main.scales,
+                    zeroLabel: '原样 ${main.originalScale}%',
+                    skip: main.originalScale,
+                    selected: prefs.mainScale,
+                    onSelect: (v) => change(() => prefs.mainScale = v),
+                  ),
+                  hint('只是临时改：停止看画面几秒后、或者关掉电脑上的遥控器时，会自动改回原样。'),
                 ],
                 section('操作方式'),
                 Padding(

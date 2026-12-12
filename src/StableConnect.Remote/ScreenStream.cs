@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -27,8 +27,11 @@ namespace StableConnect.Remote;
 /// </summary>
 public static class ScreenStream
 {
-    /// <summary>Virtual=true 时看虚拟屏幕（Width×Height），否则看电脑主屏</summary>
-    public sealed record Options(int Fps, int Mbps, bool Virtual, int Width, int Height);
+    /// <summary>
+    /// Virtual=true 时看虚拟屏幕（Width×Height），否则看电脑主屏（Width/Height 为 0 = 保持原样）。
+    /// Scale 是 Windows 缩放百分比：虚拟屏幕 0 = 自动（系统推荐值），主屏 0 = 保持原样。
+    /// </summary>
+    public sealed record Options(int Fps, int Mbps, bool Virtual, int Width, int Height, int Scale);
 
     static readonly object Gate = new();
     static Session? current;
@@ -87,7 +90,7 @@ public static class ScreenStream
         InputInjector? input;
         Process? ffmpeg;
         Task? pump;
-        (int W, int H) wanted;            // 手机最新要的分辨率
+        (int W, int H, int Scale) wanted; // 手机最新要的分辨率和缩放
         VirtualDisplay.Screen? screen;    // 正在看的屏幕
         int started, closed;
 
@@ -96,7 +99,7 @@ public static class ScreenStream
             this.options = options;
             this.ffmpegPath = ffmpegPath;
             this.log = log;
-            wanted = (options.Width, options.Height);
+            wanted = (options.Width, options.Height, options.Scale);
 
             pc = new RTCPeerConnection(new RTCConfiguration
             {
@@ -151,8 +154,15 @@ public static class ScreenStream
                     var m = doc.RootElement;
                     if (m.GetProperty("t").GetString() == "res")
                     {
-                        if (!options.Virtual) { Send(new { t = "error", msg = "看电脑主屏时不能改分辨率" }); return; }
-                        lock (this) wanted = VirtualDisplay.Normalize(m.GetProperty("w").GetInt32(), m.GetProperty("h").GetInt32());
+                        lock (this)
+                        {
+                            int w = m.TryGetProperty("w", out var pw) ? pw.GetInt32() : wanted.W;
+                            int h = m.TryGetProperty("h", out var ph) ? ph.GetInt32() : wanted.H;
+                            int scale = m.TryGetProperty("scale", out var ps) ? ps.GetInt32() : wanted.Scale;
+                            if (options.Virtual) (w, h) = VirtualDisplay.Normalize(w, h);
+                            else if (w <= 0 || h <= 0) (w, h) = (0, 0);
+                            wanted = (w, h, Math.Max(0, scale));
+                        }
                         _ = Task.Run(() => RestartCaptureAsync(first: false));
                         return;
                     }
@@ -169,17 +179,33 @@ public static class ScreenStream
             try
             {
                 if (closed != 0) return;
-                (int W, int H) target;
+                (int W, int H, int Scale) target;
                 lock (this) target = wanted;
-                if (!first && screen != null && screen.Width == target.W && screen.Height == target.H && ffmpeg != null) return;
+                var size = options.Virtual ? (target.W, target.H) : MainDisplay.Resolve(target.W, target.H);
 
-                Send(new { t = "status", msg = options.Virtual ? $"正在准备 {target.W}×{target.H} 的屏幕…" : "正在准备画面…" });
+                // 只改缩放、分辨率没变：不用重启抓屏（画面尺寸不变，桌面内容会自己重新排版）
+                if (!first && screen != null && ffmpeg != null && screen.Width == size.Item1 && screen.Height == size.Item2)
+                {
+                    if (options.Virtual) SetVirtualScale(screen, target.Scale);
+                    else screen = MainDisplay.Apply(target.W, target.H, target.Scale, log);
+                    SendScreenInfo();
+                    return;
+                }
+
+                Send(new { t = "status", msg = $"正在准备 {size.Item1}×{size.Item2} 的{(options.Virtual ? "虚拟屏幕" : "主屏")}…" });
                 await StopFfmpegAsync();
                 if (closed != 0) return;
 
-                screen = options.Virtual
-                    ? await VirtualDisplay.EnsureAsync(target.W, target.H, log)
-                    : VirtualDisplay.PrimaryScreen();
+                if (options.Virtual)
+                {
+                    screen = await VirtualDisplay.EnsureAsync(target.W, target.H, log);
+                    SetVirtualScale(screen, target.Scale);
+                }
+                else
+                {
+                    screen = MainDisplay.Apply(target.W, target.H, target.Scale, log);
+                    await Task.Delay(500); // 刚换完分辨率，等显卡切好再开始抓
+                }
                 if (closed != 0) return;
 
                 if (input == null) input = new InputInjector(screen, log);
@@ -200,7 +226,21 @@ public static class ScreenStream
         void SendScreenInfo()
         {
             var s = screen;
-            if (s != null) Send(new { t = "screen", w = s.Width, h = s.Height, @virtual = options.Virtual });
+            if (s == null) return;
+            // scales：这块屏能选的缩放档位（Windows 按屏幕大小限制，比如手机形状的虚拟屏幕最多 175%）
+            var info = DisplayScale.Get(s.DeviceName);
+            Send(new { t = "screen", w = s.Width, h = s.Height, @virtual = options.Virtual, scale = info?.Current ?? 0, scales = info?.Allowed ?? [] });
+        }
+
+        /// <summary>虚拟屏幕的缩放：0 = 系统推荐值</summary>
+        void SetVirtualScale(VirtualDisplay.Screen s, int scale)
+        {
+            var info = DisplayScale.Get(s.DeviceName);
+            if (info == null) return;
+            int target = scale > 0 ? scale : info.Recommended;
+            if (info.Current == target) return;
+            var done = DisplayScale.Set(s.DeviceName, target);
+            log(done != null ? $"虚拟屏幕：缩放 {done}%" : "虚拟屏幕：改缩放失败");
         }
 
         void Send(object message)
@@ -360,6 +400,8 @@ public static class ScreenStream
             lock (Gate) { if (current == this) current = null; }
             // 虚拟屏幕过半分钟再关：手机切到后台再回来、或者换画质重连时，不用重新开屏
             if (options.Virtual) VirtualDisplay.ScheduleOff(TimeSpan.FromSeconds(30), log);
+            // 主屏改过分辨率/缩放的话，过几秒改回原样（这几秒内重连就接着用，不来回切）
+            else MainDisplay.ScheduleRestore(TimeSpan.FromSeconds(5), log);
         }
     }
 }

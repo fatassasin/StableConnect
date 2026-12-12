@@ -109,11 +109,23 @@ class RemoteApi {
 
   /// 实时画面：把手机生成的 WebRTC offer 发给电脑，返回电脑的 answer（SDP 文本）。
   /// virtualSize 不为空时看虚拟屏幕（电脑把它调成这个分辨率），否则看电脑主屏。
-  Future<String> streamOffer(String sdp, {int fps = 60, int mbps = 12, (int, int)? virtualSize}) async {
+  /// mainSize：看主屏时临时换成的分辨率（null = 保持原样）。
+  /// scale：Windows 缩放百分比（虚拟屏幕 0 = 自动；主屏 0 = 保持原样）。
+  Future<String> streamOffer(
+    String sdp, {
+    int fps = 60,
+    int mbps = 12,
+    (int, int)? virtualSize,
+    (int, int)? mainSize,
+    int scale = 0,
+  }) async {
     final query = {'fps': '$fps', 'mbps': '$mbps'};
     if (virtualSize != null) {
       query.addAll({'virtual': '1', 'w': '${virtualSize.$1}', 'h': '${virtualSize.$2}'});
+    } else if (mainSize != null) {
+      query.addAll({'w': '${mainSize.$1}', 'h': '${mainSize.$2}'});
     }
+    if (scale > 0) query['scale'] = '$scale';
     final res = await _send(
       () => _client.post(
         _uri(['stream', 'offer'], query),
@@ -127,13 +139,71 @@ class RemoteApi {
 
   Future<void> streamStop() => _postAction(['stream', 'stop']);
 
-  /// 电脑上装没装虚拟屏幕驱动
-  Future<bool> virtualDisplayAvailable() async {
+  /// 看屏幕前先问电脑：虚拟屏幕驱动装没装、主屏能选哪些分辨率和缩放
+  Future<StreamInfo> streamInfo() async {
     final res = await _send(() => _client.get(_uri(['stream', 'info']), headers: _headers),
         timeout: const Duration(seconds: 6));
-    return (_decode(res) as Map<String, dynamic>)['virtualDisplay'] == true;
+    return StreamInfo.fromJson(_decode(res) as Map<String, dynamic>);
   }
 }
+
+/// 电脑端 /api/stream/info 的内容
+class StreamInfo {
+  const StreamInfo({required this.virtualDisplay, this.virtualScales = const [], this.main});
+
+  final bool virtualDisplay;
+
+  /// 虚拟屏幕可以选的缩放（真正能用的档位要等屏幕开好后电脑再告诉我们）
+  final List<int> virtualScales;
+
+  /// 主屏信息（老版本电脑端没有）
+  final MainScreenInfo? main;
+
+  factory StreamInfo.fromJson(Map<String, dynamic> j) => StreamInfo(
+        virtualDisplay: j['virtualDisplay'] == true,
+        virtualScales: _ints(j['virtualScales']),
+        main: j['main'] is Map<String, dynamic> ? MainScreenInfo.fromJson(j['main'] as Map<String, dynamic>) : null,
+      );
+}
+
+class MainScreenInfo {
+  const MainScreenInfo({
+    required this.width,
+    required this.height,
+    required this.scale,
+    required this.scales,
+    required this.modes,
+    required this.originalWidth,
+    required this.originalHeight,
+    required this.originalScale,
+  });
+
+  /// 现在的分辨率和缩放
+  final int width, height, scale;
+
+  /// 能选的缩放、分辨率（大的在前）
+  final List<int> scales;
+  final List<(int, int)> modes;
+
+  /// 没被遥控器改过之前的样子
+  final int originalWidth, originalHeight, originalScale;
+
+  factory MainScreenInfo.fromJson(Map<String, dynamic> j) => MainScreenInfo(
+        width: (j['width'] as num?)?.toInt() ?? 0,
+        height: (j['height'] as num?)?.toInt() ?? 0,
+        scale: (j['scale'] as num?)?.toInt() ?? 0,
+        scales: _ints(j['scales']),
+        modes: [
+          for (final m in (j['modes'] as List? ?? []))
+            if (m is List && m.length == 2) ((m[0] as num).toInt(), (m[1] as num).toInt()),
+        ],
+        originalWidth: (j['originalWidth'] as num?)?.toInt() ?? 0,
+        originalHeight: (j['originalHeight'] as num?)?.toInt() ?? 0,
+        originalScale: (j['originalScale'] as num?)?.toInt() ?? 0,
+      );
+}
+
+List<int> _ints(Object? v) => [for (final x in (v as List? ?? [])) (x as num).toInt()];
 
 class PcStatus {
   PcStatus({
