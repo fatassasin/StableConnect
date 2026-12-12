@@ -71,12 +71,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(sim.landscape, isFalse);
 
-    sim.selectDevice(1); // iPad Pro 13"
+    sim.selectDevice(1); // iPad Pro 11"
     await tester.pumpAndSettle();
     sim.rotate();
     await tester.pumpAndSettle();
     expect(sim.landscape, isTrue);
-    expect(seen.last.size, const Size(1376, 1032));
+    expect(seen.last.size, const Size(1210, 834));
     await unmount(tester);
   });
 

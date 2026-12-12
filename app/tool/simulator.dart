@@ -1,5 +1,5 @@
 // 电脑上的"手机模拟器"：在 Windows 上运行真正的 StableConnect App，
-// 但让它以为自己跑在 iPhone / iPad Pro / 另一台电脑上（屏幕大小、刘海安全区、方向、软键盘都模拟出来），
+// 但让它以为自己跑在 iPhone / iPad Pro 11" / 另一台电脑上（屏幕大小、刘海安全区、方向、软键盘都模拟出来），
 // 方便直接在电脑上改界面、试新的操作方式。
 //
 // 用法（在 app 目录里）：
@@ -94,19 +94,6 @@ const devices = [
     corner: 55,
     bezel: 12,
     island: true,
-  ),
-  SimDevice(
-    name: 'iPad Pro 13"',
-    icon: Icons.tablet_mac,
-    size: Size(1032, 1376),
-    dpr: 2,
-    platform: TargetPlatform.iOS,
-    portraitPadding: EdgeInsets.only(top: 24, bottom: 20),
-    landscapePadding: EdgeInsets.only(top: 24, bottom: 20),
-    keyboard: (408, 521),
-    corner: 30,
-    bezel: 18,
-    honorsLock: false,
   ),
   SimDevice(
     name: 'iPad Pro 11"',

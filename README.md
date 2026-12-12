@@ -168,7 +168,7 @@ New-NetFirewallRule -DisplayName "StableConnect 遥控器" -Direction Inbound -P
 ## 电脑上的手机模拟器（开发用）
 
 在 `app` 目录运行 `flutter run -d windows -t tool/simulator.dart`：在电脑上跑真正的 App，但让它以为自己在
-iPhone 16 Pro / iPad Pro 13" / iPad Pro 11" / 另一台电脑的窗口里（屏幕大小、像素密度、刘海安全区、横竖屏、软键盘都模拟出来），改界面后按 `r` 热重载马上看到效果。
+iPhone 16 Pro / iPad Pro 11" / 另一台电脑的窗口里（屏幕大小、像素密度、刘海安全区、横竖屏、软键盘都模拟出来），改界面后按 `r` 热重载马上看到效果。
 
 - 鼠标在手机屏幕上会变成手指：拖动 = 一指，Ctrl + 拖 = 两指张合，Shift + 拖 = 两指一起滑，滚轮照常滚。
 - App 锁定方向时，模拟的 iPhone 会跟着转；iPad 和真机一样不听锁定（支持分屏的 iPad App 锁不住方向）。
