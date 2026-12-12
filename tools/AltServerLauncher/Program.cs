@@ -6,7 +6,9 @@
 //   2. 它会把通信端口写进环境变量 MDNS_TCP_SERVERPORT_CENTENNIAL；
 //   3. AltServer 是 32 位程序，只能用系统里旧版 32 位的 dnssd.dll，它固定去连 127.0.0.1:5354，
 //      所以本程序在 127.0.0.1:5354 上监听，把连接转给新版 Bonjour 的随机端口；
-//   4. 最后启动 AltServer，它就能在 Wi-Fi 上登记自己（_altserver._tcp）。
+//   4. 重启 Apple Mobile Device Service（开机时它比本程序先启动，连不上 Bonjour 就不会再试；
+//      重启后它也通过 5354 用上新版 Bonjour，才能在 Wi-Fi 上找到 iPhone，AltStore 才能无线续签）；
+//   5. 最后启动 AltServer，它就能在 Wi-Fi 上登记自己（_altserver._tcp）。
 //
 // 部署结构：
 //   AltServer\AltServer.exe
@@ -78,12 +80,35 @@ static class Program
         _ = Task.Run(() => Forward(listener, target));
         Log("转发 127.0.0.1:5354 → " + target);
 
+        RestartAppleMobileDeviceService();
+
         // AltServer 退出（比如从托盘菜单点了退出）时本程序也退出，Bonjour 随之停止
         using var child = Process.Start(new ProcessStartInfo(altServer) { UseShellExecute = false, WorkingDirectory = altServerDir })!;
         Log($"已启动 AltServer（{child.Id}）");
         child.WaitForExit();
         Log($"AltServer 已退出（{child.ExitCode}）");
         return 0;
+    }
+
+    static void RestartAppleMobileDeviceService()
+    {
+        const string name = "Apple Mobile Device Service";
+        foreach (var verb in new[] { "stop", "start" })
+        {
+            try
+            {
+                using var p = Process.Start(new ProcessStartInfo("net.exe", $"{verb} \"{name}\"") { UseShellExecute = false, CreateNoWindow = true })!;
+                if (!p.WaitForExit(60000)) { p.Kill(); Log($"net {verb} 超时"); }
+            }
+            catch (Exception e) { Log($"net {verb} 失败：" + e.Message); }
+        }
+        // 等它重新开始监听 27015（AltServer 要连这个端口找 iPhone）
+        for (int i = 0; i < 30; i++)
+        {
+            try { using var c = new TcpClient(); c.Connect(IPAddress.Loopback, 27015); Log("已重启 Apple Mobile Device Service"); return; }
+            catch { Thread.Sleep(1000); }
+        }
+        Log("Apple Mobile Device Service 重启后没有就绪");
     }
 
     // 把旧版客户端的连接原样转给新版 Bonjour
