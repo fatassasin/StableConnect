@@ -15,17 +15,22 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@v7
+      - name: 下载代码
+        uses: actions/checkout@v7
 
-      - uses: subosito/flutter-action@v2
+      - name: 安装 Flutter
+        uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.50.3
           channel: stable
           cache: true
 
-      - run: flutter pub get
-      - run: flutter test
-      - run: flutter build ios --release --no-codesign
+      - name: 下载依赖
+        run: flutter pub get
+      - name: 运行测试
+        run: flutter test
+      - name: 编译 iOS
+        run: flutter build ios --release --no-codesign
 
       - name: 打包成 ipa
         run: |
@@ -33,7 +38,8 @@ jobs:
           cp -R build/ios/iphoneos/Runner.app Payload/
           zip -qry StableConnect.ipa Payload
 
-      - uses: actions/upload-artifact@v7
+      - name: 上传安装包
+        uses: actions/upload-artifact@v7
         with:
           name: StableConnect-ipa
           path: app/StableConnect.ipa

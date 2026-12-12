@@ -131,9 +131,23 @@ New-NetFirewallRule -DisplayName "StableConnect 遥控器" -Direction Inbound -P
 - 电脑睡眠或关机后，手机无法唤醒它。
 - 在 http 网页里，Safari 不允许网页直接写入手机剪贴板。所以"读取电脑剪贴板"后需要长按文字复制；用快捷指令没有这个限制。
 
+## 手机 App（iPhone）
+
+`app/` 是用 Flutter 写的原生 App，功能和网页版一样，连接的是同一个电脑端遥控器。
+
+- **编译**：没有 Mac，所以每次把代码推到 GitHub，GitHub 的苹果电脑会自动编译出安装包（`.github/workflows/ios.yml`）。在仓库的 Actions 页面打开最新一次运行，下载 `StableConnect-ipa`，解压得到 `StableConnect.ipa`。
+- **安装和续签**：用 AltStore。电脑上运行 AltServer（管理员身份），iPhone 里的 AltStore 安装 ipa。免费 Apple ID 签的 App 7 天过期，手机和电脑在同一个 Wi-Fi 时 AltStore 会在后台自动续签。
+- **第一次打开**：填电脑的 Tailscale 地址、端口 18765、令牌（在电脑的 `data\config.json` 里），点“测试连接”再保存。令牌存在 iPhone 钥匙串里。
+
 ## 项目结构
 
 ```
+app/                Flutter 手机 App
+  lib/api.dart        调用电脑端接口
+  lib/settings.dart   保存连接设置（钥匙串）
+  lib/screens/        主界面、设置页、看屏幕
+  tool/smoke_test.dart  只读冒烟测试：dart run tool/smoke_test.dart <config.json 路径>
+.github/workflows/ios.yml  云端编译 iOS 安装包
 src/StableConnect.Remote/
   Program.cs       启动、监听地址、令牌检查、所有接口
   PcActions.cs     具体操作：锁屏、按键、剪贴板、截图、状态（调用 Windows 系统接口）
