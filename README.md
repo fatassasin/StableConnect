@@ -136,6 +136,7 @@ New-NetFirewallRule -DisplayName "StableConnect 遥控器" -Direction Inbound -P
 `app/` 是用 Flutter 写的原生 App，功能和网页版一样，连接的是同一个电脑端遥控器。
 
 - **编译**：没有 Mac，所以每次把代码推到 GitHub，GitHub 的苹果电脑会自动编译出安装包（`.github/workflows/ios.yml`）。在仓库的 Actions 页面打开最新一次运行，下载 `StableConnect-ipa`，解压得到 `StableConnect.ipa`。
+  更省事：在项目文件夹运行 `powershell -ExecutionPolicy Bypass -File .\tools\ios-build.ps1`，会显示编译进度条，成功后自动把 ipa 下载到 `publish\ios\StableConnect.ipa`（加 `-Start` 是手动开始一次新编译）。
 - **安装和续签**：用 AltStore。电脑上运行 AltServer（管理员身份），iPhone 里的 AltStore 安装 ipa。免费 Apple ID 签的 App 7 天过期，手机和电脑在同一个 Wi-Fi 时 AltStore 会在后台自动续签。
 - **第一次打开**：填电脑的 Tailscale 地址、端口 18765、令牌（在电脑的 `data\config.json` 里），点“测试连接”再保存。令牌存在 iPhone 钥匙串里。
 
