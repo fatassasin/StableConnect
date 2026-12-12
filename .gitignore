@@ -1,0 +1,8 @@
+bin/
+obj/
+publish/
+.vs/
+*.user
+
+# 运行时生成，里面有访问令牌，绝不能提交
+data/

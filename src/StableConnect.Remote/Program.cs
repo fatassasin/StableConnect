@@ -1,0 +1,175 @@
+using System.ComponentModel;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using StableConnect.Remote;
+
+// ═══════════════════════════════════════════════════════════════════════════
+// StableConnect 遥控器
+//
+// 工作方式：电脑上运行一个小型网页服务器（HTTP 服务），
+//   手机通过 Tailscale 访问 http://电脑的Tailscale地址:18765
+//   → 打开网页点按钮，或用"快捷指令"直接调用 /api/... 接口
+//   → 程序收到请求后执行锁屏、调音量等操作
+//
+// 安全：
+//   1. 只监听 Tailscale 地址和本机 127.0.0.1，家里局域网、公网都访问不到
+//   2. 每个 /api 请求都必须带正确的令牌（X-Token 请求头）
+//   3. Tailscale 本身对传输做了端到端加密，所以这里用 http 也不会被窃听
+// ═══════════════════════════════════════════════════════════════════════════
+
+Console.OutputEncoding = Encoding.UTF8;
+Native.SetProcessDpiAwarenessContext(Native.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
+string configPath = Path.Combine(AppContext.BaseDirectory, "data", "config.json");
+var config = AppConfig.LoadOrCreate(configPath);
+
+IPAddress? tailscaleIp = await TailscaleNet.WaitForIpAsync(TimeSpan.FromSeconds(120));
+
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    // 从任何目录启动都能找到 wwwroot 里的网页
+    ContentRootPath = AppContext.BaseDirectory,
+});
+builder.Logging.SetMinimumLevel(LogLevel.Warning);
+builder.WebHost.ConfigureKestrel(kestrel =>
+{
+    // 只在这两个地址上"开门"。监听 0.0.0.0 等于对所有网络开门，遥控电脑的程序绝对不能这样
+    kestrel.Listen(IPAddress.Loopback, config.Port);
+    if (tailscaleIp != null) kestrel.Listen(tailscaleIp, config.Port);
+});
+
+var app = builder.Build();
+
+// ── 0. 任何接口出错时，返回一句能看懂的话，并在电脑窗口里打印详细原因 ──────
+app.UseExceptionHandler(errApp => errApp.Run(async ctx =>
+{
+    var error = ctx.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
+    Log($"出错 {ctx.Request.Path}：{error?.GetType().Name} {error?.Message}");
+    ctx.Response.StatusCode = 500;
+    await ctx.Response.WriteAsJsonAsync(new { error = "电脑端执行失败，详情见电脑上的窗口" });
+}));
+
+// ── 1. 访问日志 + 令牌检查（"中间件"：每个请求进来都先经过这里）──────────
+app.Use(async (ctx, next) =>
+{
+    var path = ctx.Request.Path;
+    if (!path.StartsWithSegments("/api"))
+    {
+        await next();
+        return;
+    }
+
+    string from = ctx.Connection.RemoteIpAddress?.ToString() ?? "?";
+    if (!config.TokenMatches(ctx.Request.Headers["X-Token"].FirstOrDefault()))
+    {
+        Log($"拒绝 {from} {ctx.Request.Method} {path}（令牌错误）");
+        await Task.Delay(1000); // 故意慢一秒，让暴力猜令牌变得不可行
+        ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        await ctx.Response.WriteAsJsonAsync(new { error = "令牌错误" });
+        return;
+    }
+
+    Log($"{from} {ctx.Request.Method} {path}");
+    await next();
+});
+
+// ── 2. 手机上看到的网页（wwwroot/index.html）────────────────────────────
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
+// ── 3. 接口 ─────────────────────────────────────────────────────────────
+var api = app.MapGroup("/api");
+
+api.MapGet("/status", async () => Results.Ok(await PcActions.StatusAsync()));
+
+api.MapPost("/lock", () => { PcActions.Lock(); return Ok("已锁屏"); });
+
+api.MapPost("/sleep", () => { PcActions.SleepSoon(); return Ok("1 秒后进入睡眠"); });
+
+api.MapPost("/monitor-off", () => { PcActions.MonitorOff(); return Ok("已关闭显示器"); });
+
+api.MapPost("/shutdown", (int? delay) =>
+{
+    int seconds = Math.Clamp(delay ?? 60, 0, 3600);
+    PcActions.Shutdown(seconds);
+    return Ok($"{seconds} 秒后关机，可以取消");
+});
+
+api.MapPost("/shutdown/cancel", () =>
+    PcActions.CancelShutdown() ? Ok("已取消关机") : Ok("当前没有待执行的关机"));
+
+// /api/key/up、/api/key/down?times=5、/api/key/mute、/api/key/playpause ……
+api.MapPost("/key/{name}", (string name, int? times) =>
+{
+    if (!PcActions.MediaKeys.TryGetValue(name.ToLowerInvariant(), out byte vk))
+        return Results.BadRequest(new { error = $"不支持的按键：{name}" });
+    PcActions.PressKey(vk, Math.Clamp(times ?? 1, 1, 50));
+    return Ok("好");
+});
+
+// 读剪贴板：直接返回纯文本，快捷指令拿到后可以直接"拷贝至剪贴板"
+api.MapGet("/clipboard", () => Results.Text(PcActions.GetClipboardText(), "text/plain", Encoding.UTF8));
+
+// 写剪贴板：支持两种格式
+//   纯文本请求体（快捷指令选"文件"）或 JSON {"text": "..."}（快捷指令选"JSON"）
+api.MapPost("/clipboard", async (HttpRequest req) =>
+{
+    string text;
+    if (req.HasJsonContentType())
+    {
+        using var doc = await JsonDocument.ParseAsync(req.Body);
+        text = doc.RootElement.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
+    }
+    else
+    {
+        using var reader = new StreamReader(req.Body, Encoding.UTF8);
+        text = await reader.ReadToEndAsync();
+    }
+    if (text.Length == 0) return Results.BadRequest(new { error = "内容为空" });
+
+    PcActions.SetClipboardText(text);
+    return Ok($"已复制到电脑剪贴板（{text.Length} 个字）");
+});
+
+// /api/screenshot?scale=0.5&quality=70
+api.MapGet("/screenshot", (double? scale, long? quality) =>
+{
+    try
+    {
+        byte[] jpg = PcActions.ScreenshotJpeg(scale ?? 0.5, quality ?? 70);
+        return Results.File(jpg, "image/jpeg");
+    }
+    catch (Win32Exception)
+    {
+        return Results.Conflict(new { error = "电脑处于锁屏状态，Windows 不允许截图" });
+    }
+});
+
+api.MapGet("/apps", () => Results.Ok(config.Apps.Keys));
+
+api.MapPost("/apps/{name}", (string name) =>
+{
+    if (!config.Apps.TryGetValue(name, out var command))
+        return Results.NotFound(new { error = $"没有名为「{name}」的程序，请在 config.json 的 Apps 里添加" });
+    PcActions.Launch(command);
+    return Ok($"已打开 {name}");
+});
+
+// ── 4. 启动 ─────────────────────────────────────────────────────────────
+Console.WriteLine("StableConnect 遥控器已启动");
+Console.WriteLine($"  本机测试： http://127.0.0.1:{config.Port}");
+if (tailscaleIp != null)
+    Console.WriteLine($"  手机访问： http://{tailscaleIp}:{config.Port}");
+else
+    Console.WriteLine("  警告：没找到 Tailscale 地址，手机暂时连不上。请确认 Tailscale 已连接后重启本程序");
+Console.WriteLine($"  访问令牌在配置文件里：{configPath}");
+Console.WriteLine("关闭这个窗口即可停止。");
+Console.WriteLine();
+
+app.Run();
+
+static IResult Ok(string message) => Results.Ok(new { ok = true, message });
+
+static void Log(string message) => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");

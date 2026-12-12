@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- 在 Safari 里"添加到主屏幕"后，像独立 App 一样全屏打开 -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="遥控器">
+<meta name="theme-color" content="#f4f4f1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#151513" media="(prefers-color-scheme: dark)">
+<title>StableConnect 遥控器</title>
+<style>
+  :root {
+    --bg: #f4f4f1; --card: #ffffff; --text: #1c1c1a; --muted: #77776f;
+    --line: #e4e4de; --btn: #efefea; --btn-press: #e2e2db;
+    --accent: #2f6f5e; --accent-text: #ffffff; --danger: #b4432f;
+    --radius: 16px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151513; --card: #1f1f1c; --text: #ecece6; --muted: #92928a;
+      --line: #2e2e2a; --btn: #2a2a26; --btn-press: #34342f;
+      --accent: #5fae96; --accent-text: #0f1a16; --danger: #e07a64;
+    }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.45 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    padding: max(16px, env(safe-area-inset-top)) 14px max(24px, env(safe-area-inset-bottom));
+  }
+  main { max-width: 520px; margin: 0 auto; display: grid; gap: 14px; }
+  header { display: flex; align-items: baseline; justify-content: space-between; padding: 4px 4px 0; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: .5px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: 6px; vertical-align: 1px; }
+  .dot.on { background: var(--accent); }
+  .hint { color: var(--muted); font-size: 13px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
+  h2 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 10px; letter-spacing: 1px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .grid.two { grid-template-columns: repeat(2, 1fr); }
+  button {
+    font: inherit; color: var(--text); background: var(--btn); border: 0; border-radius: 12px;
+    padding: 14px 6px; min-height: 52px; cursor: pointer; transition: background .1s, transform .1s;
+  }
+  button:active { background: var(--btn-press); transform: scale(.97); }
+  button.primary { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+  button.danger { color: var(--danger); }
+  button .ico { display: block; font-size: 20px; line-height: 1.2; }
+  button .lbl { font-size: 13px; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; }
+  .stat b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+  .stat span { font-size: 12px; color: var(--muted); }
+  .meta { margin-top: 10px; font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+  textarea, input {
+    width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+    border-radius: 12px; padding: 10px 12px; outline: none;
+  }
+  textarea { min-height: 96px; resize: vertical; margin-bottom: 8px; }
+  textarea:focus, input:focus { border-color: var(--accent); }
+  .shot { margin-top: 10px; display: none; }
+  .shot img { width: 100%; border-radius: 10px; border: 1px solid var(--line); display: block; }
+  .toast {
+    position: fixed; left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); transform: translate(-50%, 20px);
+    background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 999px; font-size: 14px;
+    opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none; max-width: 90vw; text-align: center;
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .toast.err { background: var(--danger); color: #fff; }
+  #login { display: none; }
+  #login p { margin: 0 0 10px; font-size: 14px; color: var(--muted); }
+  #login input { margin-bottom: 8px; letter-spacing: 1px; }
+  .linkbtn { background: none; min-height: 0; padding: 0; font-size: 12px; color: var(--muted); text-decoration: underline; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>遥控器</h1>
+    <span class="hint"><span id="dot" class="dot"></span><span id="host">未连接</span></span>
+  </header>
+
+  <!-- 第一次使用：输入令牌 -->
+  <section id="login">
+    <h2>输入访问令牌</h2>
+    <p>令牌在电脑上的 data\config.json 文件里（Token 那一行）。只需要输入一次，之后会记住。</p>
+    <input id="tokenInput" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="xxxx-xxxx-xxxx-xxxx">
+    <button class="primary" style="width:100%" onclick="saveToken()">保存</button>
+  </section>
+
+  <div id="panel" style="display:none; gap:14px; grid-template-columns: 1fr;">
+    <section>
+      <h2>电脑状态</h2>
+      <div class="stats">
+        <div class="stat"><b id="cpu">–</b><span>CPU %</span></div>
+        <div class="stat"><b id="mem">–</b><span>内存 %</span></div>
+        <div class="stat"><b id="memTotal">–</b><span>内存 GB</span></div>
+      </div>
+      <div class="meta"><span id="uptime">开机 –</span><span id="time">–</span></div>
+    </section>
+
+    <section>
+      <h2>电源</h2>
+      <div class="grid">
+        <button onclick="act('/lock')"><span class="ico">🔒</span><span class="lbl">锁屏</span></button>
+        <button onclick="act('/monitor-off')"><span class="ico">🖥️</span><span class="lbl">关显示器</span></button>
+        <button onclick="confirmAct('/sleep', '让电脑睡眠？\n睡眠后手机就连不上它了，需要有人在电脑旁唤醒。')"><span class="ico">🌙</span><span class="lbl">睡眠</span></button>
+        <button class="danger" onclick="confirmAct('/shutdown?delay=60', '60 秒后关机？\n关机前可以点「取消关机」。')"><span class="ico">⏻</span><span class="lbl">关机</span></button>
+        <button onclick="act('/shutdown/cancel')"><span class="ico">↩️</span><span class="lbl">取消关机</span></button>
+      </div>
+    </section>
+
+    <section>
+      <h2>声音与播放</h2>
+      <div class="grid">
+        <button onclick="act('/key/down?times=5')"><span class="ico">🔉</span><span class="lbl">音量 −10</span></button>
+        <button onclick="act('/key/mute')"><span class="ico">🔇</span><span class="lbl">静音</span></button>
+        <button onclick="act('/key/up?times=5')"><span class="ico">🔊</span><span class="lbl">音量 +10</span></button>
+        <button onclick="act('/key/prev')"><span class="ico">⏮</span><span class="lbl">上一首</span></button>
+        <button onclick="act('/key/playpause')"><span class="ico">⏯</span><span class="lbl">播放/暂停</span></button>
+        <button onclick="act('/key/next')"><span class="ico">⏭</span><span class="lbl">下一首</span></button>
+      </div>
+    </section>
+
+    <section>
+      <h2>剪贴板</h2>
+      <textarea id="clip" placeholder="在这里粘贴要发给电脑的文字，或者点「读取电脑剪贴板」"></textarea>
+      <div class="grid two">
+        <button class="primary" onclick="sendClip()">发到电脑</button>
+        <button onclick="readClip()">读取电脑剪贴板</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>屏幕</h2>
+      <div class="grid two">
+        <button onclick="shot(0.5)">截图（快）</button>
+        <button onclick="shot(1)">截图（清晰）</button>
+      </div>
+      <div class="shot" id="shotBox"><a id="shotLink" target="_blank"><img id="shotImg" alt="电脑截图"></a></div>
+    </section>
+
+    <section id="appsBox" style="display:none">
+      <h2>打开程序</h2>
+      <div class="grid" id="apps"></div>
+    </section>
+
+    <div style="text-align:center"><button class="linkbtn" onclick="resetToken()">更换令牌</button></div>
+  </div>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+  // ── 令牌保存在手机浏览器里（localStorage），每次请求放进 X-Token 请求头 ──
+  let token = localStorage.getItem("sc-token") || "";
+  const $ = id => document.getElementById(id);
+
+  function showPanel(loggedIn) {
+    $("login").style.display = loggedIn ? "none" : "block";
+    $("panel").style.display = loggedIn ? "grid" : "none";
+  }
+
+  function saveToken() {
+    token = $("tokenInput").value.trim();
+    if (!token) return;
+    localStorage.setItem("sc-token", token);
+    start();
+  }
+
+  function resetToken() {
+    localStorage.removeItem("sc-token");
+    token = "";
+    $("tokenInput").value = "";
+    showPanel(false);
+  }
+
+  let toastTimer;
+  function toast(msg, isError) {
+    const t = $("toast");
+    t.textContent = msg;
+    t.className = "toast show" + (isError ? " err" : "");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.className = "toast", 2200);
+  }
+
+  // 所有接口调用都走这里
+  async function api(method, path, body, raw) {
+    const opts = { method, headers: { "X-Token": token } };
+    if (body !== undefined) {
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    let res;
+    try {
+      res = await fetch("/api" + path, opts);
+    } catch {
+      throw new Error("连不上电脑，检查 Tailscale 是否连接");
+    }
+    if (res.status === 401) {
+      resetToken();
+      throw new Error("令牌错误，请重新输入");
+    }
+    if (!res.ok) {
+      let msg = "出错了（" + res.status + "）";
+      try { msg = (await res.json()).error || msg; } catch {}
+      throw new Error(msg);
+    }
+    if (raw) return res;
+    const type = res.headers.get("content-type") || "";
+    return type.includes("json") ? res.json() : res.text();
+  }
+
+  async function act(path) {
+    try {
+      const r = await api("POST", path);
+      toast(r.message || "好");
+    } catch (e) { toast(e.message, true); }
+  }
+
+  function confirmAct(path, question) {
+    if (confirm(question)) act(path);
+  }
+
+  async function refreshStatus() {
+    if (!token || document.hidden) return;
+    try {
+      const s = await api("GET", "/status");
+      $("cpu").textContent = Math.round(s.cpuPercent);
+      $("mem").textContent = s.memoryPercent;
+      $("memTotal").textContent = s.memoryTotalGB;
+      $("uptime").textContent = "开机 " + s.uptime;
+      $("time").textContent = s.time.slice(11);
+      $("host").textContent = s.host;
+      $("dot").className = "dot on";
+    } catch (e) {
+      $("host").textContent = "未连接";
+      $("dot").className = "dot";
+    }
+  }
+
+  async function sendClip() {
+    const text = $("clip").value;
+    if (!text) return toast("先输入或粘贴文字", true);
+    try {
+      const r = await api("POST", "/clipboard", { text });
+      toast(r.message);
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function readClip() {
+    try {
+      const text = await api("GET", "/clipboard");
+      $("clip").value = text;
+      if (!text) return toast("电脑剪贴板里没有文字");
+      // 通过 http 访问时 Safari 不允许网页直接写手机剪贴板，所以选中文字让你长按复制
+      try {
+        await navigator.clipboard.writeText(text);
+        toast("已复制到手机剪贴板");
+      } catch {
+        $("clip").focus();
+        $("clip").select();
+        toast("已读取，长按文字即可复制");
+      }
+    } catch (e) { toast(e.message, true); }
+  }
+
+  let lastShotUrl;
+  async function shot(scale) {
+    toast("截图中…");
+    try {
+      const res = await api("GET", "/screenshot?scale=" + scale + "&quality=" + (scale < 1 ? 65 : 85), undefined, true);
+      const url = URL.createObjectURL(await res.blob());
+      if (lastShotUrl) URL.revokeObjectURL(lastShotUrl);
+      lastShotUrl = url;
+      $("shotImg").src = url;
+      $("shotLink").href = url;
+      $("shotBox").style.display = "block";
+      toast("完成，点图片可以全屏放大");
+    } catch (e) { toast(e.message, true); }
+  }
+
+  async function loadApps() {
+    try {
+      const names = await api("GET", "/apps");
+      const box = $("apps");
+      box.innerHTML = "";
+      names.forEach(name => {
+        const b = document.createElement("button");
+        b.textContent = name;
+        b.onclick = () => act("/apps/" + encodeURIComponent(name));
+        box.appendChild(b);
+      });
+      $("appsBox").style.display = names.length ? "block" : "none";
+    } catch {}
+  }
+
+  function start() {
+    showPanel(!!token);
+    if (!token) return;
+    refreshStatus();
+    loadApps();
+  }
+
+  setInterval(refreshStatus, 5000);
+  document.addEventListener("visibilitychange", refreshStatus);
+  $("tokenInput").addEventListener("keydown", e => { if (e.key === "Enter") saveToken(); });
+  start();
+</script>
+</body>
+</html>

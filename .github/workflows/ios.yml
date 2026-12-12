@@ -1,0 +1,40 @@
+# 在 GitHub 的苹果电脑上编译 iOS 安装包（不签名），之后用 AltStore 签名装到 iPhone
+name: iOS 安装包
+
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.3
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+      - run: flutter test
+      - run: flutter build ios --release --no-codesign
+
+      - name: 打包成 ipa
+        run: |
+          mkdir -p Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qry StableConnect.ipa Payload
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: StableConnect-ipa
+          path: app/StableConnect.ipa
+          retention-days: 30

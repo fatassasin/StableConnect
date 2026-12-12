@@ -1,0 +1,39 @@
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import 'api.dart';
+
+/// 连接设置：电脑的 Tailscale 地址、端口、访问令牌。
+/// 都存在系统钥匙串里（iOS Keychain / Windows 凭据管理器），令牌不会以明文落盘。
+class ConnectionSettings {
+  const ConnectionSettings({required this.host, required this.port, required this.token});
+
+  static const defaults = ConnectionSettings(host: '100.121.210.75', port: 18765, token: '');
+
+  final String host;
+  final int port;
+  final String token;
+
+  bool get isComplete => host.isNotEmpty && port > 0 && token.isNotEmpty;
+
+  RemoteApi toApi() => RemoteApi(host: host, port: port, token: token);
+}
+
+class SettingsStore {
+  static const _storage = FlutterSecureStorage();
+  static const _kHost = 'host', _kPort = 'port', _kToken = 'token';
+
+  static Future<ConnectionSettings> load() async {
+    final values = await _storage.readAll();
+    return ConnectionSettings(
+      host: values[_kHost] ?? ConnectionSettings.defaults.host,
+      port: int.tryParse(values[_kPort] ?? '') ?? ConnectionSettings.defaults.port,
+      token: values[_kToken] ?? '',
+    );
+  }
+
+  static Future<void> save(ConnectionSettings s) async {
+    await _storage.write(key: _kHost, value: s.host);
+    await _storage.write(key: _kPort, value: '${s.port}');
+    await _storage.write(key: _kToken, value: s.token);
+  }
+}
