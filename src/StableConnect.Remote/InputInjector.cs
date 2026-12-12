@@ -1,0 +1,381 @@
+using System.Runtime.InteropServices;
+using System.Text.Json;
+
+namespace StableConnect.Remote;
+
+/// <summary>
+/// 把手机发来的操作变成电脑上的鼠标、触摸和键盘输入。
+///
+/// 手机发的是 JSON 小消息（经 WebRTC 数据通道，和视频一样加密）：
+///   {"t":"move","dx":3.5,"dy":-1}               鼠标相对移动（单位：被看的那块屏幕的像素）
+///   {"t":"moveTo","x":0.5,"y":0.5}              鼠标移到某处（0~1，按屏幕宽高的比例）
+///   {"t":"btn","b":"left","d":true}             按下 / 松开鼠标键（left / right / middle）
+///   {"t":"wheel","dx":0,"dy":-120}              滚轮（120 = 一格）
+///   {"t":"touch","p":[{"id":1,"x":0.3,"y":0.6,"s":"down"}]}
+///                                               触摸：当前所有手指，s = down / move / up
+///   {"t":"text","s":"你好"}                     打字
+///   {"t":"key","k":["ctrl","c"]}                按键 / 组合键
+///
+/// 鼠标和触摸都只落在"被看的那块屏幕"里，不会跑到别的屏幕上去。
+/// 限制：遥控器是普通权限，以管理员身份运行的窗口（比如任务管理器）收不到这些输入（Windows 的安全规定）。
+/// </summary>
+public sealed class InputInjector : IDisposable
+{
+    readonly Action<string> log;
+    readonly object gate = new();
+    VirtualDisplay.Screen target;
+    double cursorX, cursorY;          // 自己记的光标位置（带小数，慢慢移动也不会丢）
+    double wheelX, wheelY;            // 攒着的滚轮量
+
+    IntPtr touchDevice;
+    readonly Dictionary<long, Contact> contacts = new();
+    long lastTouchTick;
+    Timer? touchKeepAlive;
+
+    sealed class Contact { public uint Slot; public int X, Y; public bool Primary; public bool Updated; }
+
+    public InputInjector(VirtualDisplay.Screen target, Action<string> log)
+    {
+        this.target = target;
+        this.log = log;
+    }
+
+    public void SetTarget(VirtualDisplay.Screen screen)
+    {
+        lock (gate)
+        {
+            ReleaseAllTouches();
+            target = screen;
+        }
+    }
+
+    /// <summary>设环境变量 SC_DEBUG_INPUT=1 时，把收到的每条操作打印出来（排查问题用）</summary>
+    static readonly bool Debug = Environment.GetEnvironmentVariable("SC_DEBUG_INPUT") == "1";
+
+    public void Handle(string json)
+    {
+        if (Debug) log("操作：" + json);
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var m = doc.RootElement;
+            lock (gate)
+            {
+                switch (m.GetProperty("t").GetString())
+                {
+                    case "move": MoveBy(Num(m, "dx"), Num(m, "dy")); break;
+                    case "moveTo": MoveTo(target.X + Num(m, "x") * target.Width, target.Y + Num(m, "y") * target.Height); break;
+                    case "btn": Button(m.GetProperty("b").GetString(), m.GetProperty("d").GetBoolean()); break;
+                    case "wheel": Wheel(Num(m, "dx"), Num(m, "dy")); break;
+                    case "touch": Touch(m.GetProperty("p")); break;
+                    case "text": Text(m.GetProperty("s").GetString() ?? ""); break;
+                    case "key": Keys(m.GetProperty("k")); break;
+                }
+            }
+        }
+        catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+        {
+            log("操作消息看不懂：" + e.Message);
+        }
+    }
+
+    static double Num(JsonElement m, string name) =>
+        m.TryGetProperty(name, out var v) && v.TryGetDouble(out var d) && double.IsFinite(d) ? d : 0;
+
+    // ── 鼠标 ────────────────────────────────────────────────────────────────
+
+    void MoveBy(double dx, double dy)
+    {
+        // 光标被电脑上的真鼠标挪走了（或者第一次用）：从屏幕中间开始
+        if (GetCursorPos(out var p) && Inside(p.X, p.Y))
+        {
+            if (Math.Abs(p.X - Math.Floor(cursorX)) > 1 || Math.Abs(p.Y - Math.Floor(cursorY)) > 1) { cursorX = p.X; cursorY = p.Y; }
+        }
+        else { cursorX = target.X + target.Width / 2.0; cursorY = target.Y + target.Height / 2.0; }
+        MoveTo(cursorX + dx, cursorY + dy);
+    }
+
+    bool Inside(int x, int y) => x >= target.X && y >= target.Y && x < target.X + target.Width && y < target.Y + target.Height;
+
+    void MoveTo(double x, double y)
+    {
+        cursorX = Math.Clamp(x, target.X, target.X + target.Width - 1);
+        cursorY = Math.Clamp(y, target.Y, target.Y + target.Height - 1);
+        int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);
+        var input = new INPUT { type = INPUT_MOUSE };
+        input.mi.dx = (int)Math.Round((Math.Floor(cursorX) - vx) * 65535.0 / Math.Max(1, vw - 1));
+        input.mi.dy = (int)Math.Round((Math.Floor(cursorY) - vy) * 65535.0 / Math.Max(1, vh - 1));
+        input.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+        Send(input);
+    }
+
+    void Button(string? which, bool down)
+    {
+        uint flag = (which, down) switch
+        {
+            ("left", true) => 0x0002, ("left", false) => 0x0004,
+            ("right", true) => 0x0008, ("right", false) => 0x0010,
+            ("middle", true) => 0x0020, ("middle", false) => 0x0040,
+            _ => 0,
+        };
+        if (flag == 0) return;
+        var input = new INPUT { type = INPUT_MOUSE };
+        input.mi.dwFlags = flag;
+        Send(input);
+    }
+
+    void Wheel(double dx, double dy)
+    {
+        wheelX += dx;
+        wheelY += dy;
+        // 精确滚动：攒够 1 个单位就发（触控板式的平滑滚动，大多数程序都支持）
+        int sy = (int)wheelY, sx = (int)wheelX;
+        if (sy != 0)
+        {
+            wheelY -= sy;
+            var input = new INPUT { type = INPUT_MOUSE };
+            input.mi.dwFlags = 0x0800; // MOUSEEVENTF_WHEEL
+            input.mi.mouseData = sy;
+            Send(input);
+        }
+        if (sx != 0)
+        {
+            wheelX -= sx;
+            var input = new INPUT { type = INPUT_MOUSE };
+            input.mi.dwFlags = 0x1000; // MOUSEEVENTF_HWHEEL
+            input.mi.mouseData = sx;
+            Send(input);
+        }
+    }
+
+    // ── 触摸（Windows 的"合成触摸"，像真的触摸屏一样：拖动、双指缩放、长按右键都由 Windows 自己识别） ──
+
+    void Touch(JsonElement points)
+    {
+        if (touchDevice == IntPtr.Zero)
+        {
+            touchDevice = CreateSyntheticPointerDevice(PT_TOUCH, MaxContacts, 1 /* POINTER_FEEDBACK_DEFAULT */);
+            if (touchDevice == IntPtr.Zero) { log("触摸：系统不支持合成触摸 " + Marshal.GetLastWin32Error()); return; }
+            touchKeepAlive = new Timer(_ => KeepAlive(), null, 100, 100);
+        }
+
+        var frame = new List<(Contact C, uint Flags)>();
+        var seen = new HashSet<long>();
+        foreach (var p in points.EnumerateArray())
+        {
+            long id = p.GetProperty("id").GetInt64();
+            string s = p.GetProperty("s").GetString() ?? "move";
+            int x = (int)Math.Clamp(target.X + Num(p, "x") * target.Width, target.X, target.X + target.Width - 1);
+            int y = (int)Math.Clamp(target.Y + Num(p, "y") * target.Height, target.Y, target.Y + target.Height - 1);
+            seen.Add(id);
+
+            if (!contacts.TryGetValue(id, out var c))
+            {
+                if (s == "up") continue;
+                var slot = FreeSlot();
+                if (slot == null) continue; // 手指太多
+                c = new Contact { Slot = slot.Value, Primary = contacts.Count == 0 };
+                contacts[id] = c;
+                c.X = x; c.Y = y;
+                frame.Add((c, POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT));
+                continue;
+            }
+            if (s == "up")
+            {
+                if (!c.Updated)
+                {
+                    // 很快的轻点：手指按下后马上抬起。Windows 要先看到至少一次"还按着"才认作点击
+                    Inject(contacts.Values.Select(k => (k, POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT)).ToList());
+                    Thread.Sleep(15);
+                }
+                frame.Add((c, POINTER_FLAG_UP));
+                contacts.Remove(id);
+            }
+            else
+            {
+                c.X = x; c.Y = y;
+                frame.Add((c, POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT));
+            }
+        }
+        // 手机没提到、但这边还按着的手指（消息丢了之类）：当作抬起
+        foreach (var id in contacts.Keys.Where(k => !seen.Contains(k)).ToList())
+        {
+            frame.Add((contacts[id], POINTER_FLAG_UP));
+            contacts.Remove(id);
+        }
+        if (frame.Count > 0) Inject(frame);
+    }
+
+    const uint MaxContacts = 10;
+
+    uint? FreeSlot()
+    {
+        for (uint i = 0; i < MaxContacts; i++)
+            if (!contacts.Values.Any(c => c.Slot == i)) return i;
+        return null;
+    }
+
+    /// <summary>手指按着不动时也要不停地告诉 Windows "还按着"，否则它会认为手指消失了（长按就不灵了）</summary>
+    void KeepAlive()
+    {
+        lock (gate)
+        {
+            if (contacts.Count == 0 || Environment.TickCount64 - lastTouchTick < 90) return;
+            Inject(contacts.Values.Select(c => (c, POINTER_FLAG_UPDATE | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT)).ToList());
+        }
+    }
+
+    void ReleaseAllTouches()
+    {
+        if (contacts.Count == 0 || touchDevice == IntPtr.Zero) return;
+        Inject(contacts.Values.Select(c => (c, POINTER_FLAG_UP)).ToList());
+        contacts.Clear();
+    }
+
+    void Inject(List<(Contact C, uint Flags)> frame)
+    {
+        var arr = new POINTER_TYPE_INFO[frame.Count];
+        for (int i = 0; i < frame.Count; i++)
+        {
+            var (c, flags) = frame[i];
+            if (c.Primary) flags |= POINTER_FLAG_PRIMARY;
+            if ((flags & POINTER_FLAG_UPDATE) != 0) c.Updated = true;
+            ref var t = ref arr[i];
+            t.type = PT_TOUCH;
+            t.touch.pointerInfo.pointerType = PT_TOUCH;
+            t.touch.pointerInfo.pointerId = c.Slot;
+            t.touch.pointerInfo.pointerFlags = flags;
+            t.touch.pointerInfo.ptPixelLocation = new POINT { X = c.X, Y = c.Y };
+            t.touch.touchMask = 0x1 | 0x4; // 接触面积 + 压力
+            t.touch.rcContact = new RECT { Left = c.X - 2, Top = c.Y - 2, Right = c.X + 2, Bottom = c.Y + 2 };
+            t.touch.pressure = (flags & POINTER_FLAG_UP) != 0 ? 0u : 512u;
+        }
+        if (!InjectSyntheticPointerInput(touchDevice, arr, (uint)arr.Length))
+            log("触摸：注入失败 " + Marshal.GetLastWin32Error());
+        lastTouchTick = Environment.TickCount64;
+    }
+
+    // ── 键盘 ────────────────────────────────────────────────────────────────
+
+    void Text(string s)
+    {
+        var inputs = new List<INPUT>();
+        foreach (char ch in s.Replace("\r\n", "\n"))
+        {
+            if (ch == '\n') { inputs.Add(Key(0x0D, false)); inputs.Add(Key(0x0D, true)); continue; }
+            inputs.Add(new INPUT { type = INPUT_KEYBOARD, ki = new KEYBDINPUT { wScan = ch, dwFlags = KEYEVENTF_UNICODE } });
+            inputs.Add(new INPUT { type = INPUT_KEYBOARD, ki = new KEYBDINPUT { wScan = ch, dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP } });
+        }
+        if (inputs.Count > 0) SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<INPUT>());
+    }
+
+    void Keys(JsonElement keys)
+    {
+        var vks = new List<ushort>();
+        foreach (var k in keys.EnumerateArray())
+        {
+            var name = (k.GetString() ?? "").ToLowerInvariant();
+            if (KeyNames.TryGetValue(name, out var vk)) vks.Add(vk);
+            else if (name.Length == 1 && char.IsAsciiLetterOrDigit(name[0])) vks.Add(char.ToUpperInvariant(name[0]));
+            else if (name.Length >= 2 && name[0] == 'f' && int.TryParse(name[1..], out int fn) && fn is >= 1 and <= 12) vks.Add((ushort)(0x6F + fn));
+            else { log("不认识的按键：" + name); return; }
+        }
+        var inputs = new List<INPUT>();
+        foreach (var vk in vks) inputs.Add(Key(vk, false));
+        for (int i = vks.Count - 1; i >= 0; i--) inputs.Add(Key(vks[i], true));
+        if (inputs.Count > 0) SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<INPUT>());
+    }
+
+    static readonly Dictionary<string, ushort> KeyNames = new()
+    {
+        ["enter"] = 0x0D, ["backspace"] = 0x08, ["tab"] = 0x09, ["esc"] = 0x1B, ["space"] = 0x20,
+        ["left"] = 0x25, ["up"] = 0x26, ["right"] = 0x27, ["down"] = 0x28,
+        ["delete"] = 0x2E, ["home"] = 0x24, ["end"] = 0x23, ["pageup"] = 0x21, ["pagedown"] = 0x22,
+        ["win"] = 0x5B, ["ctrl"] = 0x11, ["shift"] = 0x10, ["alt"] = 0x12,
+    };
+
+    static readonly HashSet<ushort> Extended = [0x25, 0x26, 0x27, 0x28, 0x2E, 0x24, 0x23, 0x21, 0x22, 0x5B];
+
+    static INPUT Key(ushort vk, bool up) => new()
+    {
+        type = INPUT_KEYBOARD,
+        ki = new KEYBDINPUT
+        {
+            wVk = vk,
+            wScan = (ushort)MapVirtualKeyW(vk, 0),
+            dwFlags = (up ? KEYEVENTF_KEYUP : 0) | (Extended.Contains(vk) ? KEYEVENTF_EXTENDEDKEY : 0),
+        },
+    };
+
+    static void Send(INPUT input) => SendInput(1, [input], Marshal.SizeOf<INPUT>());
+
+    public void Dispose()
+    {
+        lock (gate)
+        {
+            touchKeepAlive?.Dispose();
+            touchKeepAlive = null;
+            ReleaseAllTouches();
+            if (touchDevice != IntPtr.Zero) { DestroySyntheticPointerDevice(touchDevice); touchDevice = IntPtr.Zero; }
+        }
+    }
+
+    // ── Win32 ───────────────────────────────────────────────────────────────
+
+    const uint INPUT_MOUSE = 0, INPUT_KEYBOARD = 1;
+    const uint MOUSEEVENTF_MOVE = 0x1, MOUSEEVENTF_ABSOLUTE = 0x8000, MOUSEEVENTF_VIRTUALDESK = 0x4000;
+    const uint KEYEVENTF_EXTENDEDKEY = 0x1, KEYEVENTF_KEYUP = 0x2, KEYEVENTF_UNICODE = 0x4;
+    const uint PT_TOUCH = 2;
+    const uint POINTER_FLAG_INRANGE = 0x2, POINTER_FLAG_INCONTACT = 0x4, POINTER_FLAG_PRIMARY = 0x2000,
+        POINTER_FLAG_DOWN = 0x10000, POINTER_FLAG_UPDATE = 0x20000, POINTER_FLAG_UP = 0x40000;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MOUSEINPUT { public int dx, dy; public int mouseData; public uint dwFlags, time; public IntPtr dwExtraInfo; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct KEYBDINPUT { public ushort wVk, wScan; public uint dwFlags, time; public IntPtr dwExtraInfo; }
+
+    [StructLayout(LayoutKind.Explicit)]
+    struct INPUT
+    {
+        [FieldOffset(0)] public uint type;
+        [FieldOffset(8)] public MOUSEINPUT mi;
+        [FieldOffset(8)] public KEYBDINPUT ki;
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct POINTER_INFO
+    {
+        public uint pointerType, pointerId, frameId, pointerFlags;
+        public IntPtr sourceDevice, hwndTarget;
+        public POINT ptPixelLocation, ptHimetricLocation, ptPixelLocationRaw, ptHimetricLocationRaw;
+        public uint dwTime, historyCount;
+        public int InputData;
+        public uint dwKeyStates;
+        public ulong PerformanceCount;
+        public int ButtonChangeType;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct POINTER_TOUCH_INFO
+    {
+        public POINTER_INFO pointerInfo;
+        public uint touchFlags, touchMask;
+        public RECT rcContact, rcContactRaw;
+        public uint orientation, pressure;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct POINTER_TYPE_INFO { public uint type; public POINTER_TOUCH_INFO touch; }
+
+    [DllImport("user32", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
+    [DllImport("user32")] static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32")] static extern int GetSystemMetrics(int index);
+    [DllImport("user32")] static extern uint MapVirtualKeyW(uint code, uint type);
+    [DllImport("user32", SetLastError = true)] static extern IntPtr CreateSyntheticPointerDevice(uint type, uint maxCount, uint feedback);
+    [DllImport("user32", SetLastError = true)] static extern bool InjectSyntheticPointerInput(IntPtr device, [In] POINTER_TYPE_INFO[] info, uint count);
+    [DllImport("user32")] static extern void DestroySyntheticPointerDevice(IntPtr device);
+}

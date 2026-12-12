@@ -124,15 +124,38 @@ New-NetFirewallRule -DisplayName "StableConnect 遥控器" -Direction Inbound -P
 | GET | `/api/apps` | 可以打开的程序列表 |
 | POST | `/api/apps/{名字}` | 打开程序 |
 
-## 实时画面（第一版：只能看）
+## 实时画面（看 + 操作）
 
-手机 App 的“实时画面”或网页里的“开始看”：电脑用显卡抓屏（FFmpeg ddagrab）、显卡压缩成 H.264（NVENC），通过 WebRTC 经 Tailscale 直接传到手机，延迟很低。
+手机 App 的“实时画面”或网页里的“开始看”：电脑用显卡抓屏、显卡压缩成 H.264（NVENC），通过 WebRTC 经 Tailscale 直接传到手机，延迟很低。手机 App 里还能直接操作电脑。
 
-- 需要 `tools\ffmpeg\ffmpeg.exe`（较新的 FFmpeg，要带 ddagrab 和 h264_nvenc；文件很大，不提交到仓库）。
-- 接口：`POST /api/stream/offer?fps=60&mbps=12`，请求体 `{"sdp": "..."}`，返回电脑的 answer；`POST /api/stream/stop` 停止。
+**看哪块屏幕**（工具栏的“屏幕和分辨率”按钮）：
+
+- **虚拟屏幕**（默认）：电脑多出一块专门给手机用的屏幕，分辨率由手机定；不看了 30 秒后自动关掉。
+  - 分辨率方案：本机（手机自己的分辨率）、720p / 900p / 1080p / 2K / 4K、16:10 几档，还能输入自定义宽高。方案按横屏写，竖屏时自动对调。
+  - 方向：打开“跟随手机方向”，手机横过来电脑屏幕就变成横的分辨率，竖过来就变成竖的（真的改分辨率，不只是旋转画面）；关掉后可以手动选横屏 / 竖屏。
+  - 换成表里已有的尺寸约 1 秒；第一次用某个新尺寸要等约 5 秒（电脑要重启虚拟屏幕驱动）。
+- **电脑主屏**：直接看主显示器，分辨率不变（网页版只能看主屏）。
+
+**操作方式**（工具栏的手指 / 鼠标按钮切换）：
+
+- **直接触控**（像平板）：点哪里就是哪里；拖动、双指缩放、滑动滚动都由 Windows 当触摸屏处理，长按 = 右键。
+- **鼠标**（手机当触控板）：一指滑动移动光标，轻点 = 左键，两指轻点 = 右键，两指滑动 = 滚动，点一下再按住拖 = 拖动，两指张合 = 放大手机上的画面。
+- **键盘**：工具栏的键盘按钮。用手机输入法打字（中文也可以），还有 Esc、Tab、方向键、Ctrl / Alt / Shift / Win、复制粘贴等按键。
+- 限制：以管理员身份运行的窗口（比如任务管理器）收不到手机的操作，这是 Windows 的安全规定（遥控器是普通权限）。
+
+**电脑端准备**：
+
+- `tools\ffmpeg\ffmpeg.exe`：较新的 FFmpeg，要带 ddagrab、gfxcapture 和 h264_nvenc（文件很大，不提交到仓库）。
+- 虚拟屏幕驱动：开源的 [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver)（MIT，SignPath 签名）。下载 Driver Only 压缩包解压后，以管理员身份运行
+  `tools\VirtualDisplay\install.ps1 -DriverDir <解压出的 x64 文件夹>`。它会：把驱动的签名证书加进“受信任的发布者”、建一个 Root\MttVDD 显示设备、准备 `C:\VirtualDisplayDriver\vdd_settings.xml`、
+  注册计划任务“StableConnect 虚拟屏幕”（遥控器是普通权限，开关 / 重启虚拟屏幕交给这个任务，它只认 on / off 两个词）。卸载用 `tools\VirtualDisplay\uninstall.ps1`。
+
+**技术细节**：
+
+- 接口：`POST /api/stream/offer?fps=60&mbps=12[&virtual=1&w=1920&h=1080]`，请求体 `{"sdp": "..."}`，返回电脑的 answer；`POST /api/stream/stop` 停止；`GET /api/stream/info` 看虚拟屏幕驱动装了没有。
+- 操作和换分辨率走 WebRTC 数据通道（JSON 小消息，格式见 `InputInjector.cs` 开头的注释），和视频一样加密。设环境变量 `SC_DEBUG_INPUT=1` 会把收到的操作打印出来（排查用，平时别开：打的字也会显示出来）。
 - 视频的 UDP 端口只开在 Tailscale 地址上，防火墙规则“StableConnect 实时画面 (UDP)”只允许 100.64.0.0/10。
-- 同一时间只能一个人看；手机断开约 15 秒后电脑自动停止抓屏。
-- 目前按电脑屏幕原始分辨率传（4K），手机上可以双指放大看细节。以后会加一块和手机尺寸一样的虚拟屏幕，以及触摸操作。
+- 同一时间只能一个人看；手机断开约 15 秒后电脑自动停止抓屏；遥控器退出时会关掉虚拟屏幕。
 - 开发时可以在电脑上测试手机端代码：`flutter run -d windows -t tool/live_preview.dart --dart-define=TOKEN=...`
 
 ## 已知限制

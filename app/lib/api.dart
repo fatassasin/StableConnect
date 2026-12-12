@@ -107,11 +107,16 @@ class RemoteApi {
 
   Future<String> launchApp(String name) => _postAction(['apps', name]);
 
-  /// 实时画面：把手机生成的 WebRTC offer 发给电脑，返回电脑的 answer（SDP 文本）
-  Future<String> streamOffer(String sdp, {int fps = 60, int mbps = 12}) async {
+  /// 实时画面：把手机生成的 WebRTC offer 发给电脑，返回电脑的 answer（SDP 文本）。
+  /// virtualSize 不为空时看虚拟屏幕（电脑把它调成这个分辨率），否则看电脑主屏。
+  Future<String> streamOffer(String sdp, {int fps = 60, int mbps = 12, (int, int)? virtualSize}) async {
+    final query = {'fps': '$fps', 'mbps': '$mbps'};
+    if (virtualSize != null) {
+      query.addAll({'virtual': '1', 'w': '${virtualSize.$1}', 'h': '${virtualSize.$2}'});
+    }
     final res = await _send(
       () => _client.post(
-        _uri(['stream', 'offer'], {'fps': '$fps', 'mbps': '$mbps'}),
+        _uri(['stream', 'offer'], query),
         headers: {..._headers, 'Content-Type': 'application/json'},
         body: jsonEncode({'sdp': sdp}),
       ),
@@ -121,6 +126,13 @@ class RemoteApi {
   }
 
   Future<void> streamStop() => _postAction(['stream', 'stop']);
+
+  /// 电脑上装没装虚拟屏幕驱动
+  Future<bool> virtualDisplayAvailable() async {
+    final res = await _send(() => _client.get(_uri(['stream', 'info']), headers: _headers),
+        timeout: const Duration(seconds: 6));
+    return (_decode(res) as Map<String, dynamic>)['virtualDisplay'] == true;
+  }
 }
 
 class PcStatus {

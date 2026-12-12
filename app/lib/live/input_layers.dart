@@ -1,0 +1,462 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:material_ui/material_ui.dart';
+
+/// 发给电脑的一条操作消息（会被转成 JSON 经数据通道发出去）
+typedef SendInput = void Function(Map<String, Object?> message);
+
+/// 直接触控：手指在画面上的位置原样变成电脑屏幕上的触摸点。
+/// 拖动、双指缩放、长按（= 右键）、滑动滚动，全部由 Windows 按触摸屏处理，和平板一样。
+class TouchInputLayer extends StatefulWidget {
+  const TouchInputLayer({super.key, required this.videoRect, required this.send});
+
+  /// 画面在这个控件里的位置（用来把手指位置换算成 0~1 的比例）
+  final Rect videoRect;
+  final SendInput send;
+
+  @override
+  State<TouchInputLayer> createState() => _TouchInputLayerState();
+}
+
+class _TouchInputLayerState extends State<TouchInputLayer> {
+  final _points = <int, Offset>{};
+
+  Offset _normalize(Offset local) {
+    final r = widget.videoRect;
+    if (r.width <= 0 || r.height <= 0) return const Offset(0.5, 0.5);
+    return Offset(
+      ((local.dx - r.left) / r.width).clamp(0.0, 1.0),
+      ((local.dy - r.top) / r.height).clamp(0.0, 1.0),
+    );
+  }
+
+  void _emit(int changed, String state) {
+    widget.send({
+      't': 'touch',
+      'p': [
+        for (final e in _points.entries)
+          {
+            'id': e.key,
+            'x': _round(e.value.dx),
+            'y': _round(e.value.dy),
+            's': e.key == changed ? state : 'move',
+          }
+      ],
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: (e) {
+        if (_points.length >= 10) return;
+        _points[e.pointer] = _normalize(e.localPosition);
+        _emit(e.pointer, 'down');
+      },
+      onPointerMove: (e) {
+        if (!_points.containsKey(e.pointer)) return;
+        _points[e.pointer] = _normalize(e.localPosition);
+        _emit(e.pointer, 'move');
+      },
+      onPointerUp: (e) => _end(e.pointer, e.localPosition),
+      onPointerCancel: (e) => _end(e.pointer, null),
+    );
+  }
+
+  void _end(int pointer, Offset? local) {
+    if (!_points.containsKey(pointer)) return;
+    if (local != null) _points[pointer] = _normalize(local);
+    _emit(pointer, 'up');
+    _points.remove(pointer);
+  }
+}
+
+/// 鼠标模式：整个手机屏幕当笔记本触控板用。
+///   一指滑动      移动光标
+///   一指轻点      左键单击（连点两下 = 双击）
+///   点一下再按住拖  按住左键拖动（选文字、拖窗口）
+///   两指轻点      右键
+///   两指上下左右滑  滚动
+///   两指张合      放大 / 缩小手机上的画面（只是看得更清楚，不改电脑）
+class MouseInputLayer extends StatefulWidget {
+  const MouseInputLayer({
+    super.key,
+    required this.videoRect,
+    required this.screenWidth,
+    required this.zoom,
+    required this.send,
+    required this.onPinch,
+  });
+
+  final Rect videoRect;
+
+  /// 电脑屏幕的宽度（像素），用来换算手指移动多少 = 光标移动多少
+  final int screenWidth;
+  final double zoom;
+  final SendInput send;
+
+  /// 两指缩放：焦点、这一下的缩放倍数、焦点移动了多少
+  final void Function(Offset focal, double scale, Offset pan) onPinch;
+
+  @override
+  State<MouseInputLayer> createState() => _MouseInputLayerState();
+}
+
+enum _TwoFinger { undecided, scroll, pinch }
+
+class _MouseInputLayerState extends State<MouseInputLayer> {
+  static const _speed = 1.6; // 光标比手指快一点，少划几下就能横跨屏幕
+  static const _tapSlop = 10.0;
+  static const _wheelPerPixel = 2.5; // 手指滑 1 像素 ≈ 滚动 2.5 个滚轮单位（120 = 一格）
+
+  final _points = <int, Offset>{};
+  final _starts = <int, Offset>{};
+  DateTime _gestureStart = DateTime.now();
+  int _maxPointers = 0;
+  bool _moved = false;
+  bool _dragging = false; // 正按着左键拖
+  bool _maybeDrag = false; // 刚点过一下，这次按下如果移动就是拖动
+  DateTime? _lastTapUp;
+  Offset? _lastTapPos;
+  _TwoFinger _two = _TwoFinger.undecided;
+  double? _startDistance;
+  double? _lastDistance;
+  Offset? _lastFocal;
+
+  double get _pixelsPerPoint {
+    final w = widget.videoRect.width;
+    if (w <= 0) return 1;
+    return widget.screenWidth / w / widget.zoom * _speed;
+  }
+
+  void _click(String button) {
+    widget.send({'t': 'btn', 'b': button, 'd': true});
+    widget.send({'t': 'btn', 'b': button, 'd': false});
+  }
+
+  Offset _focal() {
+    var sum = Offset.zero;
+    for (final p in _points.values) {
+      sum += p;
+    }
+    return sum / _points.length.toDouble();
+  }
+
+  double _distance() {
+    final list = _points.values.take(2).toList();
+    return (list[0] - list[1]).distance;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: _down,
+      onPointerMove: _move,
+      onPointerUp: (e) => _up(e.pointer, e.localPosition),
+      onPointerCancel: (e) => _up(e.pointer, e.localPosition),
+    );
+  }
+
+  void _down(PointerDownEvent e) {
+    if (_points.isEmpty) {
+      _gestureStart = DateTime.now();
+      _maxPointers = 0;
+      _moved = false;
+      _two = _TwoFinger.undecided;
+      final last = _lastTapUp;
+      _maybeDrag = last != null &&
+          DateTime.now().difference(last) < const Duration(milliseconds: 300) &&
+          _lastTapPos != null &&
+          (_lastTapPos! - e.localPosition).distance < 40;
+    }
+    _points[e.pointer] = e.localPosition;
+    _starts[e.pointer] = e.localPosition;
+    _maxPointers = max(_maxPointers, _points.length);
+    if (_points.length == 2) {
+      _startDistance = _lastDistance = _distance();
+      _lastFocal = _focal();
+      if (_dragging) {
+        widget.send({'t': 'btn', 'b': 'left', 'd': false});
+        _dragging = false;
+      }
+    }
+  }
+
+  void _move(PointerMoveEvent e) {
+    if (!_points.containsKey(e.pointer)) return;
+    _points[e.pointer] = e.localPosition;
+    if ((e.localPosition - _starts[e.pointer]!).distance > _tapSlop) _moved = true;
+
+    if (_points.length == 1 && _maxPointers == 1) {
+      if (_maybeDrag && _moved && !_dragging) {
+        _dragging = true;
+        widget.send({'t': 'btn', 'b': 'left', 'd': true});
+      }
+      final d = e.delta * _pixelsPerPoint;
+      if (d != Offset.zero) widget.send({'t': 'move', 'dx': _round(d.dx), 'dy': _round(d.dy)});
+    } else if (_points.length == 2) {
+      final focal = _focal();
+      final dist = _distance();
+      final focalDelta = focal - (_lastFocal ?? focal);
+      if (_two == _TwoFinger.undecided) {
+        final ratio = dist / (_startDistance ?? dist);
+        if ((ratio - 1).abs() > 0.08) {
+          _two = _TwoFinger.pinch;
+        } else if (_moved) {
+          _two = _TwoFinger.scroll;
+        }
+      }
+      if (_two == _TwoFinger.scroll) {
+        widget.send({
+          't': 'wheel',
+          'dx': _round(-focalDelta.dx * _wheelPerPixel),
+          'dy': _round(focalDelta.dy * _wheelPerPixel),
+        });
+      } else if (_two == _TwoFinger.pinch) {
+        final last = _lastDistance ?? dist;
+        widget.onPinch(focal, last > 0 ? dist / last : 1, focalDelta);
+      }
+      _lastFocal = focal;
+      _lastDistance = dist;
+    }
+  }
+
+  void _up(int pointer, Offset position) {
+    if (!_points.containsKey(pointer)) return;
+    _points.remove(pointer);
+    _starts.remove(pointer);
+    if (_points.length == 1) {
+      // 两指变一指：不要把剩下那根手指当成移动光标，等全部抬起
+      _lastFocal = null;
+    }
+    if (_points.isNotEmpty) return;
+
+    final quick = DateTime.now().difference(_gestureStart) < const Duration(milliseconds: 300);
+    if (_dragging) {
+      widget.send({'t': 'btn', 'b': 'left', 'd': false});
+      _dragging = false;
+      _lastTapUp = null;
+    } else if (_maxPointers == 1 && !_moved && quick) {
+      _click('left');
+      _lastTapUp = DateTime.now();
+      _lastTapPos = position;
+    } else if (_maxPointers == 2 && !_moved && quick && _two == _TwoFinger.undecided) {
+      _click('right');
+      _lastTapUp = null;
+    } else {
+      _lastTapUp = null;
+    }
+    _maybeDrag = false;
+  }
+}
+
+double _round(double v) => (v * 10000).roundToDouble() / 10000;
+
+/// 键盘面板：一排常用按键 + 一个输入框（用手机自带输入法打字，中文也可以）
+class KeyboardPanel extends StatefulWidget {
+  const KeyboardPanel({super.key, required this.send, required this.onClose});
+
+  final SendInput send;
+  final VoidCallback onClose;
+
+  @override
+  State<KeyboardPanel> createState() => _KeyboardPanelState();
+}
+
+class _KeyboardPanelState extends State<KeyboardPanel> {
+  // 输入框里永远留一个看不见的字符：这样输入框"空了"还能按删除键，我们就知道要发退格
+  static const _sentinel = '\u200B';
+  final _controller = TextEditingController(text: _sentinel);
+  final _focus = FocusNode();
+  bool _resetting = false;
+  final _held = <String>{}; // 按住的修饰键（Ctrl / Alt / Shift / Win），下一个按键会带上它们
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_onChanged);
+    _reset();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _reset() {
+    _resetting = true;
+    _controller.value = const TextEditingValue(
+      text: _sentinel,
+      selection: TextSelection.collapsed(offset: _sentinel.length),
+    );
+    _resetting = false;
+  }
+
+  void _onChanged() {
+    if (_resetting) return;
+    final v = _controller.value;
+    // 正在用输入法拼字（比如拼音还没选字）：先不发
+    if (v.composing.isValid && !v.composing.isCollapsed) return;
+    final text = v.text;
+    if (text == _sentinel) return;
+    if (!text.contains(_sentinel)) {
+      // 看不见的字符被删掉了 = 按了退格
+      final typed = text;
+      if (typed.isEmpty) {
+        _key(['backspace']);
+      } else {
+        _typeText(typed);
+      }
+    } else {
+      final typed = text.replaceAll(_sentinel, '');
+      if (typed.isNotEmpty) _typeText(typed);
+    }
+    _reset();
+  }
+
+  void _typeText(String s) {
+    if (_held.isNotEmpty && s.length == 1) {
+      // 按住了 Ctrl 之类：当组合键发（比如 Ctrl + A）
+      _key([s.toLowerCase()]);
+    } else {
+      widget.send({'t': 'text', 's': s});
+    }
+  }
+
+  void _key(List<String> keys) {
+    final all = [..._held, ...keys];
+    widget.send({'t': 'key', 'k': all});
+    if (_held.isNotEmpty) setState(_held.clear);
+  }
+
+  Widget _btn(String label, List<String> keys) => _KeyButton(label: label, onTap: () => _key(keys));
+
+  Widget _modifier(String label, String key) => _KeyButton(
+        label: label,
+        active: _held.contains(key),
+        onTap: () => setState(() => _held.contains(key) ? _held.remove(key) : _held.add(key)),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0xEE202124),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(6, 6, 6, 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(children: [
+                  _btn('Esc', ['esc']),
+                  _btn('Tab', ['tab']),
+                  _modifier('Ctrl', 'ctrl'),
+                  _modifier('Alt', 'alt'),
+                  _modifier('Shift', 'shift'),
+                  _modifier('Win', 'win'),
+                  _btn('←', ['left']),
+                  _btn('↑', ['up']),
+                  _btn('↓', ['down']),
+                  _btn('→', ['right']),
+                  _btn('Del', ['delete']),
+                  _btn('Home', ['home']),
+                  _btn('End', ['end']),
+                  _btn('复制', ['ctrl', 'c']),
+                  _btn('粘贴', ['ctrl', 'v']),
+                  _btn('撤销', ['ctrl', 'z']),
+                  _btn('全选', ['ctrl', 'a']),
+                  _btn('切窗口', ['alt', 'tab']),
+                  for (var i = 1; i <= 12; i++) _btn('F$i', ['f$i']),
+                ]),
+              ),
+              Row(children: [
+                Expanded(
+                  child: TextField(
+                    controller: _controller,
+                    focusNode: _focus,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    keyboardType: TextInputType.multiline,
+                    maxLines: 1,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) {
+                      _key(['enter']);
+                      _focus.requestFocus();
+                    },
+                    style: const TextStyle(color: Colors.white),
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      hintText: '在这里打字，直接发到电脑',
+                      hintStyle: TextStyle(color: Colors.white38),
+                      border: InputBorder.none,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.keyboard_return, color: Colors.white),
+                  tooltip: '回车',
+                  onPressed: () => _key(['enter']),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.keyboard_hide, color: Colors.white),
+                  tooltip: '收起键盘',
+                  onPressed: widget.onClose,
+                ),
+              ]),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _KeyButton extends StatelessWidget {
+  const _KeyButton({required this.label, required this.onTap, this.active = false});
+
+  final String label;
+  final VoidCallback onTap;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(2),
+      child: Material(
+        color: active ? Colors.blueAccent : const Color(0xFF3C4043),
+        borderRadius: BorderRadius.circular(6),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(6),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: Text(label, style: const TextStyle(color: Colors.white, fontSize: 13)),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 防抖：短时间内多次调用只执行最后一次（比如手机转动时方向会抖几下）
+class Debouncer {
+  Debouncer(this.delay);
+  final Duration delay;
+  Timer? _timer;
+
+  void call(VoidCallback action) {
+    _timer?.cancel();
+    _timer = Timer(delay, action);
+  }
+
+  void cancel() => _timer?.cancel();
+}

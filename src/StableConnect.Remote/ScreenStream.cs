@@ -1,27 +1,34 @@
 using System.Diagnostics;
 using System.Net;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
 using SIPSorcery.Net;
 using SIPSorceryMedia.Abstractions;
 
 namespace StableConnect.Remote;
 
 /// <summary>
-/// 实时看屏幕（第一版：只看，不能操作）。
+/// 实时看屏幕 + 操作电脑。
 ///
 /// 流程：
-///   1. 手机（或网页）用 WebRTC 生成一个"我想收视频"的请求（offer），带着令牌 POST 到 /api/stream/offer；
+///   1. 手机用 WebRTC 生成一个请求（offer，里面有"收视频"和一条"操作数据通道"），带着令牌 POST 到 /api/stream/offer；
 ///   2. 这里创建 WebRTC 连接，回一个答复（answer）；
-///   3. 连接建立后启动 FFmpeg：ddagrab 用显卡抓屏，h264_nvenc 用显卡压缩成 H.264，
-///      压缩结果从 FFmpeg 的标准输出流出来；
-///   4. 这里把数据切成一帧一帧，通过 WebRTC 发给手机。
+///   3. 连接建立后：
+///        - 看虚拟屏幕：先把虚拟屏幕开好、调成手机要的分辨率，再用 gfxcapture 抓这块屏；
+///        - 看电脑主屏：用 ddagrab 抓主屏；
+///      h264_nvenc 用显卡压缩成 H.264，从 FFmpeg 的标准输出流出来，切成一帧一帧发给手机；
+///   4. 手机的触摸 / 鼠标 / 键盘操作从数据通道过来，交给 InputInjector；
+///      手机要换分辨率（比如手机转成横屏）也走数据通道：{"t":"res","w":2556,"h":1179}，
+///      这里换好分辨率后重启 FFmpeg，视频不断线。
 ///
 /// 同一时间只允许一个人看；新的连接进来会关掉旧的。
-/// 网络端口只开在 Tailscale 地址上（和遥控器本身一样），视频经过 WebRTC 自带的加密（DTLS-SRTP）。
+/// 网络端口只开在 Tailscale 地址上（和遥控器本身一样），视频和操作都经过 WebRTC 自带的加密（DTLS）。
 /// </summary>
 public static class ScreenStream
 {
-    public sealed record Options(int Display, int Fps, int Mbps);
+    /// <summary>Virtual=true 时看虚拟屏幕（Width×Height），否则看电脑主屏</summary>
+    public sealed record Options(int Fps, int Mbps, bool Virtual, int Width, int Height);
 
     static readonly object Gate = new();
     static Session? current;
@@ -29,6 +36,8 @@ public static class ScreenStream
     public static async Task<string> StartAsync(string offerSdp, IPAddress? bindIp, Options options, Action<string> log)
     {
         var ffmpeg = FindFfmpeg() ?? throw new InvalidOperationException("找不到 tools\\ffmpeg\\ffmpeg.exe");
+        if (options.Virtual && !VirtualDisplay.IsInstalled)
+            throw new InvalidOperationException("电脑上没装虚拟屏幕驱动，请先运行 tools\\VirtualDisplay\\install.ps1");
         var session = new Session(bindIp, options, ffmpeg, log);
         Session? old;
         lock (Gate) { old = current; current = session; }
@@ -73,14 +82,21 @@ public static class ScreenStream
         readonly Options options;
         readonly string ffmpegPath;
         readonly Action<string> log;
+        readonly SemaphoreSlim captureGate = new(1, 1);
+        RTCDataChannel? channel;
+        InputInjector? input;
         Process? ffmpeg;
-        int closed;
+        Task? pump;
+        (int W, int H) wanted;            // 手机最新要的分辨率
+        VirtualDisplay.Screen? screen;    // 正在看的屏幕
+        int started, closed;
 
         public Session(IPAddress? bindIp, Options options, string ffmpegPath, Action<string> log)
         {
             this.options = options;
             this.ffmpegPath = ffmpegPath;
             this.log = log;
+            wanted = (options.Width, options.Height);
 
             pc = new RTCPeerConnection(new RTCConfiguration
             {
@@ -94,10 +110,20 @@ public static class ScreenStream
                 "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f");
             pc.addTrack(new MediaStreamTrack(h264, MediaStreamStatusEnum.SendOnly));
 
+            pc.ondatachannel += dc =>
+            {
+                channel = dc;
+                dc.onmessage += (_, _, data) => OnMessage(Encoding.UTF8.GetString(data));
+                dc.onopen += () => SendScreenInfo();
+            };
+
             pc.onconnectionstatechange += state =>
             {
                 log($"看屏幕：连接状态 {state}");
-                if (state == RTCPeerConnectionState.connected) StartFfmpeg();
+                if (state == RTCPeerConnectionState.connected)
+                {
+                    if (Interlocked.Exchange(ref started, 1) == 0) _ = Task.Run(() => RestartCaptureAsync(first: true));
+                }
                 else if (state is RTCPeerConnectionState.failed or RTCPeerConnectionState.closed or RTCPeerConnectionState.disconnected)
                     Close("连接断开");
             };
@@ -114,21 +140,100 @@ public static class ScreenStream
             return pc.localDescription.sdp.ToString();
         }
 
-        void StartFfmpeg()
+        void OnMessage(string json)
         {
-            if (ffmpeg != null || closed != 0) return;
+            if (closed != 0) return;
+            if (json.Contains("\"res\""))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(json);
+                    var m = doc.RootElement;
+                    if (m.GetProperty("t").GetString() == "res")
+                    {
+                        if (!options.Virtual) { Send(new { t = "error", msg = "看电脑主屏时不能改分辨率" }); return; }
+                        lock (this) wanted = VirtualDisplay.Normalize(m.GetProperty("w").GetInt32(), m.GetProperty("h").GetInt32());
+                        _ = Task.Run(() => RestartCaptureAsync(first: false));
+                        return;
+                    }
+                }
+                catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException) { return; }
+            }
+            input?.Handle(json);
+        }
+
+        /// <summary>（重新）准备屏幕并启动 FFmpeg。连续几次换分辨率时只做最后一次</summary>
+        async Task RestartCaptureAsync(bool first)
+        {
+            await captureGate.WaitAsync();
+            try
+            {
+                if (closed != 0) return;
+                (int W, int H) target;
+                lock (this) target = wanted;
+                if (!first && screen != null && screen.Width == target.W && screen.Height == target.H && ffmpeg != null) return;
+
+                Send(new { t = "status", msg = options.Virtual ? $"正在准备 {target.W}×{target.H} 的屏幕…" : "正在准备画面…" });
+                await StopFfmpegAsync();
+                if (closed != 0) return;
+
+                screen = options.Virtual
+                    ? await VirtualDisplay.EnsureAsync(target.W, target.H, log)
+                    : VirtualDisplay.PrimaryScreen();
+                if (closed != 0) return;
+
+                if (input == null) input = new InputInjector(screen, log);
+                else input.SetTarget(screen);
+
+                StartFfmpeg(screen);
+                SendScreenInfo();
+            }
+            catch (Exception e)
+            {
+                log("看屏幕：" + e.Message);
+                Send(new { t = "error", msg = e.Message });
+                if (first) Close("准备屏幕失败");
+            }
+            finally { captureGate.Release(); }
+        }
+
+        void SendScreenInfo()
+        {
+            var s = screen;
+            if (s != null) Send(new { t = "screen", w = s.Width, h = s.Height, @virtual = options.Virtual });
+        }
+
+        void Send(object message)
+        {
+            try
+            {
+                var dc = channel;
+                if (dc != null && dc.readyState == RTCDataChannelState.open) dc.send(JsonSerializer.Serialize(message));
+            }
+            catch { }
+        }
+
+        void StartFfmpeg(VirtualDisplay.Screen s)
+        {
             var o = options;
             int kbps = o.Mbps * 1000;
-            // 参数说明：
-            //   ddagrab        Windows 桌面复制接口抓屏，画面一直留在显卡里（不经过 CPU）
+            // 抓屏：
+            //   gfxcapture  Windows 新的抓屏接口，按显示器句柄抓指定的那块屏（用于虚拟屏幕）；
+            //               输出尺寸固定成屏幕尺寸，万一刚换完分辨率系统还没完全切好，也不会卡在旧尺寸
+            //   ddagrab     桌面复制接口，抓主屏（第一版就用它，很稳）
+            // 两种方式画面都一直留在显卡里（不经过 CPU）。
+            // 编码参数：
             //   h264_nvenc     NVIDIA 显卡硬件编码；p1 + ull + zerolatency = 最低延迟
             //   baseline/bf 0  不用 B 帧，手机收到一帧就能马上显示
             //   cbr + bufsize  码率稳定，单帧不会突然变得特别大
             //   g              每 2 秒一个完整画面（关键帧），丢包后最多 2 秒自动恢复
             //   aud 1          每帧前加分隔符，方便这里把数据切成一帧一帧
+            string capture = o.Virtual
+                ? $"gfxcapture=hmonitor={s.HMonitor.ToInt64()}:max_framerate={o.Fps}:capture_cursor=1:width={s.Width}:height={s.Height}:resize_mode=scale"
+                : $"ddagrab=output_idx=0:framerate={o.Fps}:draw_mouse=1";
             var args = string.Join(' ',
                 "-hide_banner -loglevel error -nostats",
-                $"-filter_complex \"ddagrab=output_idx={o.Display}:framerate={o.Fps}:draw_mouse=1\"",
+                $"-filter_complex \"{capture}\"",
                 "-c:v h264_nvenc -preset p1 -tune ull -zerolatency 1 -profile:v baseline -bf 0",
                 $"-rc cbr -b:v {kbps}k -maxrate {kbps}k -bufsize {kbps / o.Fps * 2}k",
                 $"-g {o.Fps * 2} -forced-idr 1 -aud 1",
@@ -146,15 +251,25 @@ public static class ScreenStream
                 EnableRaisingEvents = true,
             };
             p.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) log("FFmpeg：" + e.Data); };
-            p.Exited += (_, _) => { if (closed == 0) Close($"FFmpeg 意外退出（{SafeExitCode(p)}）"); };
+            p.Exited += (_, _) => { if (closed == 0 && ffmpeg == p) Close($"FFmpeg 意外退出（{SafeExitCode(p)}）"); };
             p.Start();
             ChildProcessGuard.Add(p);
             p.BeginErrorReadLine();
             ffmpeg = p;
-            log($"看屏幕：开始（显示器 {o.Display}，{o.Fps} 帧/秒，{o.Mbps} Mbps）");
+            log($"看屏幕：开始（{(o.Virtual ? "虚拟屏幕" : "主屏")} {s.Width}×{s.Height}，{o.Fps} 帧/秒，{o.Mbps} Mbps）");
 
             var stdout = p.StandardOutput.BaseStream;
-            _ = Task.Run(() => PumpFrames(stdout));
+            pump = Task.Run(() => PumpFrames(stdout));
+        }
+
+        async Task StopFfmpegAsync()
+        {
+            var p = ffmpeg;
+            ffmpeg = null;
+            if (p == null) return;
+            try { if (!p.HasExited) p.Kill(); } catch { }
+            if (pump != null) await Task.WhenAny(pump, Task.Delay(3000));
+            pump = null;
         }
 
         static string SafeExitCode(Process p) { try { return p.ExitCode.ToString(); } catch { return "?"; } }
@@ -216,7 +331,7 @@ public static class ScreenStream
             {
                 log("看屏幕：发送出错 " + e.Message);
             }
-            log($"看屏幕：共发送 {frames} 帧");
+            log($"看屏幕：这一段共发送 {frames} 帧");
         }
 
         static int FindStartCode(byte[] b, int from, int to, out int scLen)
@@ -237,9 +352,14 @@ public static class ScreenStream
         {
             if (Interlocked.Exchange(ref closed, 1) != 0) return;
             log($"看屏幕：结束（{reason}）");
-            try { if (ffmpeg is { HasExited: false }) ffmpeg.Kill(); } catch { }
+            var p = ffmpeg;
+            ffmpeg = null;
+            try { if (p is { HasExited: false }) p.Kill(); } catch { }
+            try { input?.Dispose(); } catch { }
             try { pc.close(); } catch { }
             lock (Gate) { if (current == this) current = null; }
+            // 虚拟屏幕过半分钟再关：手机切到后台再回来、或者换画质重连时，不用重新开屏
+            if (options.Virtual) VirtualDisplay.ScheduleOff(TimeSpan.FromSeconds(30), log);
         }
     }
 }

@@ -169,20 +169,34 @@ api.MapGet("/ipa", () =>
 });
 
 // 实时看屏幕（WebRTC）。请求体 {"sdp": "..."}（手机生成的 offer），返回 {"type":"answer","sdp":"..."}
-// /api/stream/offer?display=0&fps=60&mbps=12
-api.MapPost("/stream/offer", async (HttpRequest req, int? display, int? fps, int? mbps) =>
+// /api/stream/offer?fps=60&mbps=12                       看电脑主屏
+// /api/stream/offer?fps=60&mbps=12&virtual=1&w=1179&h=2556 看虚拟屏幕（分辨率由手机定）
+api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @virtual, int? w, int? h) =>
 {
     var body = await JsonSerializer.DeserializeAsync<Dictionary<string, string>>(req.Body);
     if (body == null || !body.TryGetValue("sdp", out var offer) || string.IsNullOrWhiteSpace(offer))
         return Results.BadRequest(new { error = "缺少 sdp" });
 
+    var (width, height) = VirtualDisplay.Normalize(w ?? 1920, h ?? 1080);
     var options = new ScreenStream.Options(
-        Display: Math.Clamp(display ?? 0, 0, 7),
         Fps: Math.Clamp(fps ?? 60, 5, 60),
-        Mbps: Math.Clamp(mbps ?? 12, 1, 50));
-    var answer = await ScreenStream.StartAsync(offer, tailscaleIp, options, Log);
-    return Results.Ok(new { type = "answer", sdp = answer });
+        Mbps: Math.Clamp(mbps ?? 12, 1, 50),
+        Virtual: @virtual == 1,
+        Width: width,
+        Height: height);
+    try
+    {
+        var answer = await ScreenStream.StartAsync(offer, tailscaleIp, options, Log);
+        return Results.Ok(new { type = "answer", sdp = answer });
+    }
+    catch (InvalidOperationException e)
+    {
+        return Results.BadRequest(new { error = e.Message });
+    }
 });
+
+// 虚拟屏幕驱动装了没有（手机据此决定显示哪些选项）
+api.MapGet("/stream/info", () => Results.Ok(new { virtualDisplay = VirtualDisplay.IsInstalled }));
 
 api.MapPost("/stream/stop", () => { ScreenStream.StopAll(); return Ok("已停止"); });
 
@@ -196,6 +210,13 @@ else
 Console.WriteLine($"  访问令牌在配置文件里：{configPath}");
 Console.WriteLine("关闭这个窗口即可停止。");
 Console.WriteLine();
+
+// 遥控器关闭时：停止看屏幕，关掉虚拟屏幕（不留一块多余的屏）
+app.Lifetime.ApplicationStopping.Register(() =>
+{
+    ScreenStream.StopAll();
+    VirtualDisplay.TurnOffNow(Log);
+});
 
 app.Run();
 
