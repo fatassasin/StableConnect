@@ -168,6 +168,24 @@ api.MapGet("/ipa", () =>
     return Results.File(ipa.FullName, "application/octet-stream", "StableConnect.ipa");
 });
 
+// 实时看屏幕（WebRTC）。请求体 {"sdp": "..."}（手机生成的 offer），返回 {"type":"answer","sdp":"..."}
+// /api/stream/offer?display=0&fps=60&mbps=12
+api.MapPost("/stream/offer", async (HttpRequest req, int? display, int? fps, int? mbps) =>
+{
+    var body = await JsonSerializer.DeserializeAsync<Dictionary<string, string>>(req.Body);
+    if (body == null || !body.TryGetValue("sdp", out var offer) || string.IsNullOrWhiteSpace(offer))
+        return Results.BadRequest(new { error = "缺少 sdp" });
+
+    var options = new ScreenStream.Options(
+        Display: Math.Clamp(display ?? 0, 0, 7),
+        Fps: Math.Clamp(fps ?? 60, 5, 60),
+        Mbps: Math.Clamp(mbps ?? 12, 1, 50));
+    var answer = await ScreenStream.StartAsync(offer, tailscaleIp, options, Log);
+    return Results.Ok(new { type = "answer", sdp = answer });
+});
+
+api.MapPost("/stream/stop", () => { ScreenStream.StopAll(); return Ok("已停止"); });
+
 // ── 4. 启动 ─────────────────────────────────────────────────────────────
 Console.WriteLine("StableConnect 遥控器已启动");
 Console.WriteLine($"  本机测试： http://127.0.0.1:{config.Port}");

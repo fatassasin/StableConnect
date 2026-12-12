@@ -106,6 +106,21 @@ class RemoteApi {
   }
 
   Future<String> launchApp(String name) => _postAction(['apps', name]);
+
+  /// 实时画面：把手机生成的 WebRTC offer 发给电脑，返回电脑的 answer（SDP 文本）
+  Future<String> streamOffer(String sdp, {int fps = 60, int mbps = 12}) async {
+    final res = await _send(
+      () => _client.post(
+        _uri(['stream', 'offer'], {'fps': '$fps', 'mbps': '$mbps'}),
+        headers: {..._headers, 'Content-Type': 'application/json'},
+        body: jsonEncode({'sdp': sdp}),
+      ),
+      timeout: const Duration(seconds: 20),
+    );
+    return _decode(res)['sdp'] as String;
+  }
+
+  Future<void> streamStop() => _postAction(['stream', 'stop']);
 }
 
 class PcStatus {

@@ -124,6 +124,17 @@ New-NetFirewallRule -DisplayName "StableConnect 遥控器" -Direction Inbound -P
 | GET | `/api/apps` | 可以打开的程序列表 |
 | POST | `/api/apps/{名字}` | 打开程序 |
 
+## 实时画面（第一版：只能看）
+
+手机 App 的“实时画面”或网页里的“开始看”：电脑用显卡抓屏（FFmpeg ddagrab）、显卡压缩成 H.264（NVENC），通过 WebRTC 经 Tailscale 直接传到手机，延迟很低。
+
+- 需要 `tools\ffmpeg\ffmpeg.exe`（较新的 FFmpeg，要带 ddagrab 和 h264_nvenc；文件很大，不提交到仓库）。
+- 接口：`POST /api/stream/offer?fps=60&mbps=12`，请求体 `{"sdp": "..."}`，返回电脑的 answer；`POST /api/stream/stop` 停止。
+- 视频的 UDP 端口只开在 Tailscale 地址上，防火墙规则“StableConnect 实时画面 (UDP)”只允许 100.64.0.0/10。
+- 同一时间只能一个人看；手机断开约 15 秒后电脑自动停止抓屏。
+- 目前按电脑屏幕原始分辨率传（4K），手机上可以双指放大看细节。以后会加一块和手机尺寸一样的虚拟屏幕，以及触摸操作。
+- 开发时可以在电脑上测试手机端代码：`flutter run -d windows -t tool/live_preview.dart --dart-define=TOKEN=...`
+
 ## 已知限制
 
 - **必须在你登录 Windows 之后运行**，不能做成系统服务。服务运行在一个看不见的独立会话里，锁屏、剪贴板、截图都会失效。

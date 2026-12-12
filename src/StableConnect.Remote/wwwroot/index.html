@@ -72,6 +72,9 @@
   #login p { margin: 0 0 10px; font-size: 14px; color: var(--muted); }
   #login input { margin-bottom: 8px; letter-spacing: 1px; }
   .linkbtn { background: none; min-height: 0; padding: 0; font-size: 12px; color: var(--muted); text-decoration: underline; }
+  .live { display: none; margin-top: 10px; }
+  .live video { width: 100%; border-radius: 10px; background: #000; display: block; }
+  .livestat { font-size: 12px; opacity: .7; margin-top: 6px; text-align: center; font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
@@ -139,6 +142,18 @@
         <button onclick="shot(1)">截图（清晰）</button>
       </div>
       <div class="shot" id="shotBox"><a id="shotLink" target="_blank"><img id="shotImg" alt="电脑截图"></a></div>
+    </section>
+
+    <section>
+      <h2>实时画面</h2>
+      <div class="grid two">
+        <button class="primary" onclick="startLive()">开始看</button>
+        <button onclick="stopLive()">停止</button>
+      </div>
+      <div class="live" id="liveBox">
+        <video id="liveVideo" autoplay playsinline muted onclick="liveFullscreen()"></video>
+        <div class="livestat" id="liveStat">未连接</div>
+      </div>
     </section>
 
     <section id="appsBox" style="display:none">
@@ -303,6 +318,76 @@
       $("shotBox").style.display = "block";
       toast("完成，点图片可以全屏放大");
     } catch (e) { toast(e.message, true); }
+  }
+
+  // ── 实时画面：浏览器自带 WebRTC。这里发出"我想收视频"的请求，电脑回答后直接点对点传视频 ──
+  let livePc = null, liveTimer = null, lastStat = null;
+
+  async function startLive() {
+    stopLive(true);
+    $("liveBox").style.display = "block";
+    $("liveStat").textContent = "正在连接…";
+    const pc = livePc = new RTCPeerConnection();
+    const tr = pc.addTransceiver("video", { direction: "recvonly" });
+    const h264 = (RTCRtpReceiver.getCapabilities("video")?.codecs || []).filter(c => /h264/i.test(c.mimeType));
+    if (h264.length && tr.setCodecPreferences) tr.setCodecPreferences(h264);
+    pc.ontrack = e => { $("liveVideo").srcObject = e.streams[0] || new MediaStream([e.track]); };
+    pc.onconnectionstatechange = () => {
+      if (pc !== livePc) return;
+      if (pc.connectionState === "connected") toast("已连上");
+      if (pc.connectionState === "failed") { toast("连接失败", true); stopLive(true); }
+    };
+    try {
+      await pc.setLocalDescription(await pc.createOffer());
+      // 等本机的网络地址收集完（最多 2 秒），一次性发给电脑
+      await new Promise(r => {
+        if (pc.iceGatheringState === "complete") return r();
+        pc.addEventListener("icegatheringstatechange", () => pc.iceGatheringState === "complete" && r());
+        setTimeout(r, 2000);
+      });
+      const answer = await api("POST", "/stream/offer?fps=60&mbps=12", { sdp: pc.localDescription.sdp });
+      await pc.setRemoteDescription(answer);
+    } catch (e) {
+      toast(e.message, true);
+      stopLive(true);
+      return;
+    }
+    lastStat = null;
+    liveTimer = setInterval(updateLiveStat, 1000);
+  }
+
+  async function updateLiveStat() {
+    if (!livePc) return;
+    const stats = await livePc.getStats();
+    stats.forEach(r => {
+      if (r.type !== "inbound-rtp" || r.kind !== "video") return;
+      let text = (r.frameWidth ? r.frameWidth + "×" + r.frameHeight : "等待画面") + " · " + Math.round(r.framesPerSecond || 0) + " 帧/秒";
+      if (lastStat) {
+        const mbps = (r.bytesReceived - lastStat.bytes) * 8 / ((r.timestamp - lastStat.time) * 1000);
+        text += " · " + mbps.toFixed(1) + " Mbps";
+      }
+      if (r.jitterBufferEmittedCount) text += " · 缓冲 " + Math.round(r.jitterBufferDelay / r.jitterBufferEmittedCount * 1000) + " ms";
+      text += " · 丢包 " + (r.packetsLost || 0);
+      lastStat = { bytes: r.bytesReceived, time: r.timestamp };
+      $("liveStat").textContent = text;
+    });
+  }
+
+  function stopLive(silent) {
+    clearInterval(liveTimer);
+    if (livePc) {
+      livePc.close();
+      livePc = null;
+      api("POST", "/stream/stop").catch(() => {});
+    }
+    $("liveVideo").srcObject = null;
+    if (!silent) { $("liveBox").style.display = "none"; toast("已停止"); }
+  }
+
+  function liveFullscreen() {
+    const v = $("liveVideo");
+    if (v.requestFullscreen) v.requestFullscreen();
+    else if (v.webkitEnterFullscreen) v.webkitEnterFullscreen();
   }
 
   async function loadApps() {

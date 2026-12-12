@@ -6,3 +6,6 @@ publish/
 
 # 运行时生成，里面有访问令牌，绝不能提交
 data/
+
+# FFmpeg 程序（很大，从本机复制，不提交）
+tools/ffmpeg/

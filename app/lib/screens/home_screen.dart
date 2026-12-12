@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../api.dart';
 import '../settings.dart';
+import 'live_screen.dart';
 import 'screenshot_screen.dart';
 import 'settings_screen.dart';
 
@@ -267,8 +268,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     _ActionTile(icon: Icons.upload, label: '手机→电脑', onTap: _sendClipboard),
                     _ActionTile(icon: Icons.download, label: '电脑→手机', onTap: _fetchClipboard),
                     _ActionTile(
+                      icon: Icons.live_tv,
+                      label: '实时画面',
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => LiveScreen(api: api)),
+                      ),
+                    ),
+                    _ActionTile(
                       icon: Icons.screenshot_monitor,
-                      label: '看屏幕',
+                      label: '截图',
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute(builder: (_) => ScreenshotScreen(api: api)),
                       ),
