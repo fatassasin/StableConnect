@@ -23,15 +23,31 @@ Windows 电脑：StableConnect.Remote.exe
 
 ## 第一次使用
 
-### 1. 启动程序
+### 1. 安装并启动
 
-在项目根目录运行：
+在项目根目录运行（第一次要几分钟，主要是打包界面编辑器）：
 
 ```powershell
-dotnet run --project src\StableConnect.Remote
+powershell -ExecutionPolicy Bypass -File .\tools\install-remote.ps1
 ```
 
-窗口会显示手机访问地址，以及配置文件的位置。第一次运行时会自动生成配置文件 `data\config.json`，它放在 exe 旁边，也就是 `src\StableConnect.Remote\bin\Debug\net8.0-windows\data\config.json`。
+它会把遥控器装到 `publish\remote`、界面编辑器装到 `publish\editor`，设成**开机自动启动**，然后在后台启动。以后改了代码，再运行一次就是更新（加 `-NoEditor` 只更新遥控器，快很多）。
+
+遥控器**没有窗口**，只在任务栏右下角有一个图标（可能藏在 `^` 里面）。右键图标：
+
+| 菜单 | 作用 |
+|---|---|
+| 第二行 | 手机访问地址，或者"正在等待 Tailscale"之类的状态 |
+| 打开界面编辑器 | 打开电脑上的手机模拟器（见下面"编辑主页"） |
+| 查看运行记录 | 谁在什么时候做了什么、出错原因（双击图标也能打开）。也存在 `data\logs` 里，保留 14 天 |
+| 打开配置文件夹 | `config.json`（令牌、程序列表）、`layout.json`（主页布局）所在的文件夹 |
+| 开机自动启动 | 打勾 = 登录 Windows 后自动运行。写在"当前用户"的启动项里，任务管理器的"启动应用"页也能关 |
+| 退出遥控器 | 先停掉看屏幕、把分辨率和显示器改回原样，再退出 |
+
+- 第一次运行时会生成配置文件 `publish\remote\data\config.json`。如果以前用过开发版，安装脚本会把开发版的配置搬过来，令牌不变。
+- 同一时间只能运行一个遥控器；再打开一次只会弹出运行记录窗口。
+- 命令行里可以 `StableConnect.Remote.exe --quit` 让它正常退出（安装脚本就是这样换新版本的）。
+- 开发时也可以直接 `dotnet run --project src\StableConnect.Remote`（要先退出安装版，端口只有一个）。
 
 ### 2. 防火墙放行（只需一次，需要管理员权限）
 
@@ -42,6 +58,12 @@ New-NetFirewallRule -DisplayName "StableConnect 遥控器" -Direction Inbound -P
 ```
 
 这条规则只放行**来自 Tailscale 网络、经过 Tailscale 网卡**的连接，范围很小。
+
+实时画面的视频走 UDP，还需要放行安装版的程序（同样只允许 Tailscale 网络）：
+
+```powershell
+New-NetFirewallRule -DisplayName "StableConnect 实时画面 (UDP，安装版)" -Direction Inbound -Protocol UDP -RemoteAddress 100.64.0.0/10 -Program "S:\S-Program\文档\_Code\Claude_code\StableConnect\publish\remote\StableConnect.Remote.exe" -Action Allow
+```
 
 如果启动时 Windows 弹出"防火墙已阻止此应用的部分功能"，可以直接点取消，上面这条规则已经够用了。
 
@@ -65,9 +87,22 @@ New-NetFirewallRule -DisplayName "StableConnect 遥控器" -Direction Inbound -P
 | 截图 | 截下所有显示器。**电脑锁屏时 Windows 不允许截图** |
 | 打开程序 | 只能打开 `config.json` 里 `Apps` 列出的程序 |
 
+### 编辑主页（按钮的顺序、名字、图标、分组）
+
+App 主页右上角的 ⊞ 按钮（或者长按任意一个按钮）进入"编辑主页"：
+
+- 按住每行右边的 ≡ 上下拖动排序；按钮拖过分组标题，就换到那个分组里。
+- 点按钮：改名字、换图标、删除。眼睛图标：隐藏 / 重新显示（隐藏的不会丢）。
+- 底部"添加分组"、"添加按钮"（同一个功能可以放好几个）。右上角 ⋮ 里可以恢复默认布局。
+- 点"保存"后布局存到电脑的 `data\layout.json`，**手机、iPad、界面编辑器都用这一份**，下次打开自动同步，不用重新打包 App。
+- 电脑上新加的程序自动出现在"打开程序"分组（这个分组删掉后，新程序要在"添加按钮"里手动加）。
+- 按钮能做的事只能从现有功能里选；要加新的功能（新的操作、新的电脑控制）需要改代码。
+
+**界面编辑器**：托盘菜单"打开界面编辑器"，在电脑上打开一个模拟的 iPhone / iPad / 电脑窗口，里面就是真正的 App，用鼠标操作（拖动 = 手指，Ctrl+拖 = 两指张合），改主页布局和在手机上一样。它自己从遥控器拿令牌，不用填。只在打开时占用资源（约 120 MB 内存、200 MB 显存），关掉就没了。
+
 ### 添加可以打开的程序
 
-编辑 `config.json` 里的 `Apps`，然后重启遥控器：
+编辑 `config.json` 里的 `Apps`，然后重启遥控器（托盘菜单退出，再运行一次 `publish\remote\StableConnect.Remote.exe`）：
 
 ```json
 "Apps": {
@@ -123,6 +158,9 @@ New-NetFirewallRule -DisplayName "StableConnect 遥控器" -Direction Inbound -P
 | GET | `/api/screenshot?scale=0.5&quality=70` | 截图（JPEG）。scale 取 0.1–1，quality 取 10–95 |
 | GET | `/api/apps` | 可以打开的程序列表 |
 | POST | `/api/apps/{名字}` | 打开程序 |
+| GET | `/api/layout` | 主页布局（JSON）；没保存过返回 204 |
+| PUT | `/api/layout` | 保存主页布局（JSON，`{"version":1,"sections":[...]}`，最大 256 KB） |
+| DELETE | `/api/layout` | 恢复默认布局 |
 
 ## 实时画面（看 + 操作）
 
@@ -167,6 +205,8 @@ New-NetFirewallRule -DisplayName "StableConnect 遥控器" -Direction Inbound -P
 
 ## 电脑上的手机模拟器（开发用）
 
+（打包好的版本就是托盘菜单里的"界面编辑器"。下面是开发时用的、能热重载的版本。）
+
 在 `app` 目录运行 `flutter run -d windows -t tool/simulator.dart`：在电脑上跑真正的 App，但让它以为自己在
 iPhone 16 Pro / iPad Pro 11" / 另一台电脑的窗口里（屏幕大小、像素密度、刘海安全区、横竖屏、软键盘都模拟出来），改界面后按 `r` 热重载马上看到效果。
 
@@ -178,7 +218,7 @@ iPhone 16 Pro / iPad Pro 11" / 另一台电脑的窗口里（屏幕大小、像�
 ## 已知限制
 
 - **必须在你登录 Windows 之后运行**，不能做成系统服务。服务运行在一个看不见的独立会话里，锁屏、剪贴板、截图都会失效。
-- **目前需要手动启动**，开机自启还没做。
+- 开机自启是"登录后自动运行"：电脑开机后停在登录界面时，遥控器还没运行。
 - 电脑睡眠或关机后，手机无法唤醒它。
 - 在 http 网页里，Safari 不允许网页直接写入手机剪贴板。所以"读取电脑剪贴板"后需要长按文字复制；用快捷指令没有这个限制。
 
@@ -200,11 +240,16 @@ app/                Flutter 手机 App
   lib/api.dart        调用电脑端接口
   lib/settings.dart   保存连接设置（钥匙串）
   lib/screens/        主界面、设置页、看屏幕
+  lib/layout/         主页布局（数据 + 编辑页）
+  tool/simulator.dart 电脑上的手机模拟器 = 界面编辑器
   tool/smoke_test.dart  只读冒烟测试：dart run tool/smoke_test.dart <config.json 路径>
 .github/workflows/ios.yml  云端编译 iOS 安装包
 src/StableConnect.Remote/
   Program.cs       启动、监听地址、令牌检查、所有接口
+  Tray.cs          托盘图标和菜单、运行记录窗口、开机自启、打开界面编辑器
+  Logger.cs        运行记录（内存 + data/logs）
   PcActions.cs     具体操作：锁屏、按键、剪贴板、截图、状态（调用 Windows 系统接口）
   AppConfig.cs     读写 data/config.json，生成和校验令牌
   wwwroot/index.html  手机上看到的网页
+tools/install-remote.ps1  安装 / 更新遥控器和界面编辑器，设开机自启
 ```

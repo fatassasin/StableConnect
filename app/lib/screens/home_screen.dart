@@ -1,15 +1,19 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../api.dart';
+import '../layout/home_layout.dart';
+import '../layout/layout_editor_screen.dart';
 import '../settings.dart';
 import 'live_screen.dart';
 import 'screenshot_screen.dart';
 import 'settings_screen.dart';
 
-/// 主界面：电脑状态 + 电源 + 声音/播放 + 剪贴板 + 截图 + 打开程序
+/// 主界面：电脑状态 + 一组组按钮（电源、声音、剪贴板、打开程序……）。
+/// 有哪些按钮、怎么排由"主页布局"决定（见 layout/home_layout.dart），右上角可以编辑。
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -23,6 +27,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   PcStatus? _status;
   String? _statusError;
   List<String> _apps = const [];
+  HomeLayout _layout = HomeLayout.defaults;
   Timer? _timer;
 
   @override
@@ -72,6 +77,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
     _startPolling();
     _loadApps();
+    _loadLayout();
   }
 
   void _startPolling() {
@@ -105,6 +111,101 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (mounted && api == _api) setState(() => _apps = apps);
     } on ApiException {
       // 状态卡片会显示连接错误，这里不重复提示
+    }
+  }
+
+  /// 先用上次缓存的布局，再去电脑上拿最新的
+  Future<void> _loadLayout() async {
+    try {
+      final cached = await SettingsStore.loadLayout();
+      final parsed = cached == null ? null : HomeLayout.fromJson(jsonDecode(cached));
+      if (parsed != null && mounted) setState(() => _layout = parsed);
+    } catch (_) {
+      // 缓存坏了就当没有
+    }
+    final api = _api;
+    if (api == null) return;
+    try {
+      final json = await api.layout();
+      final fresh = HomeLayout.fromJson(json) ?? HomeLayout.defaults;
+      if (mounted && api == _api) setState(() => _layout = fresh);
+      await _cacheLayout(json == null ? null : fresh);
+    } on ApiException {
+      // 连不上就先用缓存的
+    }
+  }
+
+  static Future<void> _cacheLayout(HomeLayout? layout) async {
+    try {
+      await SettingsStore.saveLayout(layout == null ? null : jsonEncode(layout.toJson()));
+    } catch (_) {
+      // 缓存只是为了打开快一点，存不下也没关系
+    }
+  }
+
+  Future<void> _editLayout() async {
+    final api = _api;
+    if (api == null) return;
+    await _loadApps();
+    if (!mounted) return;
+    await Navigator.of(context).push<bool>(MaterialPageRoute(
+      builder: (_) => LayoutEditorScreen(
+        initial: _layout,
+        apps: _apps,
+        onSave: (layout) async {
+          final msg = await api.saveLayout(layout?.toJson());
+          if (!mounted) return;
+          setState(() => _layout = layout ?? HomeLayout.defaults);
+          await _cacheLayout(layout);
+          _toast(msg);
+        },
+      ),
+    ));
+  }
+
+  /// 按下一个按钮
+  Future<void> _perform(ActionDef def) async {
+    final api = _api;
+    if (api == null) return;
+    if (def.id.startsWith(appPrefix)) {
+      final name = def.id.substring(appPrefix.length);
+      return _run((a) => a.launchApp(name));
+    }
+    switch (def.id) {
+      case 'lock':
+        return _run((a) => a.lock());
+      case 'monitor-off':
+        return _run((a) => a.monitorOff());
+      case 'sleep':
+        if (await _confirm('让电脑睡眠？', '睡眠后要在电脑上按键或按电源键唤醒，手机无法再连上它。', '睡眠')) {
+          await _run((a) => a.sleep());
+        }
+      case 'shutdown':
+        if (await _confirm('60 秒后关机？', '在倒计时结束前可以点“取消关机”。', '关机')) {
+          await _run((a) => a.shutdown(delaySeconds: 60));
+        }
+      case 'shutdown-cancel':
+        return _run((a) => a.cancelShutdown());
+      case 'vol-down':
+        return _run((a) => a.key('down', times: 2), quiet: true);
+      case 'vol-up':
+        return _run((a) => a.key('up', times: 2), quiet: true);
+      case 'mute':
+        return _run((a) => a.key('mute'), quiet: true);
+      case 'prev':
+        return _run((a) => a.key('prev'), quiet: true);
+      case 'playpause':
+        return _run((a) => a.key('playpause'), quiet: true);
+      case 'next':
+        return _run((a) => a.key('next'), quiet: true);
+      case 'clip-send':
+        return _sendClipboard();
+      case 'clip-fetch':
+        return _fetchClipboard();
+      case 'live':
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => LiveScreen(api: api)));
+      case 'screenshot':
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ScreenshotScreen(api: api)));
     }
   }
 
@@ -191,6 +292,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       appBar: AppBar(
         title: const Text('StableConnect'),
         actions: [
+          if (api != null)
+            IconButton(icon: const Icon(Icons.dashboard_customize_outlined), onPressed: _editLayout, tooltip: '编辑主页'),
           IconButton(icon: const Icon(Icons.settings), onPressed: _openSettings, tooltip: '连接设置'),
         ],
       ),
@@ -200,94 +303,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             )
           : RefreshIndicator(
               onRefresh: () async {
-                await Future.wait([_refreshStatus(), _loadApps()]);
+                await Future.wait([_refreshStatus(), _loadApps(), _loadLayout()]);
               },
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
                 children: [
                   _StatusCard(status: _status, error: _statusError),
-                  const SizedBox(height: 16),
-                  _Section(title: '电源', children: [
-                    _ActionTile(icon: Icons.lock, label: '锁屏', onTap: () => _run((a) => a.lock())),
-                    _ActionTile(
-                        icon: Icons.desktop_access_disabled,
-                        label: '关显示器',
-                        onTap: () => _run((a) => a.monitorOff())),
-                    _ActionTile(
-                      icon: Icons.bedtime,
-                      label: '睡眠',
-                      onTap: () async {
-                        if (await _confirm('让电脑睡眠？', '睡眠后要在电脑上按键或按电源键唤醒，手机无法再连上它。', '睡眠')) {
-                          await _run((a) => a.sleep());
-                        }
-                      },
-                    ),
-                    _ActionTile(
-                      icon: Icons.power_settings_new,
-                      label: '关机',
-                      onTap: () async {
-                        if (await _confirm('60 秒后关机？', '在倒计时结束前可以点“取消关机”。', '关机')) {
-                          await _run((a) => a.shutdown(delaySeconds: 60));
-                        }
-                      },
-                    ),
-                    _ActionTile(
-                        icon: Icons.cancel_outlined,
-                        label: '取消关机',
-                        onTap: () => _run((a) => a.cancelShutdown())),
-                  ]),
-                  const SizedBox(height: 16),
-                  _Section(title: '声音和播放', children: [
-                    _ActionTile(
-                        icon: Icons.volume_down,
-                        label: '音量 −',
-                        onTap: () => _run((a) => a.key('down', times: 2), quiet: true)),
-                    _ActionTile(
-                        icon: Icons.volume_up,
-                        label: '音量 +',
-                        onTap: () => _run((a) => a.key('up', times: 2), quiet: true)),
-                    _ActionTile(
-                        icon: Icons.volume_off,
-                        label: '静音',
-                        onTap: () => _run((a) => a.key('mute'), quiet: true)),
-                    _ActionTile(
-                        icon: Icons.skip_previous,
-                        label: '上一首',
-                        onTap: () => _run((a) => a.key('prev'), quiet: true)),
-                    _ActionTile(
-                        icon: Icons.play_arrow,
-                        label: '播放/暂停',
-                        onTap: () => _run((a) => a.key('playpause'), quiet: true)),
-                    _ActionTile(
-                        icon: Icons.skip_next,
-                        label: '下一首',
-                        onTap: () => _run((a) => a.key('next'), quiet: true)),
-                  ]),
-                  const SizedBox(height: 16),
-                  _Section(title: '剪贴板和屏幕', children: [
-                    _ActionTile(icon: Icons.upload, label: '手机→电脑', onTap: _sendClipboard),
-                    _ActionTile(icon: Icons.download, label: '电脑→手机', onTap: _fetchClipboard),
-                    _ActionTile(
-                      icon: Icons.live_tv,
-                      label: '实时画面',
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => LiveScreen(api: api)),
-                      ),
-                    ),
-                    _ActionTile(
-                      icon: Icons.screenshot_monitor,
-                      label: '截图',
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(builder: (_) => ScreenshotScreen(api: api)),
-                      ),
-                    ),
-                  ]),
-                  if (_apps.isNotEmpty) ...[
+                  for (final (title, buttons) in resolveLayout(_layout, _apps)) ...[
                     const SizedBox(height: 16),
-                    _Section(title: '打开程序', children: [
-                      for (final name in _apps)
+                    _Section(title: title, children: [
+                      for (final b in buttons)
                         _ActionTile(
-                            icon: Icons.apps, label: name, onTap: () => _run((a) => a.launchApp(name))),
+                          icon: b.icon,
+                          label: b.label,
+                          onTap: () => _perform(b.def),
+                          onLongPress: _editLayout,
+                        ),
                     ]),
                   ],
                 ],
@@ -416,11 +447,14 @@ class _Section extends StatelessWidget {
 }
 
 class _ActionTile extends StatelessWidget {
-  const _ActionTile({required this.icon, required this.label, required this.onTap});
+  const _ActionTile({required this.icon, required this.label, required this.onTap, this.onLongPress});
 
   final IconData icon;
   final String label;
   final VoidCallback onTap;
+
+  /// 长按任意按钮 = 编辑主页
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -431,6 +465,7 @@ class _ActionTile extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Padding(
           padding: const EdgeInsets.all(8),
           child: Column(

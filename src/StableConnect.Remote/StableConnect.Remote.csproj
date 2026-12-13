@@ -4,7 +4,9 @@
     <!-- net8.0-windows + UseWindowsForms：要用 WinForms 里的剪贴板和截屏 API -->
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
-    <OutputType>Exe</OutputType>
+    <!-- WinExe：没有黑色命令行窗口，只在任务栏右下角显示一个图标（见 Tray.cs）。运行记录在 data\logs 里 -->
+    <OutputType>WinExe</OutputType>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>StableConnect.Remote</AssemblyName>
@@ -21,6 +23,11 @@
   <ItemGroup>
     <!-- 把网页复制到 exe 旁边，这样从任何地方启动 exe 都能找到它 -->
     <Content Update="wwwroot\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 托盘图标 -->
+    <EmbeddedResource Include="app.ico" LogicalName="StableConnect.Remote.app.ico" />
   </ItemGroup>
 
   <ItemGroup>

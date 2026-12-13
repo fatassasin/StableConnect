@@ -1,0 +1,254 @@
+import 'package:material_ui/material_ui.dart';
+
+// ═══════════════════════════════════════════════════════════════════════════
+// 主页布局：分组 + 按钮，全部是数据（不是写死在代码里的）。
+// 在 App 的"编辑主页"里拖拽调整，保存到电脑的 data\layout.json，所有设备共用。
+//
+// 按钮能做的事（action）只能从下面的"功能清单"里选；新的功能要改代码。
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// 一个功能：按钮默认叫什么、默认什么图标、属于哪一类（"添加按钮"时按类列出来）
+class ActionDef {
+  const ActionDef(this.id, this.label, this.icon, this.category);
+
+  final String id;
+  final String label;
+  final String icon;
+  final String category;
+}
+
+/// 电脑上配置的程序（config.json 的 Apps）对应的功能 id 是 "app:程序名"
+const appPrefix = 'app:';
+
+String appAction(String name) => '$appPrefix$name';
+
+const builtInActions = <ActionDef>[
+  ActionDef('lock', '锁屏', 'lock', '电源'),
+  ActionDef('monitor-off', '关显示器', 'monitor_off', '电源'),
+  ActionDef('sleep', '睡眠', 'sleep', '电源'),
+  ActionDef('shutdown', '关机', 'power', '电源'),
+  ActionDef('shutdown-cancel', '取消关机', 'cancel', '电源'),
+  ActionDef('vol-down', '音量 −', 'volume_down', '声音和播放'),
+  ActionDef('vol-up', '音量 +', 'volume_up', '声音和播放'),
+  ActionDef('mute', '静音', 'volume_off', '声音和播放'),
+  ActionDef('prev', '上一首', 'skip_previous', '声音和播放'),
+  ActionDef('playpause', '播放/暂停', 'play_pause', '声音和播放'),
+  ActionDef('next', '下一首', 'skip_next', '声音和播放'),
+  ActionDef('clip-send', '手机→电脑', 'upload', '剪贴板和屏幕'),
+  ActionDef('clip-fetch', '电脑→手机', 'download', '剪贴板和屏幕'),
+  ActionDef('live', '实时画面', 'live', '剪贴板和屏幕'),
+  ActionDef('screenshot', '截图', 'screenshot', '剪贴板和屏幕'),
+];
+
+/// 找功能。程序类的功能只有电脑上还配置着这个程序时才算存在
+ActionDef? findAction(String id, List<String> apps) {
+  if (id.startsWith(appPrefix)) {
+    final name = id.substring(appPrefix.length);
+    return apps.contains(name) ? ActionDef(id, name, 'apps', '打开程序') : null;
+  }
+  for (final a in builtInActions) {
+    if (a.id == id) return a;
+  }
+  return null;
+}
+
+/// 能选的图标（存的是名字，换设备也一样）
+const iconChoices = <String, IconData>{
+  'lock': Icons.lock,
+  'lock_open': Icons.lock_open,
+  'monitor_off': Icons.desktop_access_disabled,
+  'monitor': Icons.desktop_windows,
+  'sleep': Icons.bedtime,
+  'power': Icons.power_settings_new,
+  'restart': Icons.restart_alt,
+  'cancel': Icons.cancel_outlined,
+  'volume_down': Icons.volume_down,
+  'volume_up': Icons.volume_up,
+  'volume_off': Icons.volume_off,
+  'skip_previous': Icons.skip_previous,
+  'play_pause': Icons.play_arrow,
+  'pause': Icons.pause,
+  'skip_next': Icons.skip_next,
+  'music': Icons.music_note,
+  'headphones': Icons.headphones,
+  'upload': Icons.upload,
+  'download': Icons.download,
+  'clipboard': Icons.content_paste,
+  'copy': Icons.content_copy,
+  'live': Icons.live_tv,
+  'screenshot': Icons.screenshot_monitor,
+  'camera': Icons.photo_camera,
+  'apps': Icons.apps,
+  'folder': Icons.folder,
+  'web': Icons.public,
+  'terminal': Icons.terminal,
+  'code': Icons.code,
+  'game': Icons.sports_esports,
+  'movie': Icons.movie,
+  'chat': Icons.chat,
+  'mail': Icons.mail,
+  'calendar': Icons.calendar_month,
+  'settings': Icons.settings,
+  'tune': Icons.tune,
+  'star': Icons.star,
+  'favorite': Icons.favorite,
+  'bolt': Icons.bolt,
+  'home': Icons.home,
+  'lightbulb': Icons.lightbulb,
+  'keyboard': Icons.keyboard,
+  'mouse': Icons.mouse,
+  'phone': Icons.phone_iphone,
+  'cloud': Icons.cloud,
+  'download_done': Icons.download_done,
+  'timer': Icons.timer,
+  'rocket': Icons.rocket_launch,
+};
+
+IconData iconFor(String? name) => iconChoices[name] ?? Icons.circle_outlined;
+
+// ── 布局数据 ──────────────────────────────────────────────────────────────
+
+class LayoutItem {
+  const LayoutItem({required this.action, this.label, this.icon, this.hidden = false});
+
+  final String action;
+
+  /// 自己改的名字 / 图标（null = 用功能默认的）
+  final String? label;
+  final String? icon;
+
+  /// 隐藏起来不显示（不删，随时能再打开）
+  final bool hidden;
+
+  LayoutItem copyWith({String? label, String? icon, bool? hidden, bool resetLabel = false, bool resetIcon = false}) =>
+      LayoutItem(
+        action: action,
+        label: resetLabel ? null : (label ?? this.label),
+        icon: resetIcon ? null : (icon ?? this.icon),
+        hidden: hidden ?? this.hidden,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'action': action,
+        if (label != null) 'label': label,
+        if (icon != null) 'icon': icon,
+        if (hidden) 'hidden': true,
+      };
+
+  static LayoutItem? fromJson(Object? j) {
+    if (j is! Map) return null;
+    final action = j['action'];
+    if (action is! String || action.isEmpty) return null;
+    final label = j['label'];
+    final icon = j['icon'];
+    return LayoutItem(
+      action: action,
+      label: label is String && label.trim().isNotEmpty ? label : null,
+      icon: icon is String && iconChoices.containsKey(icon) ? icon : null,
+      hidden: j['hidden'] == true,
+    );
+  }
+}
+
+class LayoutSection {
+  const LayoutSection({required this.title, this.items = const [], this.apps = false});
+
+  final String title;
+  final List<LayoutItem> items;
+
+  /// 电脑上新加的程序自动放进这个分组
+  final bool apps;
+
+  LayoutSection copyWith({String? title, List<LayoutItem>? items}) =>
+      LayoutSection(title: title ?? this.title, items: items ?? this.items, apps: apps);
+
+  Map<String, dynamic> toJson() => {
+        'title': title,
+        if (apps) 'apps': true,
+        'items': [for (final i in items) i.toJson()],
+      };
+
+  static LayoutSection? fromJson(Object? j) {
+    if (j is! Map) return null;
+    final title = j['title'];
+    return LayoutSection(
+      title: title is String ? title : '',
+      apps: j['apps'] == true,
+      items: [
+        for (final i in (j['items'] is List ? j['items'] as List : const []))
+          ?LayoutItem.fromJson(i),
+      ],
+    );
+  }
+}
+
+class HomeLayout {
+  const HomeLayout(this.sections);
+
+  final List<LayoutSection> sections;
+
+  static const version = 1;
+
+  /// 出厂布局（和以前写死的主页一样）
+  static final HomeLayout defaults = HomeLayout([
+    LayoutSection(title: '电源', items: _items(['lock', 'monitor-off', 'sleep', 'shutdown', 'shutdown-cancel'])),
+    LayoutSection(title: '声音和播放', items: _items(['vol-down', 'vol-up', 'mute', 'prev', 'playpause', 'next'])),
+    LayoutSection(title: '剪贴板和屏幕', items: _items(['clip-send', 'clip-fetch', 'live', 'screenshot'])),
+    const LayoutSection(title: '打开程序', apps: true),
+  ]);
+
+  static List<LayoutItem> _items(List<String> ids) => [for (final id in ids) LayoutItem(action: id)];
+
+  Map<String, dynamic> toJson() => {
+        'version': version,
+        'sections': [for (final s in sections) s.toJson()],
+      };
+
+  /// 解析失败（或者是看不懂的新版本格式）返回 null，调用的地方用默认布局
+  static HomeLayout? fromJson(Object? j) {
+    if (j is! Map || j['sections'] is! List) return null;
+    final v = j['version'];
+    if (v is num && v > version) return null;
+    return HomeLayout([
+      for (final s in j['sections'] as List)
+        ?LayoutSection.fromJson(s),
+    ]);
+  }
+
+  /// 布局里提到过的所有功能（包括隐藏的）
+  Set<String> get referenced => {for (final s in sections) for (final i in s.items) i.action};
+
+  /// 电脑上有、但布局里还没出现过的程序，补进"打开程序"分组（编辑时用，补完就是明确的按钮了）
+  HomeLayout withNewApps(List<String> apps) {
+    final missing = [for (final a in apps) if (!referenced.contains(appAction(a))) LayoutItem(action: appAction(a))];
+    if (missing.isEmpty) return this;
+    final index = sections.indexWhere((s) => s.apps);
+    if (index < 0) return this; // "打开程序"分组被删了：新程序不自动出现，可以在"添加按钮"里手动加
+    final list = [...sections];
+    list[index] = list[index].copyWith(items: [...list[index].items, ...missing]);
+    return HomeLayout(list);
+  }
+}
+
+/// 主页真正要画出来的东西：去掉隐藏的、电脑上已经没有的；空的分组不显示
+class ShownButton {
+  const ShownButton(this.def, this.label, this.icon);
+
+  final ActionDef def;
+  final String label;
+  final IconData icon;
+}
+
+List<(String, List<ShownButton>)> resolveLayout(HomeLayout layout, List<String> apps) {
+  final full = layout.withNewApps(apps);
+  return [
+    for (final s in full.sections)
+      if (_shown(s, apps) case final buttons when buttons.isNotEmpty) (s.title, buttons),
+  ];
+}
+
+List<ShownButton> _shown(LayoutSection s, List<String> apps) => [
+      for (final i in s.items)
+        if (!i.hidden)
+          if (findAction(i.action, apps) case final def?) ShownButton(def, i.label ?? def.label, iconFor(i.icon ?? def.icon)),
+    ];

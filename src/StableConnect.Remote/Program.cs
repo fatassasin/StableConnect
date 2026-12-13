@@ -18,15 +18,68 @@ using StableConnect.Remote;
 //   3. Tailscale 本身对传输做了端到端加密，所以这里用 http 也不会被窃听
 // ═══════════════════════════════════════════════════════════════════════════
 
-Console.OutputEncoding = Encoding.UTF8;
+// 没有命令行窗口时（平时都是这样）设置编码会出错，忽略
+try { Console.OutputEncoding = Encoding.UTF8; } catch (IOException) { }
 Native.SetProcessDpiAwarenessContext(Native.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
-string configPath = Path.Combine(AppContext.BaseDirectory, "data", "config.json");
-var config = AppConfig.LoadOrCreate(configPath);
-// 上次看主屏时改过分辨率/缩放、没来得及改回来（比如遥控器被强行关掉）：先改回原样
-MainDisplay.Init(Path.GetDirectoryName(configPath)!, Log);
-DisplayTopology.Init(Path.GetDirectoryName(configPath)!, Log);
+// ── 命令行参数 ──────────────────────────────────────────────────────────
+//   --autostart          开机自启时用（不弹"已在后台运行"的提示）
+//   --quit               让正在运行的遥控器退出（会先把屏幕设置改回原样），等它退完
+//   --enable-autostart   把"现在这个" exe 设成开机自启，然后直接结束（安装脚本用）
+//   --disable-autostart  取消开机自启，然后直接结束
+if (args.Contains("--enable-autostart") || args.Contains("--disable-autostart"))
+{
+    AutoStart.Set(args.Contains("--enable-autostart"));
+    Console.WriteLine(AutoStart.IsOn ? "已设为开机自动启动" : "已取消开机自动启动");
+    return;
+}
+bool autostarted = args.Contains("--autostart");
 
+// 同一时间只能运行一个遥控器（端口只有一个）
+using var instance = new Mutex(true, @"Local\StableConnect.Remote", out bool firstInstance);
+using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\StableConnect.Remote.Show");
+using var quitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\StableConnect.Remote.Quit");
+if (args.Contains("--quit"))
+{
+    if (firstInstance) return; // 本来就没在运行
+    quitSignal.Set();
+    try { instance.WaitOne(TimeSpan.FromSeconds(30)); }
+    catch (AbandonedMutexException) { } // 它退出了（没来得及"交还"也算）
+    Console.WriteLine("遥控器已退出");
+    return;
+}
+if (!firstInstance)
+{
+    // 已经有一个在运行：让它把运行记录窗口打开，告诉你它在哪
+    showSignal.Set();
+    return;
+}
+
+string configPath = Path.Combine(AppContext.BaseDirectory, "data", "config.json");
+string dataDir = Path.GetDirectoryName(configPath)!;
+Directory.CreateDirectory(dataDir);
+Logger.Init(dataDir);
+var config = AppConfig.LoadOrCreate(configPath);
+
+WebApplication? app = null;
+Tray.Start(configPath, onQuit: () =>
+{
+    if (app != null) app.Lifetime.StopApplication();
+    else Environment.Exit(0);
+});
+Tray.SetStatus("正在启动……");
+ThreadPool.RegisterWaitForSingleObject(showSignal, (_, _) => Tray.ShowLog(), null, -1, false);
+ThreadPool.RegisterWaitForSingleObject(quitSignal, (_, _) =>
+{
+    if (app != null) app.Lifetime.StopApplication();
+    else Environment.Exit(0);
+}, null, -1, true);
+
+// 上次看主屏时改过分辨率/缩放、没来得及改回来（比如遥控器被强行关掉）：先改回原样
+MainDisplay.Init(dataDir, Log);
+DisplayTopology.Init(dataDir, Log);
+
+Tray.SetStatus("正在等待 Tailscale 连接……");
 IPAddress? tailscaleIp = await TailscaleNet.WaitForIpAsync(TimeSpan.FromSeconds(120));
 
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -43,15 +96,15 @@ builder.WebHost.ConfigureKestrel(kestrel =>
     if (tailscaleIp != null) kestrel.Listen(tailscaleIp, config.Port);
 });
 
-var app = builder.Build();
+app = builder.Build();
 
-// ── 0. 任何接口出错时，返回一句能看懂的话，并在电脑窗口里打印详细原因 ──────
+// ── 0. 任何接口出错时，返回一句能看懂的话，并在运行记录里写下详细原因 ──────
 app.UseExceptionHandler(errApp => errApp.Run(async ctx =>
 {
     var error = ctx.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>()?.Error;
     Log($"出错 {ctx.Request.Path}：{error?.GetType().Name} {error?.Message}");
     ctx.Response.StatusCode = 500;
-    await ctx.Response.WriteAsJsonAsync(new { error = "电脑端执行失败，详情见电脑上的窗口" });
+    await ctx.Response.WriteAsJsonAsync(new { error = "电脑端执行失败，详情见电脑上的运行记录" });
 }));
 
 // ── 1. 访问日志 + 令牌检查（"中间件"：每个请求进来都先经过这里）──────────
@@ -74,7 +127,9 @@ app.Use(async (ctx, next) =>
         return;
     }
 
-    Log($"{from} {ctx.Request.Method} {path}");
+    // 手机每 5 秒查一次状态，不记，免得运行记录全是这个
+    if (!(HttpMethods.IsGet(ctx.Request.Method) && path.Equals("/api/status")))
+        Log($"{from} {ctx.Request.Method} {path}");
     await next();
 });
 
@@ -160,6 +215,45 @@ api.MapPost("/apps/{name}", (string name) =>
     return Ok($"已打开 {name}");
 });
 
+// 主页布局（哪些按钮、什么顺序、叫什么名字）：手机和界面编辑器里改，存在电脑的 data\layout.json，
+// 这样改一次，所有设备下次打开都一样。没有保存过 = 204，App 用默认布局
+string layoutPath = Path.Combine(dataDir, "layout.json");
+
+api.MapGet("/layout", () => File.Exists(layoutPath)
+    ? Results.Text(File.ReadAllText(layoutPath, Encoding.UTF8), "application/json", Encoding.UTF8)
+    : Results.NoContent());
+
+api.MapPut("/layout", async (HttpRequest req) =>
+{
+    const int maxBytes = 256 * 1024;
+    using var buffer = new MemoryStream();
+    await req.Body.CopyToAsync(buffer);
+    if (buffer.Length > maxBytes) return Results.BadRequest(new { error = "布局太大了" });
+    try
+    {
+        using var doc = JsonDocument.Parse(buffer.ToArray());
+        if (doc.RootElement.ValueKind != JsonValueKind.Object
+            || !doc.RootElement.TryGetProperty("sections", out var sections)
+            || sections.ValueKind != JsonValueKind.Array)
+            return Results.BadRequest(new { error = "布局格式不对" });
+    }
+    catch (JsonException)
+    {
+        return Results.BadRequest(new { error = "布局格式不对" });
+    }
+    // 先写临时文件再替换，写到一半断电也不会留下半个文件
+    string tmp = layoutPath + ".tmp";
+    await File.WriteAllBytesAsync(tmp, buffer.ToArray());
+    File.Move(tmp, layoutPath, overwrite: true);
+    return Ok("布局已保存");
+});
+
+api.MapDelete("/layout", () =>
+{
+    File.Delete(layoutPath);
+    return Ok("已恢复默认布局");
+});
+
 // 手机 App 的安装包：tools\ios-build.ps1 会把最新的 ipa 下载到项目的 publish\ios 里，
 // 手机用网页下载后交给 AltStore 安装
 api.MapGet("/ipa", () =>
@@ -216,30 +310,65 @@ api.MapGet("/stream/info", () => Results.Ok(new
 api.MapPost("/stream/stop", () => { ScreenStream.StopAll(); return Ok("已停止"); });
 
 // ── 4. 启动 ─────────────────────────────────────────────────────────────
-Console.WriteLine("StableConnect 遥控器已启动");
-Console.WriteLine($"  本机测试： http://127.0.0.1:{config.Port}");
+Logger.Plain("");
+Logger.Plain("StableConnect 遥控器已启动（在任务栏右下角的图标里）");
+Logger.Plain($"  本机测试： http://127.0.0.1:{config.Port}");
 if (tailscaleIp != null)
-    Console.WriteLine($"  手机访问： http://{tailscaleIp}:{config.Port}");
+    Logger.Plain($"  手机访问： http://{tailscaleIp}:{config.Port}");
 else
-    Console.WriteLine("  警告：没找到 Tailscale 地址，手机暂时连不上。请确认 Tailscale 已连接后重启本程序");
-Console.WriteLine($"  访问令牌在配置文件里：{configPath}");
-Console.WriteLine("关闭这个窗口即可停止。");
-Console.WriteLine();
+    Logger.Plain("  警告：没找到 Tailscale 地址，手机暂时连不上。请确认 Tailscale 已连接后重启本程序");
+Logger.Plain($"  访问令牌在配置文件里：{configPath}");
+Logger.Plain("");
 
-// 遥控器关闭时：停止看屏幕，关掉虚拟屏幕（不留一块多余的屏），主屏改回原样
-app.Lifetime.ApplicationStopping.Register(() =>
+// 遥控器关闭时：停止看屏幕，关掉虚拟屏幕（不留一块多余的屏），主屏改回原样。
+// 正常退出、注销、关机都走这里（只做一次）
+int cleanedUp = 0;
+void CleanUp()
 {
+    if (Interlocked.Exchange(ref cleanedUp, 1) == 1) return;
     ScreenStream.StopAll();
     MainDisplay.RestoreNow(Log);
     DisplayTopology.RestoreNow(Log);
     VirtualDisplay.TurnOffNow(Log);
-});
+}
+app.Lifetime.ApplicationStopping.Register(CleanUp);
+// 注销 / 关机时 Windows 不会好好通知后台程序退出，这里先把屏幕设置改回去
+Microsoft.Win32.SystemEvents.SessionEnding += (_, _) => CleanUp();
 
-app.Run();
+try
+{
+    await app.StartAsync();
+}
+catch (Exception e)
+{
+    // 最常见：端口被别的程序占了
+    Log($"启动失败：{e.Message}");
+    Tray.SetStatus("启动失败，详情见运行记录");
+    System.Windows.Forms.MessageBox.Show($"遥控器启动失败：{e.Message}\n\n详情见运行记录。", "StableConnect 遥控器");
+    CleanUp();
+    Tray.Stop();
+    return;
+}
+
+if (tailscaleIp != null)
+{
+    Tray.SetStatus($"手机访问：http://{tailscaleIp}:{config.Port}");
+    if (!autostarted)
+        Tray.Balloon("遥控器已在后台运行", "图标在这里。右键可以打开界面编辑器、查看运行记录、退出。");
+}
+else
+{
+    Tray.SetStatus("没找到 Tailscale，手机暂时连不上");
+    Tray.Balloon("手机暂时连不上", "没找到 Tailscale 地址。请确认 Tailscale 已连接，然后退出并重新打开遥控器。",
+        System.Windows.Forms.ToolTipIcon.Warning);
+}
+
+await app.WaitForShutdownAsync();
+Tray.Stop();
 
 static IResult Ok(string message) => Results.Ok(new { ok = true, message });
 
-static void Log(string message) => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] {message}");
+static void Log(string message) => Logger.Log(message);
 
 // 从程序所在文件夹往上找 publish\ios\StableConnect.ipa（程序在项目里的 bin 下运行）
 static FileInfo? FindIpa()

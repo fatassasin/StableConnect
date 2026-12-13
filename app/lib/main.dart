@@ -7,7 +7,10 @@ void main() {
 }
 
 class StableConnectApp extends StatelessWidget {
-  const StableConnectApp({super.key});
+  const StableConnectApp({super.key, this.platform});
+
+  /// 假装自己跑在哪种系统上（电脑上的模拟器 / 界面编辑器用）。null = 真实的系统
+  final TargetPlatform? platform;
 
   static const _seed = Color(0xFF2F6F5E);
 
@@ -16,6 +19,7 @@ class StableConnectApp extends StatelessWidget {
     return ThemeData(
       colorScheme: scheme,
       useMaterial3: true,
+      platform: platform,
       cardTheme: CardThemeData(
         elevation: 0,
         color: scheme.surfaceContainerLow,

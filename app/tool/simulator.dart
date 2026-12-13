@@ -356,7 +356,7 @@ class SimulatorAppState extends State<SimulatorApp> {
     DeviceShell.orientations.removeListener(_onLockChanged);
     DeviceShell.immersive.removeListener(_rebuild);
     FocusManager.instance.removeListener(_onFocusChanged);
-    debugDefaultTargetPlatformOverride = null;
+    if (kDebugMode) debugDefaultTargetPlatformOverride = null;
     super.dispose();
   }
 
@@ -365,7 +365,8 @@ class SimulatorAppState extends State<SimulatorApp> {
   }
 
   void _applyPlatform() {
-    debugDefaultTargetPlatformOverride = device.platform;
+    // 只有开发版（flutter run）能改；打包好的界面编辑器靠 StableConnectApp(platform:) 换主题
+    if (kDebugMode) debugDefaultTargetPlatformOverride = device.platform;
   }
 
   // ── 方向 ────────────────────────────────────────────────────────────────
@@ -435,8 +436,11 @@ class SimulatorAppState extends State<SimulatorApp> {
   Future<void> _loadLocalToken({bool force = false}) async {
     try {
       final current = await SettingsStore.load();
-      if (current.token.isNotEmpty && !force) return;
-      final file = _findServerConfig();
+      // 从托盘"打开界面编辑器"打开时，遥控器会告诉我们它的配置文件在哪：以它为准
+      final fromTray = Platform.environment['SC_REMOTE_CONFIG'];
+      final trayFile = fromTray != null && File(fromTray).existsSync() ? File(fromTray) : null;
+      if (current.token.isNotEmpty && !force && trayFile == null) return;
+      final file = trayFile ?? _findServerConfig();
       if (file == null) {
         _say('没找到本机遥控器的配置文件，请在 App 设置里手动填令牌');
         return;
@@ -444,9 +448,11 @@ class SimulatorAppState extends State<SimulatorApp> {
       final cfg = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
       final token = cfg['Token'] as String? ?? '';
       if (token.isEmpty) return;
+      final port = (cfg['Port'] as num?)?.toInt() ?? current.port;
+      if (token == current.token && port == current.port && !force) return; // 已经是对的
       await SettingsStore.save(ConnectionSettings(
         host: current.host.isNotEmpty ? current.host : ConnectionSettings.defaults.host,
-        port: (cfg['Port'] as num?)?.toInt() ?? current.port,
+        port: port,
         token: token,
       ));
       _say('已从本机遥控器读取连接设置');
@@ -458,6 +464,9 @@ class SimulatorAppState extends State<SimulatorApp> {
 
   static File? _findServerConfig() {
     for (Directory? dir = Directory.current; dir != null; dir = dir.parent) {
+      // 装好的遥控器（tools\install-remote.ps1）优先
+      final installed = File('${dir.path}/publish/remote/data/config.json');
+      if (installed.existsSync()) return installed;
       final bin = Directory('${dir.path}/src/StableConnect.Remote/bin');
       if (bin.existsSync()) {
         final found = bin
@@ -589,7 +598,7 @@ class SimulatorAppState extends State<SimulatorApp> {
 
     final app = KeyedSubtree(
       key: ValueKey('app-$_appGeneration'),
-      child: widget.app ?? const StableConnectApp(),
+      child: widget.app ?? StableConnectApp(platform: d.platform),
     );
 
     final screen = SizedBox(

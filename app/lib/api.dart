@@ -107,6 +107,26 @@ class RemoteApi {
 
   Future<String> launchApp(String name) => _postAction(['apps', name]);
 
+  /// 主页布局（JSON）。电脑上还没保存过 = null
+  Future<Object?> layout() async {
+    final res = await _send(() => _client.get(_uri(['layout']), headers: _headers),
+        timeout: const Duration(seconds: 6));
+    if (res.statusCode == 204 || res.bodyBytes.isEmpty) return null;
+    return _decode(res);
+  }
+
+  /// 保存主页布局；layout 为 null = 恢复默认（删掉电脑上保存的）
+  Future<String> saveLayout(Map<String, dynamic>? layout) async {
+    final res = layout == null
+        ? await _send(() => _client.delete(_uri(['layout']), headers: _headers))
+        : await _send(() => _client.put(
+              _uri(['layout']),
+              headers: {..._headers, 'Content-Type': 'application/json'},
+              body: jsonEncode(layout),
+            ));
+    return (_decode(res)['message'] as String?) ?? '好';
+  }
+
   /// 实时画面：把手机生成的 WebRTC offer 发给电脑，返回电脑的 answer（SDP 文本）。
   /// virtualSize 不为空时看虚拟屏幕（电脑把它调成这个分辨率），否则看电脑主屏。
   /// mainSize：看主屏时临时换成的分辨率（null = 保持原样）。

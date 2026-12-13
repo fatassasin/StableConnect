@@ -31,6 +31,14 @@ class SettingsStore {
     );
   }
 
+  /// 上次从电脑拿到的主页布局（JSON 文本），没连上电脑时先用它，免得按钮闪一下变样
+  static Future<String?> loadLayout() => _storage.read(key: _kLayout);
+
+  static Future<void> saveLayout(String? json) =>
+      json == null ? _storage.delete(key: _kLayout) : _storage.write(key: _kLayout, value: json);
+
+  static const _kLayout = 'layout';
+
   static Future<void> save(ConnectionSettings s) async {
     await _storage.write(key: _kHost, value: s.host);
     await _storage.write(key: _kPort, value: '${s.port}');

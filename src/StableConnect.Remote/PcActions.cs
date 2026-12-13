@@ -193,7 +193,7 @@ static class TailscaleNet
         {
             var ip = FindIp();
             if (ip != null || DateTime.UtcNow >= deadline) return ip;
-            if (!told) { Console.WriteLine("等待 Tailscale 连接……"); told = true; }
+            if (!told) { Logger.Log("等待 Tailscale 连接……"); told = true; }
             await Task.Delay(2000);
         }
     }
