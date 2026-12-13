@@ -132,11 +132,11 @@ class LayoutItem {
       );
 
   Map<String, dynamic> toJson() => {
-        'action': action,
-        if (label != null) 'label': label,
-        if (icon != null) 'icon': icon,
-        if (hidden) 'hidden': true,
-      };
+    'action': action,
+    if (label != null) 'label': label,
+    if (icon != null) 'icon': icon,
+    if (hidden) 'hidden': true,
+  };
 
   static LayoutItem? fromJson(Object? j) {
     if (j is! Map) return null;
@@ -166,10 +166,10 @@ class LayoutSection {
       LayoutSection(title: title ?? this.title, items: items ?? this.items, apps: apps);
 
   Map<String, dynamic> toJson() => {
-        'title': title,
-        if (apps) 'apps': true,
-        'items': [for (final i in items) i.toJson()],
-      };
+    'title': title,
+    if (apps) 'apps': true,
+    'items': [for (final i in items) i.toJson()],
+  };
 
   static LayoutSection? fromJson(Object? j) {
     if (j is! Map) return null;
@@ -177,10 +177,7 @@ class LayoutSection {
     return LayoutSection(
       title: title is String ? title : '',
       apps: j['apps'] == true,
-      items: [
-        for (final i in (j['items'] is List ? j['items'] as List : const []))
-          ?LayoutItem.fromJson(i),
-      ],
+      items: [for (final i in (j['items'] is List ? j['items'] as List : const [])) ?LayoutItem.fromJson(i)],
     );
   }
 }
@@ -207,20 +204,17 @@ class HomeLayout {
   static List<LayoutItem> _items(List<String> ids) => [for (final id in ids) LayoutItem(action: id)];
 
   Map<String, dynamic> toJson() => {
-        'version': version,
-        'features': features,
-        'sections': [for (final s in sections) s.toJson()],
-      };
+    'version': version,
+    'features': features,
+    'sections': [for (final s in sections) s.toJson()],
+  };
 
   /// 解析失败（或者是看不懂的新版本格式）返回 null，调用的地方用默认布局
   static HomeLayout? fromJson(Object? j) {
     if (j is! Map || j['sections'] is! List) return null;
     final v = j['version'];
     if (v is num && v > version) return null;
-    var layout = HomeLayout([
-      for (final s in j['sections'] as List)
-        ?LayoutSection.fromJson(s),
-    ]);
+    var layout = HomeLayout([for (final s in j['sections'] as List) ?LayoutSection.fromJson(s)]);
     final f = j['features'];
     if (f is! num || f < 2) layout = layout._upgradeTo2();
     return layout;
@@ -229,7 +223,13 @@ class HomeLayout {
   /// 老布局：去掉"实时画面"按钮（挪到主页顶上了），在"打开程序"前面加上"照片和视频"
   HomeLayout _upgradeTo2() {
     final list = [
-      for (final s in sections) s.copyWith(items: [for (final i in s.items) if (i.action != 'live') i]),
+      for (final s in sections)
+        s.copyWith(
+          items: [
+            for (final i in s.items)
+              if (i.action != 'live') i,
+          ],
+        ),
     ];
     if (!referenced.contains('photo-up') && !referenced.contains('photo-down')) {
       final at = list.indexWhere((s) => s.apps);
@@ -239,11 +239,17 @@ class HomeLayout {
   }
 
   /// 布局里提到过的所有功能（包括隐藏的）
-  Set<String> get referenced => {for (final s in sections) for (final i in s.items) i.action};
+  Set<String> get referenced => {
+    for (final s in sections)
+      for (final i in s.items) i.action,
+  };
 
   /// 电脑上有、但布局里还没出现过的程序，补进"打开程序"分组（编辑时用，补完就是明确的按钮了）
   HomeLayout withNewApps(List<String> apps) {
-    final missing = [for (final a in apps) if (!referenced.contains(appAction(a))) LayoutItem(action: appAction(a))];
+    final missing = [
+      for (final a in apps)
+        if (!referenced.contains(appAction(a))) LayoutItem(action: appAction(a)),
+    ];
     if (missing.isEmpty) return this;
     final index = sections.indexWhere((s) => s.apps);
     if (index < 0) return this; // "打开程序"分组被删了：新程序不自动出现，可以在"添加按钮"里手动加
@@ -271,7 +277,8 @@ List<(String, List<ShownButton>)> resolveLayout(HomeLayout layout, List<String> 
 }
 
 List<ShownButton> _shown(LayoutSection s, List<String> apps) => [
-      for (final i in s.items)
-        if (!i.hidden)
-          if (findAction(i.action, apps) case final def?) ShownButton(def, i.label ?? def.label, iconFor(i.icon ?? def.icon)),
-    ];
+  for (final i in s.items)
+    if (!i.hidden)
+      if (findAction(i.action, apps) case final def?)
+        ShownButton(def, i.label ?? def.label, iconFor(i.icon ?? def.icon)),
+];

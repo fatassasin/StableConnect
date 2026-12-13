@@ -17,10 +17,14 @@ class _Probe extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      home: Builder(builder: (context) {
-        seen.add(MediaQuery.of(context));
-        return const Scaffold(body: Center(child: TextField(key: Key('field'))));
-      }),
+      home: Builder(
+        builder: (context) {
+          seen.add(MediaQuery.of(context));
+          return const Scaffold(
+            body: Center(child: TextField(key: Key('field'))),
+          );
+        },
+      ),
     );
   }
 }
@@ -86,13 +90,15 @@ void main() {
     expect(seen.last.viewInsets.bottom, 0);
 
     await tester.showKeyboard(find.byKey(const Key('field')));
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
     expect(sim.keyboardUp, isTrue);
     expect(seen.last.viewInsets.bottom, 336);
     expect(seen.last.padding.bottom, 0); // 底部安全区被键盘盖住
 
     FocusManager.instance.primaryFocus?.unfocus();
-    await tester.pump(); await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
     expect(seen.last.viewInsets.bottom, 0);
     await unmount(tester);
   });
@@ -111,17 +117,24 @@ void main() {
     final out = <PointerEvent>[];
     const start = Offset(100, 100);
     // 模拟按住 Ctrl
-    HardwareKeyboard.instance.handleKeyEvent(const KeyDownEvent(
-      physicalKey: PhysicalKeyboardKey.controlLeft,
-      logicalKey: LogicalKeyboardKey.controlLeft,
-      timeStamp: Duration.zero,
-    ));
-    expect(emu.handle(const PointerDownEvent(pointer: 1, kind: PointerDeviceKind.mouse, position: start), out.add), isTrue);
-    HardwareKeyboard.instance.handleKeyEvent(const KeyUpEvent(
-      physicalKey: PhysicalKeyboardKey.controlLeft,
-      logicalKey: LogicalKeyboardKey.controlLeft,
-      timeStamp: Duration.zero,
-    ));
+    HardwareKeyboard.instance.handleKeyEvent(
+      const KeyDownEvent(
+        physicalKey: PhysicalKeyboardKey.controlLeft,
+        logicalKey: LogicalKeyboardKey.controlLeft,
+        timeStamp: Duration.zero,
+      ),
+    );
+    expect(
+      emu.handle(const PointerDownEvent(pointer: 1, kind: PointerDeviceKind.mouse, position: start), out.add),
+      isTrue,
+    );
+    HardwareKeyboard.instance.handleKeyEvent(
+      const KeyUpEvent(
+        physicalKey: PhysicalKeyboardKey.controlLeft,
+        logicalKey: LogicalKeyboardKey.controlLeft,
+        timeStamp: Duration.zero,
+      ),
+    );
     expect(out.length, 2);
     expect(out.every((e) => e is PointerDownEvent && e.kind == PointerDeviceKind.touch), isTrue);
     expect(out[0].pointer, isNot(out[1].pointer));
@@ -142,10 +155,20 @@ void main() {
   test('鼠标变手指：屏幕外和右键不处理 / 忽略', () {
     final emu = TouchEmulator()..isTouchArea = (p) => p.dx < 50;
     final out = <PointerEvent>[];
-    expect(emu.handle(const PointerDownEvent(pointer: 1, kind: PointerDeviceKind.mouse, position: Offset(80, 10)), out.add), isFalse);
     expect(
-      emu.handle(const PointerDownEvent(
-          pointer: 2, kind: PointerDeviceKind.mouse, buttons: kSecondaryButton, position: Offset(10, 10)), out.add),
+      emu.handle(const PointerDownEvent(pointer: 1, kind: PointerDeviceKind.mouse, position: Offset(80, 10)), out.add),
+      isFalse,
+    );
+    expect(
+      emu.handle(
+        const PointerDownEvent(
+          pointer: 2,
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryButton,
+          position: Offset(10, 10),
+        ),
+        out.add,
+      ),
       isTrue,
     );
     expect(out, isEmpty);

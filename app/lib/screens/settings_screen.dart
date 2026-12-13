@@ -35,10 +35,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   ConnectionSettings get _current => ConnectionSettings(
-        host: _host.text.trim(),
-        port: int.tryParse(_port.text.trim()) ?? 0,
-        token: _token.text.trim(),
-      );
+    host: _host.text.trim(),
+    port: int.tryParse(_port.text.trim()) ?? 0,
+    token: _token.text.trim(),
+  );
 
   Future<bool> _test() async {
     if (!_formKey.currentState!.validate()) return false;
@@ -74,19 +74,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.firstRun ? '连接到电脑' : '连接设置'),
-        automaticallyImplyLeading: !widget.firstRun,
-      ),
+      appBar: AppBar(title: Text(widget.firstRun ? '连接到电脑' : '连接设置'), automaticallyImplyLeading: !widget.firstRun),
       body: Form(
         key: _formKey,
         child: ListView(
           padding: const EdgeInsets.all(20),
           children: [
-            Text(
-              '在电脑上打开遥控器，它会显示手机访问地址；令牌在电脑的 data\\config.json 里。',
-              style: TextStyle(color: scheme.onSurfaceVariant),
-            ),
+            Text('在电脑上打开遥控器，它会显示手机访问地址；令牌在电脑的 data\\config.json 里。', style: TextStyle(color: scheme.onSurfaceVariant)),
             const SizedBox(height: 20),
             TextFormField(
               controller: _host,
@@ -133,8 +127,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 padding: const EdgeInsets.only(bottom: 16),
                 child: Row(
                   children: [
-                    Icon(_resultOk ? Icons.check_circle : Icons.error,
-                        color: _resultOk ? Colors.green : scheme.error),
+                    Icon(_resultOk ? Icons.check_circle : Icons.error, color: _resultOk ? Colors.green : scheme.error),
                     const SizedBox(width: 8),
                     Expanded(child: Text(_result!)),
                   ],
@@ -143,18 +136,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
             Row(
               children: [
                 Expanded(
-                  child: OutlinedButton(
-                    onPressed: _busy ? null : _test,
-                    child: const Text('测试连接'),
-                  ),
+                  child: OutlinedButton(onPressed: _busy ? null : _test, child: const Text('测试连接')),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: FilledButton(
                     onPressed: _busy ? null : _save,
                     child: _busy
-                        ? const SizedBox(
-                            width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                        ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                         : const Text('保存'),
                   ),
                 ),

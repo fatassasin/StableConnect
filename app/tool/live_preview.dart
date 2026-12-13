@@ -8,7 +8,11 @@ void main() {
   const host = String.fromEnvironment('HOST', defaultValue: '127.0.0.1');
   const port = int.fromEnvironment('PORT', defaultValue: 18765);
   const token = String.fromEnvironment('TOKEN');
-  runApp(MaterialApp(
-    home: LiveScreen(api: RemoteApi(host: host, port: port, token: token)),
-  ));
+  runApp(
+    MaterialApp(
+      home: LiveScreen(
+        api: RemoteApi(host: host, port: port, token: token),
+      ),
+    ),
+  );
 }

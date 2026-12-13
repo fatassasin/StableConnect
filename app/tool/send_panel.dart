@@ -1,6 +1,6 @@
 // 界面编辑器左上角 ≡ 打开的"发文件到手机"面板：
-// 把照片、视频拖进来（或点"选择文件"），文件就放进电脑的 图片\StableConnect\发到手机，
-// 手机上点"从电脑收照片"就能存进相册。
+// 把照片、视频拖进来（或点"选择文件"），就加进"等手机来取"列表。不复制文件，只记下位置；
+// 手机取走或点 × 只是从列表里去掉，电脑上的原文件不动。手机开着 App 时会自动存进相册。
 
 import 'dart:async';
 import 'dart:io';
@@ -40,9 +40,7 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
   String? _error;
   bool _dragging = false;
 
-  /// 正在传：第几个 / 一共几个，已传 / 总共字节
-  (int, int, int, int, String)? _sending;
-  Completer<void>? _cancel;
+  bool _adding = false;
   Timer? _refresh;
 
   @override
@@ -51,20 +49,14 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
     _load();
     // 手机取走（删掉）后列表跟着变
     _refresh = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (_sending == null) _load(quiet: true);
+      if (!_adding) _load(quiet: true);
     });
   }
 
   @override
   void dispose() {
     _refresh?.cancel();
-    _stop();
     super.dispose();
-  }
-
-  void _stop() {
-    final c = _cancel;
-    if (c != null && !c.isCompleted) c.complete();
   }
 
   Future<void> _load({bool quiet = false}) async {
@@ -91,56 +83,39 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
     }
   }
 
-  /// 拖进来的可能是文件夹：取里面的文件（不往下层找）
-  static List<File> _expand(List<String> paths) => [
-    for (final p in paths)
-      if (FileSystemEntity.isDirectorySync(p))
-        ...Directory(p).listSync().whereType<File>()
-      else if (File(p).existsSync())
-        File(p),
-  ];
-
   Future<void> _send(List<String> paths) async {
     final api = _api;
-    final files = _expand(paths);
-    if (api == null || files.isEmpty || _sending != null) return;
-    final sizes = [for (final f in files) f.lengthSync()];
-    final total = sizes.fold(0, (a, b) => a + b);
-    final cancel = _cancel = Completer<void>();
-    var before = 0, sent = 0;
-    String? problem;
+    if (api == null || paths.isEmpty || _adding) return;
+    setState(() => _adding = true);
+    String message;
+    var failed = false;
     try {
-      for (var i = 0; i < files.length; i++) {
-        final name = files[i].uri.pathSegments.last;
-        setState(() => _sending = (i, files.length, before, total, name));
-        await api.uploadFile(
-          files[i],
-          name: name,
-          toOutbox: true,
-          cancel: cancel.future,
-          onProgress: (done, _) {
-            if (mounted) setState(() => _sending = (i, files.length, before + done, total, name));
-          },
-        );
-        before += sizes[i];
-        sent++;
-      }
+      message = '${await api.addToOutbox(paths)}，手机开着 App 就会收到';
     } on ApiException catch (e) {
-      problem = e.message;
+      message = e.message;
+      failed = true;
     }
-    _cancel = null;
     if (!mounted) return;
-    setState(() => _sending = null);
+    setState(() => _adding = false);
     await _load();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(problem == null ? '放好了 $sent 个，在手机上点“从电脑收照片”' : '放好了 $sent 个，剩下的没放：$problem')),
-    );
+    final scheme = Theme.of(context).colorScheme;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message), backgroundColor: failed ? scheme.error : null));
   }
 
-  Future<void> _delete(RemoteFile f) async {
+  Future<void> _remove(RemoteFile f) async {
     try {
-      await _api?.deleteFromOutbox(f.name);
+      await _api?.removeFromOutbox(f);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    }
+    await _load();
+  }
+
+  Future<void> _clear() async {
+    try {
+      await _api?.clearOutbox();
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     }
@@ -188,38 +163,31 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
     );
   }
 
-  Future<void> _changeFolder({required bool inbox}) async {
-    final current = inbox ? _folders?.inbox : _folders?.outbox;
+  Future<void> _changeFolder() async {
+    final current = _folders?.inbox;
     final picked = await widget.pickFolder(current ?? '');
     if (picked == null || picked == current) return;
-    await _setFolders(inbox: inbox ? picked : null, outbox: inbox ? null : picked);
+    await _setInbox(picked);
   }
 
-  Future<void> _setFolders({String? inbox, String? outbox}) async {
+  Future<void> _setInbox(String folder) async {
     final api = _api;
     if (api == null) return;
     try {
-      final saved = await api.setFolders(inbox: inbox, outbox: outbox);
-      final defaults = _folders;
+      final saved = await api.setInboxFolder(folder);
       if (!mounted) return;
       setState(() {
-        _folders = PhoneFolders(
-          inbox: saved.inbox,
-          outbox: saved.outbox,
-          inboxDefault: defaults?.inboxDefault ?? '',
-          outboxDefault: defaults?.outboxDefault ?? '',
-        );
+        _folders = PhoneFolders(inbox: saved, inboxDefault: _folders?.inboxDefault ?? '');
         _error = null;
       });
-      await _load(); // "发到手机"换了地方，列表跟着换
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     }
   }
 
-  Future<void> _open({required bool outbox}) async {
+  Future<void> _open() async {
     try {
-      await _api?.openFolder(outbox: outbox);
+      await _api?.openInboxFolder();
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     }
@@ -229,7 +197,6 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
-    final sending = _sending;
     final files = _files ?? const <RemoteFile>[];
     return SafeArea(
       child: Padding(
@@ -248,10 +215,14 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
               ],
             ),
             const SizedBox(height: 4),
-            Text('放进来的照片、视频，在手机主页点“从电脑收照片”就能存进相册。', style: text.bodySmall),
+            Text(
+              '放进来的照片、视频，手机开着 StableConnect 就会自动存进相册（也可以在手机主页点“从电脑收照片”挑着存）。'
+              '不会复制文件，电脑上的原文件不动。',
+              style: text.bodySmall,
+            ),
             const SizedBox(height: 12),
             DropTarget(
-              enable: sending == null,
+              enable: !_adding,
               onDragEntered: (_) => setState(() => _dragging = true),
               onDragExited: (_) => setState(() => _dragging = false),
               onDragDone: (d) {
@@ -267,23 +238,8 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
                   borderRadius: BorderRadius.circular(16),
                   border: Border.all(color: _dragging ? scheme.primary : scheme.outlineVariant, width: 2),
                 ),
-                child: sending != null
-                    ? Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            LinearProgressIndicator(value: sending.$4 > 0 ? sending.$3 / sending.$4 : null),
-                            const SizedBox(height: 8),
-                            Text(
-                              '${sending.$2 > 1 ? '第 ${sending.$1 + 1} / ${sending.$2} 个 · ' : ''}'
-                              '${formatSize(sending.$3)} / ${formatSize(sending.$4)}',
-                            ),
-                            Text(sending.$5, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.bodySmall),
-                            TextButton(onPressed: _stop, child: const Text('取消')),
-                          ],
-                        ),
-                      )
+                child: _adding
+                    ? const Center(child: CircularProgressIndicator())
                     : Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
@@ -312,13 +268,21 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
                 child: Text(_error!, style: TextStyle(color: scheme.error)),
               ),
             const SizedBox(height: 16),
-            Text(
-              _files == null
-                  ? '正在读取…'
-                  : files.isEmpty
-                  ? '没有等手机来取的文件'
-                  : '等手机来取（${files.length} 个）',
-              style: text.titleSmall,
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _files == null
+                        ? '正在读取…'
+                        : files.isEmpty
+                        ? '没有等手机来取的文件'
+                        : '等手机来取（${files.length} 个）',
+                    style: text.titleSmall,
+                  ),
+                ),
+                if (files.isNotEmpty)
+                  TextButton(key: const ValueKey('outbox-clear'), onPressed: _clear, child: const Text('全部不发了')),
+              ],
             ),
             const SizedBox(height: 4),
             Expanded(
@@ -336,12 +300,15 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
                             ? Icons.movie_outlined
                             : Icons.insert_drive_file_outlined,
                       ),
-                      title: Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      title: Tooltip(
+                        message: f.path ?? f.name,
+                        child: Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
                       subtitle: Text(formatSize(f.size)),
                       trailing: IconButton(
-                        tooltip: '不发了（从文件夹里删掉）',
+                        tooltip: '不发了（只从列表里去掉，原文件不删）',
                         icon: const Icon(Icons.close),
-                        onPressed: () => _delete(f),
+                        onPressed: () => _remove(f),
                       ),
                     ),
                 ],
@@ -353,23 +320,16 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
               key: 'folder-inbox',
               label: '手机传来的存到',
               path: _folders?.inbox,
-              onOpen: () => _open(outbox: false),
-              onChange: () => _changeFolder(inbox: true),
+              onOpen: _open,
+              onChange: _changeFolder,
             ),
-            _folderRow(
-              key: 'folder-outbox',
-              label: '发到手机的放在',
-              path: _folders?.outbox,
-              onOpen: () => _open(outbox: true),
-              onChange: () => _changeFolder(inbox: false),
-            ),
-            if (_folders case final f? when f.inbox != f.inboxDefault || f.outbox != f.outboxDefault)
+            if (_folders case final f? when f.inbox != f.inboxDefault && f.inboxDefault.isNotEmpty)
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton(
                   key: const ValueKey('folders-default'),
-                  onPressed: () => _setFolders(inbox: '', outbox: ''),
-                  child: const Text('恢复默认位置（图片\\StableConnect）'),
+                  onPressed: () => _setInbox(''),
+                  child: const Text('恢复默认位置（图片\\StableConnect\\来自手机）'),
                 ),
               ),
           ],

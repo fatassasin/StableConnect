@@ -5,14 +5,16 @@ import 'package:gal/gal.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:video_player/video_player.dart';
 
 import '../api.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 手机 ↔ 电脑传照片和视频
 //   "照片传到电脑"：从相簿里选（可以多选），传到电脑的 图片\StableConnect\来自手机
-//   "从电脑收照片"：电脑上放进 图片\StableConnect\发到手机 的文件（界面编辑器左上角 ≡ 里拖进去），
-//                  照片和视频存进手机相册，别的文件存进"文件"App → 我的 iPhone → StableConnect
+//   "从电脑收照片"：界面编辑器左上角 ≡ 里拖进去的文件（电脑上不复制，只记下位置），
+//                  照片和视频存进手机相册，别的文件存进"文件"App → 我的 iPhone → StableConnect。
+//                  打开"自动存进相册"后，App 开着时电脑发来的照片视频不用点就存好
 // ═══════════════════════════════════════════════════════════════════════════
 
 /// 进度：已完成 / 总共（字节），第几个 / 一共几个
@@ -198,11 +200,78 @@ class DevicePhoneSaver implements PhoneSaver {
   }
 }
 
-class ReceiveScreen extends StatefulWidget {
-  const ReceiveScreen({super.key, required this.api, this.saver = const DevicePhoneSaver()});
+/// 从电脑收一个文件：下载 → 存进相册（或"文件"App）→ 从电脑的待发列表里去掉。
+/// 自动存和手动存用同一个，正在存的不会被另一边再存一遍
+class PcReceiver {
+  PcReceiver(this.api, {this.saver = const DevicePhoneSaver()});
 
   final RemoteApi api;
   final PhoneSaver saver;
+
+  static final _busy = <String>{};
+
+  /// 这个文件是不是正在被存
+  static bool isBusy(RemoteFile f) => _busy.contains(f.id);
+
+  /// 返回存到了哪（给用户看）
+  Future<String> receive(RemoteFile f, {void Function(int got, int total)? onProgress, Future<void>? cancel}) async {
+    if (!_busy.add(f.id)) throw ApiException('${f.name} 正在存');
+    final temp = await Directory.systemTemp.createTemp('sc-receive');
+    try {
+      final local = File('${temp.path}/${f.name}');
+      await api.downloadFile(f, local, cancel: cancel, onProgress: onProgress);
+      final where = await saver.save(local, f);
+      await api.removeFromOutbox(f);
+      return where;
+    } finally {
+      _busy.remove(f.id);
+      unawaited(temp.delete(recursive: true).then((_) {}, onError: (_) {}));
+    }
+  }
+
+  /// 自动存：把电脑发来的照片视频都存进相册（别的文件留着手动存）。返回存了几个，出错时带原因
+  Future<(int, String?)> receiveAllMedia() async {
+    final files = [
+      for (final f in await api.outbox())
+        if (f.isMedia && !isBusy(f)) f,
+    ];
+    var count = 0;
+    for (final f in files) {
+      try {
+        await receive(f);
+        count++;
+      } on ApiException catch (e) {
+        return (count, e.message);
+      }
+    }
+    return (count, null);
+  }
+}
+
+/// 预览图从哪来（测试时换掉）。size = 最长边像素
+typedef ThumbnailFor = ImageProvider? Function(RemoteFile f, int size);
+
+ImageProvider? _networkThumbnail(RemoteApi api, RemoteFile f, int size) =>
+    f.isMedia ? NetworkImage(api.thumbnailUri(f, size).toString(), headers: api.authHeaders) : null;
+
+class ReceiveScreen extends StatefulWidget {
+  const ReceiveScreen({
+    super.key,
+    required this.api,
+    this.saver = const DevicePhoneSaver(),
+    this.autoSave,
+    this.thumbnail,
+    this.refreshEvery = const Duration(seconds: 5),
+  });
+
+  final RemoteApi api;
+  final PhoneSaver saver;
+
+  /// "自动存进相册"开关（主页管着它；null = 不显示开关）
+  final ValueNotifier<bool>? autoSave;
+
+  final ThumbnailFor? thumbnail;
+  final Duration refreshEvery;
 
   @override
   State<ReceiveScreen> createState() => _ReceiveScreenState();
@@ -211,12 +280,24 @@ class ReceiveScreen extends StatefulWidget {
 class _ReceiveScreenState extends State<ReceiveScreen> {
   List<RemoteFile>? _files;
   String? _error;
-  bool _deleteAfter = true;
+  Timer? _refresh;
+  late final _receiver = PcReceiver(widget.api, saver: widget.saver);
+
+  ImageProvider? _thumb(RemoteFile f, int size) =>
+      (widget.thumbnail ?? (f, size) => _networkThumbnail(widget.api, f, size))(f, size);
 
   @override
   void initState() {
     super.initState();
     _load();
+    // 电脑上又加了、或者自动存走了，列表跟着变
+    _refresh = Timer.periodic(widget.refreshEvery, (_) => _load());
+  }
+
+  @override
+  void dispose() {
+    _refresh?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -233,14 +314,13 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
     }
   }
 
-  Future<void> _receive(List<RemoteFile> files) async {
-    if (files.isEmpty) return;
-    final total = files.fold(0, (a, f) => a + f.size);
-    final temp = await Directory.systemTemp.createTemp('sc-receive');
+  /// 存到手机（带进度框）。返回存好的
+  Future<List<RemoteFile>> _receive(List<RemoteFile> files) async {
     final done = <RemoteFile>[];
+    if (files.isEmpty) return done;
+    final total = files.fold(0, (a, f) => a + f.size);
     final places = <String>{};
     String? problem;
-    if (!mounted) return;
     try {
       await runWithProgress<void>(
         context,
@@ -249,16 +329,13 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
           var before = 0;
           for (var i = 0; i < files.length; i++) {
             final f = files[i];
-            final local = File('${temp.path}/${f.name}');
-            await widget.api.downloadFile(
-              f.name,
-              local,
-              cancel: cancel,
-              onProgress: (got, _) => progress.value = TransferProgress(i, files.length, before + got, total, f.name),
+            places.add(
+              await _receiver.receive(
+                f,
+                cancel: cancel,
+                onProgress: (got, _) => progress.value = TransferProgress(i, files.length, before + got, total, f.name),
+              ),
             );
-            places.add(await widget.saver.save(local, f));
-            unawaited(local.delete().then((_) {}, onError: (_) {}));
-            if (_deleteAfter) await widget.api.deleteFromOutbox(f.name);
             done.add(f);
             before += f.size;
           }
@@ -266,11 +343,9 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
       );
     } on ApiException catch (e) {
       problem = e.message;
-    } finally {
-      unawaited(temp.delete(recursive: true).then((_) {}, onError: (_) {}));
     }
-    if (!mounted) return;
-    if (_deleteAfter) setState(() => _files = [...?_files?.where((f) => !done.contains(f))]);
+    if (!mounted) return done;
+    setState(() => _files = [...?_files?.where((f) => !done.contains(f))]);
     final where = places.join('和');
     final text = problem == null
         ? '已存好 ${done.length} 个（$where）'
@@ -280,77 +355,291 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(text), backgroundColor: problem != null ? Theme.of(context).colorScheme.error : null),
     );
+    return done;
+  }
+
+  Future<void> _remove(RemoteFile f) async {
+    try {
+      await widget.api.removeFromOutbox(f);
+      if (mounted) setState(() => _files = [...?_files?.where((x) => x != f)]);
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  Future<void> _openPreview(int index) async {
+    final files = _files;
+    if (files == null) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PreviewScreen(
+          api: widget.api,
+          files: files,
+          initial: index,
+          thumbnail: _thumb,
+          onSave: (f) async => (await _receive([f])).isNotEmpty,
+          onRemove: (f) async {
+            await _remove(f);
+            return true;
+          },
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final files = _files;
+    final autoSave = widget.autoSave;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('从电脑收照片'),
+        title: const Text('从电脑收'),
         actions: [IconButton(tooltip: '刷新', icon: const Icon(Icons.refresh), onPressed: _load)],
       ),
-      body: _error != null && files == null
-          ? _Message(icon: Icons.cloud_off, text: _error!, action: ('重试', _load))
-          : files == null
-          ? const Center(child: CircularProgressIndicator())
-          : files.isEmpty
-          ? const _Message(
-              icon: Icons.photo_library_outlined,
-              text:
-                  '电脑上还没有要发给手机的文件。\n\n'
-                  '在电脑上点托盘里的 StableConnect 图标打开界面编辑器，点左上角 ≡，'
-                  '把照片、视频拖进去（或点“选择文件”）。\n\n'
-                  '也可以直接放进电脑的 图片\\StableConnect\\发到手机 文件夹。',
-            )
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                children: [
-                  for (final f in files)
-                    ListTile(
-                      key: ValueKey('remote-${f.name}'),
-                      leading: Icon(
-                        f.isImage
-                            ? Icons.image_outlined
-                            : f.isVideo
-                            ? Icons.movie_outlined
-                            : Icons.insert_drive_file_outlined,
-                      ),
-                      title: Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: Text('${formatSize(f.size)} · ${_when(f.time)}'),
-                      trailing: IconButton(
-                        tooltip: '存到手机',
-                        icon: const Icon(Icons.download),
-                        onPressed: () => _receive([f]),
-                      ),
-                    ),
-                ],
+      body: Column(
+        children: [
+          if (autoSave != null)
+            ValueListenableBuilder(
+              valueListenable: autoSave,
+              builder: (context, on, _) => SwitchListTile(
+                key: const ValueKey('auto-save'),
+                title: const Text('电脑发来的照片视频自动存进相册'),
+                subtitle: const Text('App 开着就会自动存（在后台或关掉时存不了，下次打开再存）'),
+                value: on,
+                onChanged: (v) => autoSave.value = v,
               ),
             ),
+          Expanded(
+            child: _error != null && files == null
+                ? _Message(icon: Icons.cloud_off, text: _error!, action: ('重试', _load))
+                : files == null
+                ? const Center(child: CircularProgressIndicator())
+                : files.isEmpty
+                ? const _Message(
+                    icon: Icons.photo_library_outlined,
+                    text:
+                        '电脑上还没有要发给手机的文件。\n\n'
+                        '在电脑上点托盘里的 StableConnect 图标打开界面编辑器，点左上角 ≡，'
+                        '把照片、视频拖进去（或点“选择文件”）。',
+                  )
+                : RefreshIndicator(
+                    onRefresh: _load,
+                    child: GridView.builder(
+                      padding: const EdgeInsets.all(2),
+                      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                        maxCrossAxisExtent: 140,
+                        mainAxisSpacing: 2,
+                        crossAxisSpacing: 2,
+                      ),
+                      itemCount: files.length,
+                      itemBuilder: (context, i) => _Tile(
+                        key: ValueKey('remote-${files[i].name}'),
+                        file: files[i],
+                        image: _thumb(files[i], 300),
+                        onTap: () => _openPreview(i),
+                      ),
+                    ),
+                  ),
+          ),
+        ],
+      ),
       bottomNavigationBar: files == null || files.isEmpty
           ? null
           : SafeArea(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: FilledButton.icon(
+                  key: const ValueKey('receive-all'),
+                  icon: const Icon(Icons.download),
+                  label: Text('全部存到手机（${files.length} 个，${formatSize(files.fold(0, (a, f) => a + f.size))}）'),
+                  onPressed: () => _receive(files),
+                ),
+              ),
+            ),
+    );
+  }
+}
+
+String _when(DateTime t) {
+  final now = DateTime.now();
+  String two(int n) => n.toString().padLeft(2, '0');
+  final time = '${two(t.hour)}:${two(t.minute)}';
+  if (t.year == now.year && t.month == now.month && t.day == now.day) return '今天 $time';
+  return '${t.month}月${t.day}日 $time';
+}
+
+IconData _iconFor(RemoteFile f) => f.isImage
+    ? Icons.image_outlined
+    : f.isVideo
+    ? Icons.movie_outlined
+    : Icons.insert_drive_file_outlined;
+
+/// 网格里的一格：预览小图；视频右下角有个播放标；别的文件显示图标和文件名
+class _Tile extends StatelessWidget {
+  const _Tile({super.key, required this.file, required this.image, required this.onTap});
+  final RemoteFile file;
+  final ImageProvider? image;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final fallback = Container(
+      color: scheme.surfaceContainerHighest,
+      padding: const EdgeInsets.all(6),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(_iconFor(file), size: 32, color: scheme.onSurfaceVariant),
+          const SizedBox(height: 4),
+          Text(
+            file.name,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.labelSmall,
+          ),
+        ],
+      ),
+    );
+    return Semantics(
+      button: true,
+      label: file.name,
+      child: InkWell(
+        onTap: onTap,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (image case final img?)
+              Image(
+                image: img,
+                fit: BoxFit.cover,
+                gaplessPlayback: true,
+                errorBuilder: (_, _, _) => fallback,
+                frameBuilder: (_, child, frame, sync) =>
+                    frame == null && !sync ? Container(color: scheme.surfaceContainerHighest) : child,
+              )
+            else
+              fallback,
+            if (file.isVideo)
+              const Positioned(
+                right: 4,
+                bottom: 4,
+                child: Icon(Icons.play_circle_fill, color: Colors.white, shadows: [Shadow(blurRadius: 4)]),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 点开一格：大图（两指放大）、视频直接播、左右滑看上一个下一个；下面"存到手机""不要了"
+class PreviewScreen extends StatefulWidget {
+  const PreviewScreen({
+    super.key,
+    required this.api,
+    required this.files,
+    required this.initial,
+    required this.thumbnail,
+    required this.onSave,
+    required this.onRemove,
+  });
+
+  final RemoteApi api;
+  final List<RemoteFile> files;
+  final int initial;
+  final ImageProvider? Function(RemoteFile f, int size) thumbnail;
+
+  /// 返回 true = 处理好了，从预览里拿掉
+  final Future<bool> Function(RemoteFile f) onSave, onRemove;
+
+  @override
+  State<PreviewScreen> createState() => _PreviewScreenState();
+}
+
+class _PreviewScreenState extends State<PreviewScreen> {
+  late final List<RemoteFile> _files = [...widget.files];
+  late int _index = widget.initial.clamp(0, _files.length - 1);
+  late final _pages = PageController(initialPage: _index);
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
+  Future<void> _act(Future<bool> Function(RemoteFile f) action) async {
+    if (_busy || _files.isEmpty) return;
+    final f = _files[_index];
+    setState(() => _busy = true);
+    final gone = await action(f);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      if (gone) {
+        _files.remove(f);
+        if (_index >= _files.length) _index = _files.length - 1;
+      }
+    });
+    if (_files.isEmpty) Navigator.of(context).maybePop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final f = _files.isEmpty ? null : _files[_index];
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: f == null
+            ? null
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  Text(
+                    '${_index + 1} / ${_files.length} · ${formatSize(f.size)} · ${_when(f.time)}',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Colors.white70),
+                  ),
+                ],
+              ),
+      ),
+      body: PageView.builder(
+        controller: _pages,
+        itemCount: _files.length,
+        onPageChanged: (i) => setState(() => _index = i),
+        itemBuilder: (context, i) => _PreviewPage(
+          key: ValueKey('preview-${_files[i].id}'),
+          api: widget.api,
+          file: _files[i],
+          small: widget.thumbnail(_files[i], 300),
+          large: widget.thumbnail(_files[i], 2048),
+          active: i == _index,
+        ),
+      ),
+      bottomNavigationBar: f == null
+          ? null
+          : SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: Row(
                   children: [
-                    SwitchListTile(
-                      key: const ValueKey('delete-after'),
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('存好后从电脑上删掉'),
-                      value: _deleteAfter,
-                      onChanged: (v) => setState(() => _deleteAfter = v),
+                    TextButton.icon(
+                      key: const ValueKey('preview-remove'),
+                      style: TextButton.styleFrom(foregroundColor: Colors.white70),
+                      onPressed: _busy ? null : () => _act(widget.onRemove),
+                      icon: const Icon(Icons.close),
+                      label: const Text('不要了'),
                     ),
-                    SizedBox(
-                      width: double.infinity,
-                      child: FilledButton.icon(
-                        key: const ValueKey('receive-all'),
-                        icon: const Icon(Icons.download),
-                        label: Text('全部存到手机（${files.length} 个，${formatSize(files.fold(0, (a, f) => a + f.size))}）'),
-                        onPressed: () => _receive(files),
-                      ),
+                    const Spacer(),
+                    FilledButton.icon(
+                      key: const ValueKey('preview-save'),
+                      onPressed: _busy ? null : () => _act(widget.onSave),
+                      icon: const Icon(Icons.download),
+                      label: Text(f.isMedia ? '存进相册' : '存到手机'),
                     ),
                   ],
                 ),
@@ -358,13 +647,154 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
             ),
     );
   }
+}
 
-  static String _when(DateTime t) {
-    final now = DateTime.now();
-    String two(int n) => n.toString().padLeft(2, '0');
-    final time = '${two(t.hour)}:${two(t.minute)}';
-    if (t.year == now.year && t.month == now.month && t.day == now.day) return '今天 $time';
-    return '${t.month}月${t.day}日 $time';
+class _PreviewPage extends StatelessWidget {
+  const _PreviewPage({
+    super.key,
+    required this.api,
+    required this.file,
+    required this.small,
+    required this.large,
+    required this.active,
+  });
+
+  final RemoteApi api;
+  final RemoteFile file;
+  final ImageProvider? small, large;
+  final bool active;
+
+  /// 手机上能直接播视频（电脑上的界面编辑器里只显示画面）
+  static bool get canPlayVideo => Platform.isIOS || Platform.isAndroid || Platform.isMacOS;
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(_iconFor(file), size: 72, color: Colors.white54),
+          const SizedBox(height: 12),
+          Text(file.isMedia ? '这个格式电脑上做不出预览图' : '这种文件没有预览', style: const TextStyle(color: Colors.white70)),
+        ],
+      ),
+    );
+    if (file.isVideo && canPlayVideo) {
+      return active ? _VideoPreview(api: api, file: file, poster: large) : _still(large, small, icon);
+    }
+    final still = _still(large, small, icon);
+    if (!file.isImage) return still;
+    return InteractiveViewer(maxScale: 6, child: still);
+  }
+
+  /// 先显示小图（已经在列表里读过，马上就有），大图读好了盖上去
+  static Widget _still(ImageProvider? large, ImageProvider? small, Widget fallback) {
+    if (large == null) return fallback;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (small != null) Image(image: small, fit: BoxFit.contain, errorBuilder: (_, _, _) => fallback),
+        Image(
+          image: large,
+          fit: BoxFit.contain,
+          gaplessPlayback: true,
+          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+          frameBuilder: (_, child, frame, sync) =>
+              frame == null && !sync ? const Center(child: CircularProgressIndicator()) : child,
+        ),
+      ],
+    );
+  }
+}
+
+/// 视频预览：直接从电脑边下边播（不用先存）
+class _VideoPreview extends StatefulWidget {
+  const _VideoPreview({required this.api, required this.file, required this.poster});
+  final RemoteApi api;
+  final RemoteFile file;
+  final ImageProvider? poster;
+
+  @override
+  State<_VideoPreview> createState() => _VideoPreviewState();
+}
+
+class _VideoPreviewState extends State<_VideoPreview> {
+  late final VideoPlayerController _video = VideoPlayerController.networkUrl(
+    widget.api.fileUri(widget.file),
+    httpHeaders: widget.api.authHeaders,
+  );
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _video.addListener(_changed);
+    _video.initialize().then(
+      (_) => _video.play(),
+      onError: (Object e) {
+        if (mounted) setState(() => _error = '播放不了：这个视频格式手机可能不支持，可以先存到手机再看');
+      },
+    );
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _video.removeListener(_changed);
+    _video.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final v = _video.value;
+    if (_error != null) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          _PreviewPage._still(widget.poster, null, const SizedBox.shrink()),
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                _error!,
+                style: const TextStyle(color: Colors.white),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+    if (!v.isInitialized) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          _PreviewPage._still(widget.poster, null, const SizedBox.shrink()),
+          const Center(child: CircularProgressIndicator()),
+        ],
+      );
+    }
+    return GestureDetector(
+      onTap: () => v.isPlaying ? _video.pause() : _video.play(),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Center(
+            child: AspectRatio(aspectRatio: v.aspectRatio, child: VideoPlayer(_video)),
+          ),
+          if (!v.isPlaying) const Center(child: Icon(Icons.play_circle_fill, size: 72, color: Colors.white70)),
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: VideoProgressIndicator(_video, allowScrubbing: true, padding: const EdgeInsets.all(12)),
+          ),
+        ],
+      ),
+    );
   }
 }
 

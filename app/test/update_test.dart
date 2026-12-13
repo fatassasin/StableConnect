@@ -29,15 +29,13 @@ void main() {
 
   testWidgets('提示条：更新 / 以后再说', (t) async {
     var updated = 0, later = 0;
-    await t.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: UpdateBanner(
-          info: UpdateInfo.fromJson(json),
-          onUpdate: () => updated++,
-          onLater: () => later++,
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: UpdateBanner(info: UpdateInfo.fromJson(json), onUpdate: () => updated++, onLater: () => later++),
         ),
       ),
-    ));
+    );
     expect(find.textContaining('第 9 版'), findsOneWidget);
     expect(find.textContaining('30.0 MB'), findsOneWidget);
     expect(find.text('加了模拟指针'), findsOneWidget);

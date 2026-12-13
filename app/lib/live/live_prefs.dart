@@ -17,9 +17,7 @@ enum InputMode {
 
 /// 一套分辨率方案。统一用"横着放"的样子保存（长边 × 短边），竖屏时两边对调
 class Resolution {
-  const Resolution(int a, int b, {this.label, this.scale})
-      : long = a > b ? a : b,
-        short = a > b ? b : a;
+  const Resolution(int a, int b, {this.label, this.scale}) : long = a > b ? a : b, short = a > b ? b : a;
 
   final int long;
   final int short;
@@ -240,7 +238,10 @@ class LivePrefs {
         stripPos: range(m['spos'], 0, 1, 0.5),
         stripSize: range(m['ssize'], stripSizeMin, stripSizeMax, 1.0),
         pointerSize: range(m['ptsz'], pointerSizeMin, pointerSizeMax, 1.0),
-        hiddenPresets: {for (final h in (m['hide'] as List? ?? [])) if (h is String) h},
+        hiddenPresets: {
+          for (final h in (m['hide'] as List? ?? []))
+            if (h is String) h,
+        },
       );
     } catch (_) {
       return LivePrefs();
@@ -271,29 +272,29 @@ class LivePrefs {
   }
 
   Map<String, dynamic> toJson() => {
-          'virtual': virtualScreen,
-          'res': [resolution.long, resolution.short],
-          'portrait': portrait,
-          'follow': followPhone,
-          'input': inputMode.name,
-          'quality': quality,
-          'customs': [for (final c in customs) c.toJson()],
-          'vscale': virtualScale,
-          if (mainSize != null) 'msize': [mainSize!.$1, mainSize!.$2],
-          'mscale': mainScale,
-          'solo': virtualOnly,
-          'lptr': localPointer,
-          'pspd': pointerSpeed,
-          'sspd': scrollSpeed,
-          'strip': scrollStrip,
-          'resume': resumeLive,
-          'sinv': stripInvert,
-          'sleft': stripLeft,
-          'spos': stripPos,
-          'ssize': stripSize,
-          'ptsz': pointerSize,
-          'hide': hiddenPresets.toList(),
-        };
+    'virtual': virtualScreen,
+    'res': [resolution.long, resolution.short],
+    'portrait': portrait,
+    'follow': followPhone,
+    'input': inputMode.name,
+    'quality': quality,
+    'customs': [for (final c in customs) c.toJson()],
+    'vscale': virtualScale,
+    if (mainSize != null) 'msize': [mainSize!.$1, mainSize!.$2],
+    'mscale': mainScale,
+    'solo': virtualOnly,
+    'lptr': localPointer,
+    'pspd': pointerSpeed,
+    'sspd': scrollSpeed,
+    'strip': scrollStrip,
+    'resume': resumeLive,
+    'sinv': stripInvert,
+    'sleft': stripLeft,
+    'spos': stripPos,
+    'ssize': stripSize,
+    'ptsz': pointerSize,
+    'hide': hiddenPresets.toList(),
+  };
 
   /// 保存一个自己的方案（同样大小的会被替换），最多记 12 个
   void addCustom(Resolution r) {

@@ -41,17 +41,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   DateTime _lastUpdateCheck = DateTime(2000);
   bool _resumeChecked = false;
 
+  /// "电脑发来的照片视频自动存进相册"（存在手机上，默认开）
+  final _autoSave = ValueNotifier<bool>(true);
+  bool _autoBusy = false;
+  String? _autoProblem; // 同一个问题只提示一次
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _init();
+    _loadAutoSave();
+  }
+
+  Future<void> _loadAutoSave() async {
+    _autoSave.value = await SettingsStore.loadAutoSave();
+    _autoSave.addListener(() {
+      unawaited(SettingsStore.saveAutoSave(_autoSave.value));
+      _autoProblem = null;
+      _autoReceive();
+    });
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
+    _autoSave.dispose();
     super.dispose();
   }
 
@@ -174,10 +190,36 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _timer?.cancel();
     if (_api == null) return;
     _refreshStatus();
+    _autoReceive();
     _timer = Timer.periodic(const Duration(seconds: 5), (_) {
       _refreshStatus();
+      _autoReceive();
       _checkUpdate(); // 开着主页时每分钟问一次有没有新版（不用切出去再回来）
     });
+  }
+
+  /// 自动存：App 开着（在前台）时，电脑发来的照片视频直接存进相册。
+  /// iPhone 不让 App 在后台一直运行，所以切到后台或关掉时存不了，下次打开再存。
+  /// 电脑上的界面编辑器里不做（不然会把要发给手机的文件抢走）
+  Future<void> _autoReceive() async {
+    final api = _api;
+    if (api == null || !_autoSave.value || _autoBusy || AppMode.onServerPc) return;
+    _autoBusy = true;
+    try {
+      final (count, problem) = await PcReceiver(api).receiveAllMedia();
+      if (!mounted || api != _api) return;
+      if (count > 0) {
+        _autoProblem = null;
+        _toast(problem == null ? '电脑发来的 $count 个已存进相册' : '存进相册 $count 个，剩下的没存：$problem', error: problem != null);
+      } else if (problem != null && problem != _autoProblem) {
+        _autoProblem = problem;
+        _toast('自动存相册没成功：$problem', error: true);
+      }
+    } on ApiException {
+      // 连不上电脑：状态卡片会提示，这里不重复说
+    } finally {
+      _autoBusy = false;
+    }
   }
 
   Future<void> _refreshStatus() async {
@@ -304,7 +346,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         final result = await sendPhotosToPc(context, api);
         if (result != null && mounted) _toast(result, error: !result.startsWith('已传'));
       case 'photo-down':
-        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ReceiveScreen(api: api)));
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => ReceiveScreen(api: api, autoSave: AppMode.onServerPc ? null : _autoSave),
+          ),
+        );
       case 'screenshot':
         await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ScreenshotScreen(api: api)));
     }

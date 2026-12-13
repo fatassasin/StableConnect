@@ -7,20 +7,22 @@ void main() {
 
   Future<List<Map<String, Object?>>> pump(WidgetTester t, {required bool local}) async {
     final sent = <Map<String, Object?>>[];
-    await t.pumpWidget(MaterialApp(
-      home: SizedBox(
-        width: 400,
-        height: 425,
-        child: MouseInputLayer(
-          videoRect: rect,
-          screenWidth: 1920,
-          zoom: 1,
-          localPointer: local,
-          send: sent.add,
-          onPinch: (_, _, _) {},
+    await t.pumpWidget(
+      MaterialApp(
+        home: SizedBox(
+          width: 400,
+          height: 425,
+          child: MouseInputLayer(
+            videoRect: rect,
+            screenWidth: 1920,
+            zoom: 1,
+            localPointer: local,
+            send: sent.add,
+            onPinch: (_, _, _) {},
+          ),
         ),
       ),
-    ));
+    );
     return sent;
   }
 

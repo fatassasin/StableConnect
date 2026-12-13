@@ -31,6 +31,9 @@ class RemoteApi {
 
   Map<String, String> get _headers => {'X-Token': token};
 
+  /// 图片、视频直接从网址读（预览）时要带的请求头
+  Map<String, String> get authHeaders => _headers;
+
   Future<http.Response> _send(
     Future<http.Response> Function() request, {
     Duration timeout = const Duration(seconds: 15),
@@ -204,25 +207,19 @@ class RemoteApi {
 
   // ── 照片和文件 ────────────────────────────────────────────────────────
 
-  /// 把一个文件传到电脑。toOutbox = false：手机传来的（存进"来自手机"）；true：界面编辑器放进"发到手机"。
+  /// 把一个文件传到电脑（存进"手机传来的"文件夹）。
   /// onProgress(已传, 总共)；cancel 完成 = 取消。返回电脑上存成的文件名和所在文件夹
   Future<({String name, String folder})> uploadFile(
     File file, {
     required String name,
-    bool toOutbox = false,
     void Function(int sent, int total)? onProgress,
     Future<void>? cancel,
   }) async {
     final total = await file.length();
-    final req =
-        http.AbortableStreamedRequest(
-            'POST',
-            _uri(['files', toOutbox ? 'outbox' : 'inbox'], {'name': name}),
-            abortTrigger: cancel,
-          )
-          ..headers.addAll(_headers)
-          ..headers['Content-Type'] = 'application/octet-stream'
-          ..contentLength = total;
+    final req = http.AbortableStreamedRequest('POST', _uri(['files', 'inbox'], {'name': name}), abortTrigger: cancel)
+      ..headers.addAll(_headers)
+      ..headers['Content-Type'] = 'application/octet-stream'
+      ..contentLength = total;
     var sent = 0;
     // addStream 会等网络发出去再读下一块，大视频也不会整个读进内存
     final feeding = req.sink
@@ -240,26 +237,37 @@ class RemoteApi {
     return (name: (j['name'] as String?) ?? name, folder: (j['folder'] as String?) ?? '');
   }
 
-  /// 电脑上两个文件夹在哪
+  /// 手机传来的存在电脑哪个文件夹
   Future<PhoneFolders> folders() async {
     final res = await _send(() => _client.get(_uri(['files', 'folders']), headers: _headers));
     return PhoneFolders.fromJson(_decode(res) as Map<String, dynamic>);
   }
 
-  /// 改文件夹（null = 不改，'' = 恢复默认）。返回改好后的样子
-  Future<PhoneFolders> setFolders({String? inbox, String? outbox}) async {
+  /// 改"手机传来的"文件夹（'' = 恢复默认）。返回改好后的位置
+  Future<String> setInboxFolder(String folder) async {
     final res = await _send(
       () => _client.put(
         _uri(['files', 'folders']),
         headers: {..._headers, 'Content-Type': 'application/json'},
-        body: jsonEncode({'inbox': ?inbox, 'outbox': ?outbox}),
+        body: jsonEncode({'inbox': folder}),
       ),
     );
-    final j = _decode(res) as Map<String, dynamic>;
-    return PhoneFolders(inbox: j['inbox'] as String? ?? '', outbox: j['outbox'] as String? ?? '');
+    return (_decode(res) as Map<String, dynamic>)['inbox'] as String? ?? '';
   }
 
-  /// 电脑上"发到手机"文件夹里的文件
+  /// 界面编辑器把电脑上的文件放进"发到手机"列表（不复制，只记下位置；只有本机能加）
+  Future<String> addToOutbox(List<String> paths) async {
+    final res = await _send(
+      () => _client.post(
+        _uri(['files', 'outbox', 'add']),
+        headers: {..._headers, 'Content-Type': 'application/json'},
+        body: jsonEncode({'paths': paths}),
+      ),
+    );
+    return (_decode(res)['message'] as String?) ?? '好';
+  }
+
+  /// 等手机来取的文件
   Future<List<RemoteFile>> outbox() async {
     final res = await _send(() => _client.get(_uri(['files', 'outbox']), headers: _headers));
     return [
@@ -268,15 +276,20 @@ class RemoteApi {
     ];
   }
 
+  /// 文件本身的网址（视频预览直接播）
+  Uri fileUri(RemoteFile f) => _uri(['files', 'outbox', f.id]);
+
+  /// 预览图网址（JPEG，最长边 size 像素）
+  Uri thumbnailUri(RemoteFile f, int size) => _uri(['files', 'outbox', f.id, 'thumb'], {'size': '$size'});
+
   /// 把"发到手机"里的一个文件下载到 target
   Future<void> downloadFile(
-    String name,
+    RemoteFile file,
     File target, {
     void Function(int received, int total)? onProgress,
     Future<void>? cancel,
   }) async {
-    final req = http.AbortableRequest('GET', _uri(['files', 'outbox', name]), abortTrigger: cancel)
-      ..headers.addAll(_headers);
+    final req = http.AbortableRequest('GET', fileUri(file), abortTrigger: cancel)..headers.addAll(_headers);
     final http.StreamedResponse res;
     try {
       res = await _client.send(req).timeout(const Duration(seconds: 20));
@@ -305,14 +318,20 @@ class RemoteApi {
     if (total > 0 && received != total) throw ApiException('没收完，连接断了');
   }
 
-  Future<String> deleteFromOutbox(String name) async {
-    final res = await _send(() => _client.delete(_uri(['files', 'outbox', name]), headers: _headers));
+  /// 从"发到手机"列表里去掉（电脑上的原文件不删）
+  Future<String> removeFromOutbox(RemoteFile f) async {
+    final res = await _send(() => _client.delete(_uri(['files', 'outbox', f.id]), headers: _headers));
     return (_decode(res)['message'] as String?) ?? '好';
   }
 
-  /// 在电脑上打开文件夹：outbox = "发到手机"，否则"来自手机"
-  Future<String> openFolder({bool outbox = false}) =>
-      _postAction(['files', 'open'], {'which': outbox ? 'outbox' : 'inbox'});
+  /// 清空"发到手机"列表
+  Future<String> clearOutbox() async {
+    final res = await _send(() => _client.delete(_uri(['files', 'outbox']), headers: _headers));
+    return (_decode(res)['message'] as String?) ?? '好';
+  }
+
+  /// 在电脑上打开"手机传来的"文件夹
+  Future<String> openInboxFolder() => _postAction(['files', 'open']);
 
   Future<http.Response> _sendStreamed(http.BaseRequest req) async {
     final http.Response res;
@@ -346,23 +365,28 @@ class RemoteApi {
   }
 }
 
-/// 电脑上放照片的两个文件夹：手机传来的存到 inbox，outbox 里的文件手机能收
+/// 手机传来的照片存在电脑哪个文件夹
 class PhoneFolders {
-  const PhoneFolders({required this.inbox, required this.outbox, this.inboxDefault = '', this.outboxDefault = ''});
-  final String inbox, outbox, inboxDefault, outboxDefault;
+  const PhoneFolders({required this.inbox, this.inboxDefault = ''});
+  final String inbox, inboxDefault;
 
-  factory PhoneFolders.fromJson(Map<String, dynamic> j) => PhoneFolders(
-    inbox: j['inbox'] as String? ?? '',
-    outbox: j['outbox'] as String? ?? '',
-    inboxDefault: j['inboxDefault'] as String? ?? '',
-    outboxDefault: j['outboxDefault'] as String? ?? '',
-  );
+  factory PhoneFolders.fromJson(Map<String, dynamic> j) =>
+      PhoneFolders(inbox: j['inbox'] as String? ?? '', inboxDefault: j['inboxDefault'] as String? ?? '');
 }
 
-/// 电脑上"发到手机"文件夹里的一个文件
+/// 电脑上等手机来取的一个文件
 class RemoteFile {
-  const RemoteFile({required this.name, required this.size, required this.time, required this.kind});
+  const RemoteFile({
+    required this.id,
+    required this.name,
+    required this.size,
+    required this.time,
+    required this.kind,
+    this.path,
+  });
 
+  /// 电脑给的编号（网址里用它，不用路径）
+  final String id;
   final String name;
   final int size;
   final DateTime time;
@@ -370,15 +394,27 @@ class RemoteFile {
   /// image / video / other
   final String kind;
 
+  /// 电脑上的完整路径（只有本机的界面编辑器拿得到）
+  final String? path;
+
   bool get isImage => kind == 'image';
   bool get isVideo => kind == 'video';
+  bool get isMedia => isImage || isVideo;
 
   factory RemoteFile.fromJson(Map<String, dynamic> j) => RemoteFile(
+    id: j['id'] as String? ?? j['name'] as String? ?? '',
     name: j['name'] as String? ?? '',
     size: (j['size'] as num?)?.toInt() ?? 0,
     time: DateTime.fromMillisecondsSinceEpoch((j['time'] as num?)?.toInt() ?? 0),
     kind: j['kind'] as String? ?? 'other',
+    path: j['path'] as String?,
   );
+
+  @override
+  bool operator ==(Object other) => other is RemoteFile && other.id == id;
+
+  @override
+  int get hashCode => id.hashCode;
 }
 
 /// 1.5 MB 这样的大小

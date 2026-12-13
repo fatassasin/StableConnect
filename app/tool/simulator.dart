@@ -206,16 +206,18 @@ class TouchEmulator {
       if (e is PointerMoveEvent) {
         final next = _positions(e.position);
         for (var i = 0; i < _ids.length; i++) {
-          dispatch(PointerMoveEvent(
-            timeStamp: e.timeStamp,
-            pointer: _ids[i],
-            device: 9000 + i,
-            kind: PointerDeviceKind.touch,
-            position: next[i],
-            delta: next[i] - _last[i],
-            buttons: kPrimaryButton,
-            viewId: e.viewId,
-          ));
+          dispatch(
+            PointerMoveEvent(
+              timeStamp: e.timeStamp,
+              pointer: _ids[i],
+              device: 9000 + i,
+              kind: PointerDeviceKind.touch,
+              position: next[i],
+              delta: next[i] - _last[i],
+              buttons: kPrimaryButton,
+              viewId: e.viewId,
+            ),
+          );
         }
         _last = next;
         fingers.value = next;
@@ -223,23 +225,25 @@ class TouchEmulator {
       }
       if (e is PointerUpEvent || e is PointerCancelEvent) {
         for (var i = 0; i < _ids.length; i++) {
-          dispatch(e is PointerUpEvent
-              ? PointerUpEvent(
-                  timeStamp: e.timeStamp,
-                  pointer: _ids[i],
-                  device: 9000 + i,
-                  kind: PointerDeviceKind.touch,
-                  position: _last[i],
-                  viewId: e.viewId,
-                )
-              : PointerCancelEvent(
-                  timeStamp: e.timeStamp,
-                  pointer: _ids[i],
-                  device: 9000 + i,
-                  kind: PointerDeviceKind.touch,
-                  position: _last[i],
-                  viewId: e.viewId,
-                ));
+          dispatch(
+            e is PointerUpEvent
+                ? PointerUpEvent(
+                    timeStamp: e.timeStamp,
+                    pointer: _ids[i],
+                    device: 9000 + i,
+                    kind: PointerDeviceKind.touch,
+                    position: _last[i],
+                    viewId: e.viewId,
+                  )
+                : PointerCancelEvent(
+                    timeStamp: e.timeStamp,
+                    pointer: _ids[i],
+                    device: 9000 + i,
+                    kind: PointerDeviceKind.touch,
+                    position: _last[i],
+                    viewId: e.viewId,
+                  ),
+          );
         }
         _mouse = null;
         fingers.value = const [];
@@ -254,22 +258,24 @@ class TouchEmulator {
       _gesture = keys.isControlPressed
           ? _Gesture.pinch
           : keys.isShiftPressed
-              ? _Gesture.pan
-              : _Gesture.one;
+          ? _Gesture.pan
+          : _Gesture.one;
       _start = e.position;
       _mouse = e.pointer;
       _last = _positions(e.position);
       _ids = [for (final _ in _last) _nextId++];
       for (var i = 0; i < _ids.length; i++) {
-        dispatch(PointerDownEvent(
-          timeStamp: e.timeStamp,
-          pointer: _ids[i],
-          device: 9000 + i,
-          kind: PointerDeviceKind.touch,
-          position: _last[i],
-          buttons: kPrimaryButton,
-          viewId: e.viewId,
-        ));
+        dispatch(
+          PointerDownEvent(
+            timeStamp: e.timeStamp,
+            pointer: _ids[i],
+            device: 9000 + i,
+            kind: PointerDeviceKind.touch,
+            position: _last[i],
+            buttons: kPrimaryButton,
+            viewId: e.viewId,
+          ),
+        );
       }
       fingers.value = _last;
       return true;
@@ -458,11 +464,13 @@ class SimulatorAppState extends State<SimulatorApp> {
       if (token.isEmpty) return;
       final port = (cfg['Port'] as num?)?.toInt() ?? current.port;
       if (token == current.token && port == current.port && !force) return; // 已经是对的
-      await SettingsStore.save(ConnectionSettings(
-        host: current.host.isNotEmpty ? current.host : ConnectionSettings.defaults.host,
-        port: port,
-        token: token,
-      ));
+      await SettingsStore.save(
+        ConnectionSettings(
+          host: current.host.isNotEmpty ? current.host : ConnectionSettings.defaults.host,
+          port: port,
+          token: token,
+        ),
+      );
       _say('已从本机遥控器读取连接设置');
       if (mounted) setState(() => _appGeneration++);
     } catch (e) {
@@ -477,12 +485,13 @@ class SimulatorAppState extends State<SimulatorApp> {
       if (installed.existsSync()) return installed;
       final bin = Directory('${dir.path}/src/StableConnect.Remote/bin');
       if (bin.existsSync()) {
-        final found = bin
-            .listSync(recursive: true)
-            .whereType<File>()
-            .where((f) => f.path.replaceAll('\\', '/').endsWith('/data/config.json'))
-            .toList()
-          ..sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
+        final found =
+            bin
+                .listSync(recursive: true)
+                .whereType<File>()
+                .where((f) => f.path.replaceAll('\\', '/').endsWith('/data/config.json'))
+                .toList()
+              ..sort((a, b) => b.lastModifiedSync().compareTo(a.lastModifiedSync()));
         if (found.isNotEmpty) return found.first;
       }
       if (dir.parent.path == dir.path) break;
@@ -503,17 +512,21 @@ class SimulatorAppState extends State<SimulatorApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2F6F5E), brightness: Brightness.dark)),
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2F6F5E), brightness: Brightness.dark),
+      ),
       home: Scaffold(
         key: _scaffoldKey,
         backgroundColor: const Color(0xFF1E1F22),
         // 左上角 ≡：发文件到手机
         drawer: Drawer(
           width: 380,
-          child: SendToPhonePanel(loadApi: () async {
-            final s = await SettingsStore.load();
-            return s.isComplete ? s.toApi() : null;
-          }),
+          child: SendToPhonePanel(
+            loadApi: () async {
+              final s = await SettingsStore.load();
+              return s.isComplete ? s.toApi() : null;
+            },
+          ),
         ),
         body: Column(
           children: [
@@ -585,10 +598,7 @@ class SimulatorAppState extends State<SimulatorApp> {
               onPressed: () => _loadLocalToken(force: true),
             ),
             Text(
-              _note ??
-                  (device.touch
-                      ? '拖动 = 手指 · Ctrl+拖 = 两指张合 · Shift+拖 = 两指滑动'
-                      : '鼠标就是鼠标'),
+              _note ?? (device.touch ? '拖动 = 手指 · Ctrl+拖 = 两指张合 · Shift+拖 = 两指滑动' : '鼠标就是鼠标'),
               style: const TextStyle(color: Colors.white60, fontSize: 12),
             ),
           ],
@@ -728,8 +738,14 @@ class _Island extends StatelessWidget {
     );
     return IgnorePointer(
       child: landscape
-          ? Align(alignment: Alignment.centerLeft, child: Padding(padding: const EdgeInsets.only(left: 11), child: pill))
-          : Align(alignment: Alignment.topCenter, child: Padding(padding: const EdgeInsets.only(top: 11), child: pill)),
+          ? Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(padding: const EdgeInsets.only(left: 11), child: pill),
+            )
+          : Align(
+              alignment: Alignment.topCenter,
+              child: Padding(padding: const EdgeInsets.only(top: 11), child: pill),
+            ),
     );
   }
 }
@@ -773,16 +789,16 @@ class _FakeKeyboard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     Widget key(String label, {int flex = 2}) => Expanded(
-          flex: flex,
-          child: Padding(
-            padding: const EdgeInsets.all(3),
-            child: Container(
-              alignment: Alignment.center,
-              decoration: BoxDecoration(color: const Color(0xFF6B6B6F), borderRadius: BorderRadius.circular(6)),
-              child: Text(label, style: const TextStyle(color: Colors.white, fontSize: 16)),
-            ),
-          ),
-        );
+      flex: flex,
+      child: Padding(
+        padding: const EdgeInsets.all(3),
+        child: Container(
+          alignment: Alignment.center,
+          decoration: BoxDecoration(color: const Color(0xFF6B6B6F), borderRadius: BorderRadius.circular(6)),
+          child: Text(label, style: const TextStyle(color: Colors.white, fontSize: 16)),
+        ),
+      ),
+    );
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () {}, // 点在键盘上不会穿透到下面的 App
@@ -796,8 +812,11 @@ class _FakeKeyboard extends StatelessWidget {
               child: Row(
                 children: [
                   const Expanded(
-                    child: Text('模拟键盘：直接用电脑键盘打字',
-                        style: TextStyle(color: Colors.white54, fontSize: 12), overflow: TextOverflow.ellipsis),
+                    child: Text(
+                      '模拟键盘：直接用电脑键盘打字',
+                      style: TextStyle(color: Colors.white54, fontSize: 12),
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                   GestureDetector(
                     onTap: onHide,

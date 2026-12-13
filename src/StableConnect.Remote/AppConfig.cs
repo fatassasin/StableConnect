@@ -28,7 +28,7 @@ public sealed class AppConfig
     /// <summary>手机传来的照片、视频存到哪。留空 = 图片\StableConnect\来自手机（界面编辑器左上角 ≡ 里可以改）</summary>
     public string InboxFolder { get; set; } = "";
 
-    /// <summary>"发到手机"的文件夹：放进去的文件手机能收。留空 = 图片\StableConnect\发到手机</summary>
+    /// <summary>旧版"发到手机"文件夹（现在发到手机不复制文件了）。只在升级后第一次启动时把里面剩下的文件放进待发列表</summary>
     public string OutboxFolder { get; set; } = "";
 
     /// <summary>允许从手机一键打开的程序。名字 → 命令。只有这里列出的才能打开</summary>

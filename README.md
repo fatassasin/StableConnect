@@ -87,13 +87,17 @@ New-NetFirewallRule -DisplayName "StableConnect 实时画面 (UDP，安装版)" 
 | 截图 | 截下所有显示器。**电脑锁屏时 Windows 不允许截图** |
 | 打开程序 | 只能打开 `config.json` 里 `Apps` 列出的程序 |
 | 照片传到电脑 | 从相簿里选照片、视频（可多选），存进电脑的 `图片\StableConnect\来自手机`。不用给 App 读整个相册的权限 |
-| 从电脑收照片 | 电脑上放进 `图片\StableConnect\发到手机` 的文件：照片、视频存进手机相册，别的文件存进“文件”App → 我的 iPhone → StableConnect。默认存好后从电脑上删掉 |
+| 从电脑收照片 | 界面编辑器 ≡ 里加进来的文件：小图网格，点开放大（两指放大、左右滑、视频直接播）；照片、视频存进手机相册，别的文件存进“文件”App → 我的 iPhone → StableConnect。存好后从列表里去掉（电脑上的原文件不动） |
 
 ### 照片和视频
 
-- 电脑这边的文件夹默认在 Windows 的“图片”文件夹里（`图片\StableConnect\来自手机`、`发到手机`）。
-  **换地方**：界面编辑器左上角 ≡ → 最下面“电脑上的文件夹”，点“更改…”选一个文件夹（存在 `config.json` 的 `InboxFolder` / `OutboxFolder`），“恢复默认位置”改回来。同名文件自动加 (2)、(3)。
-- **发到手机**：界面编辑器左上角 ≡ → 把照片、视频拖进去，或点“选择文件…”；也可以直接在资源管理器里往 `发到手机` 文件夹放。面板里能看到还没被手机取走的文件，× 是不发了。
+- 手机传来的默认存在 Windows“图片”文件夹里的 `StableConnect\来自手机`。
+  **换地方**：界面编辑器左上角 ≡ → 最下面“电脑上的文件夹”，点“更改…”选一个文件夹（存在 `config.json` 的 `InboxFolder`），“恢复默认位置”改回来。同名文件自动加 (2)、(3)。
+- **发到手机**：界面编辑器左上角 ≡ → 把照片、视频（别的文件也行）拖进去，或点“选择文件…”。**不复制文件**，只记下位置（`data\outbox.json`）；
+  面板里能看到还没被手机取走的文件，× 是不发了（只从列表去掉，原文件不删）。
+- **自动存进相册**：手机开着 StableConnect 时，电脑发来的照片、视频几秒内自动存进相册（“从电脑收照片”页面最上面可以关）。
+  iPhone 不让 App 在后台一直运行，App 在后台或被关掉时存不了，下次打开马上补存。别的文件不自动存，在“从电脑收照片”里点。
+- 小图和放大预览是电脑用 Windows 资源管理器同样的缩略图做的；HEIC 要装了 HEIF 扩展才有预览（没有就显示图标，照样能存）。
 - 大视频也可以传（不限大小，会先检查电脑硬盘够不够）；传到一半断了不会留下半个文件。
 - **共享菜单**：在照片、文件等 App 里选好照片 / 视频 / 文件 → 共享 → StableConnect，直接传到电脑，传完自动关掉。
   第一次要在共享菜单那排 App 图标最右边点“更多”，把 StableConnect 打开（可以拖到前面）。
@@ -179,12 +183,13 @@ App 主页右上角的 ⊞ 按钮（或者长按任意一个按钮）进入"编�
 | DELETE | `/api/layout` | 恢复默认布局 |
 | GET | `/api/update` | 电脑上备好的最新手机 App：`build`（第几版，0 = 还没有）、`title`、`size`、`url`（给 AltStore 的下载地址） |
 | POST | `/api/files/inbox?name=文件名` | 手机传文件到电脑（请求体就是文件内容，不限大小） |
-| GET / PUT | `/api/files/folders` | 两个文件夹在哪 / 修改：JSON `{"inbox":"D:\\...","outbox":"..."}`，空字符串 = 恢复默认 |
-| GET | `/api/files/outbox` | “发到手机”里的文件：`name`、`size`、`time`、`kind`（image / video / other） |
-| GET | `/api/files/outbox/{文件名}` | 下载一个（支持断点 Range） |
-| DELETE | `/api/files/outbox/{文件名}` | 从“发到手机”里删掉 |
-| POST | `/api/files/outbox?name=文件名` | 往“发到手机”里放文件（界面编辑器用） |
-| POST | `/api/files/open?which=inbox\|outbox` | 在电脑上打开那个文件夹 |
+| GET / PUT | `/api/files/folders` | 手机传来的存在哪 / 修改：JSON `{"inbox":"D:\\..."}`，空字符串 = 恢复默认 |
+| POST | `/api/files/outbox/add` | 把电脑上的文件加进“发到手机”列表：JSON `{"paths":["D:\\a.jpg"]}`（不复制；只有这台电脑自己能调） |
+| GET | `/api/files/outbox` | 等手机来取的文件：`id`、`name`、`size`、`time`、`kind`（image / video / other） |
+| GET | `/api/files/outbox/{id}` | 下载一个（支持断点 Range，视频可以边下边播） |
+| GET | `/api/files/outbox/{id}/thumb?size=300` | 预览图（JPEG，最长边 64～2048） |
+| DELETE | `/api/files/outbox/{id}` | 从列表里去掉（原文件不删）；`DELETE /api/files/outbox` = 清空 |
+| POST | `/api/files/open` | 在电脑上打开“手机传来的”文件夹 |
 | GET | `/dl/下载密钥/文件名` | 下载手机 App 安装包（不用令牌，用 config.json 里的 `DownloadKey`） |
 
 ## 实时画面（看 + 操作）

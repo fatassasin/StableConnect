@@ -1,24 +1,27 @@
 using System.Diagnostics;
+using System.Net;
+using System.Text.Json;
 using Microsoft.AspNetCore.Http.Features;
 
 namespace StableConnect.Remote;
 
 /// <summary>
 /// 手机 ↔ 电脑传照片、视频（也可以是别的文件）。
-///   手机传来的 → 图片\StableConnect\来自手机
-///   要发到手机的 → 图片\StableConnect\发到手机（界面编辑器里拖进去或选文件；手机上"从电脑收照片"能看到）
-/// 两个文件夹都可以直接在资源管理器里往里放、往外拿；位置可以在界面编辑器里改（存进 config.json）。
+///   手机传来的 → 图片\StableConnect\来自手机（位置可以在界面编辑器里改，存进 config.json）
+///   要发到手机的 → 不复制文件，只记下原文件在哪（data\outbox.json）。界面编辑器里拖进去或选文件；
+///                 手机取走或点 × 后只是从列表里去掉，电脑上的原文件不动
 /// </summary>
 static class PhoneFiles
 {
     static AppConfig config = new();
     static string configPath = "";
+    static string queuePath = "";
+    static readonly object gate = new();
+    static List<OutboxItem> queue = [];
 
     static string DefaultRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "StableConnect");
     public static string DefaultInbox => Path.Combine(DefaultRoot, "来自手机");
-    public static string DefaultOutbox => Path.Combine(DefaultRoot, "发到手机");
     public static string Inbox => Resolve(config.InboxFolder, DefaultInbox);
-    public static string Outbox => Resolve(config.OutboxFolder, DefaultOutbox);
 
     static string Resolve(string folder, string fallback) =>
         string.IsNullOrWhiteSpace(folder) ? fallback : Path.GetFullPath(Environment.ExpandEnvironmentVariables(folder));
@@ -28,10 +31,72 @@ static class PhoneFiles
     static readonly HashSet<string> VideoExt = new(StringComparer.OrdinalIgnoreCase)
         { ".mp4", ".mov", ".m4v", ".3gp", ".avi", ".mkv", ".hevc" };
 
+    static readonly JsonSerializerOptions QueueJson = new() { WriteIndented = true };
+
+    /// <summary>等手机来取的一个文件：Id 给手机用（网址里不放路径），Path 是电脑上的原文件</summary>
+    sealed record OutboxItem(string Id, string Path, long Added);
+
     public static void Init(AppConfig appConfig, string appConfigPath)
     {
         config = appConfig;
         configPath = appConfigPath;
+        queuePath = Path.Combine(Path.GetDirectoryName(appConfigPath)!, "outbox.json");
+        try
+        {
+            if (File.Exists(queuePath))
+                queue = JsonSerializer.Deserialize<List<OutboxItem>>(File.ReadAllText(queuePath)) ?? [];
+            else
+                MigrateOldOutbox();
+        }
+        catch (Exception)
+        {
+            queue = [];
+        }
+    }
+
+    /// <summary>旧版把要发的文件复制进"发到手机"文件夹：升级后第一次启动把里面剩下的放进列表，手机照样能收</summary>
+    static void MigrateOldOutbox()
+    {
+        string old = Resolve(config.OutboxFolder, Path.Combine(DefaultRoot, "发到手机"));
+        if (Directory.Exists(old))
+        {
+            foreach (var f in new DirectoryInfo(old).EnumerateFiles().Where(Visible).OrderBy(f => f.LastWriteTimeUtc))
+                queue.Insert(0, new OutboxItem(NewId(), f.FullName, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+        }
+        SaveQueue();
+    }
+
+    static bool Visible(FileInfo f) =>
+        !f.Name.StartsWith('.') && !f.Name.EndsWith(".part", StringComparison.OrdinalIgnoreCase)
+        && (f.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0;
+
+    static string NewId() => Guid.NewGuid().ToString("N")[..12];
+
+    static void SaveQueue()
+    {
+        try
+        {
+            File.WriteAllText(queuePath + ".tmp", JsonSerializer.Serialize(queue, QueueJson));
+            File.Move(queuePath + ".tmp", queuePath, overwrite: true);
+        }
+        catch (Exception) { } // 存不了只是重启后列表没了
+    }
+
+    /// <summary>请求是不是从这台电脑自己发来的（界面编辑器）。只有它能往"发到手机"里加文件</summary>
+    static bool IsLocal(HttpContext ctx)
+    {
+        var remote = ctx.Connection.RemoteIpAddress;
+        if (remote == null) return false;
+        if (remote.IsIPv4MappedToIPv6) remote = remote.MapToIPv4();
+        var local = ctx.Connection.LocalIpAddress;
+        if (local is { IsIPv4MappedToIPv6: true }) local = local.MapToIPv4();
+        return IPAddress.IsLoopback(remote) || remote.Equals(local);
+    }
+
+    static bool InsideProgramFolder(string full)
+    {
+        string program = Path.GetFullPath(AppContext.BaseDirectory).TrimEnd('\\');
+        return full.Equals(program, StringComparison.OrdinalIgnoreCase) || full.StartsWith(program + "\\", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>检查一个要用来放照片的文件夹，不行返回原因</summary>
@@ -39,10 +104,7 @@ static class PhoneFiles
     {
         if (!Path.IsPathFullyQualified(folder)) return "要填完整的路径，比如 D:\\照片\\手机";
         string full = Path.GetFullPath(folder).TrimEnd('\\');
-        string program = Path.GetFullPath(AppContext.BaseDirectory).TrimEnd('\\');
-        // 不能放在遥控器自己的文件夹里（"发到手机"会把里面的文件交给手机，配置文件里有令牌）
-        if (full.Equals(program, StringComparison.OrdinalIgnoreCase) || full.StartsWith(program + "\\", StringComparison.OrdinalIgnoreCase))
-            return "不能用遥控器程序所在的文件夹";
+        if (InsideProgramFolder(full)) return "不能用遥控器程序所在的文件夹";
         if (File.Exists(full)) return "这是一个文件，不是文件夹";
         try
         {
@@ -61,88 +123,140 @@ static class PhoneFiles
     public static void Map(RouteGroupBuilder api, Action<string> log)
     {
         // 手机传来一个文件：请求体就是文件内容。?name=原来的文件名
-        api.MapPost("/files/inbox", (HttpContext ctx, string? name) => ReceiveAsync(ctx, Inbox, name, "手机传来", log));
+        api.MapPost("/files/inbox", (HttpContext ctx, string? name) => ReceiveAsync(ctx, Inbox, name, log));
 
-        // 界面编辑器把一个文件放进"发到手机"
-        api.MapPost("/files/outbox", (HttpContext ctx, string? name) => ReceiveAsync(ctx, Outbox, name, "要发到手机", log));
-
-        // "发到手机"里有哪些文件（新的在前）
-        api.MapGet("/files/outbox", () =>
+        // 界面编辑器把电脑上的文件放进"发到手机"列表：JSON {"paths":["D:\\a.jpg", ...]}，文件夹 = 里面的文件（不往下层找）
+        api.MapPost("/files/outbox/add", async (HttpContext ctx) =>
         {
-            Directory.CreateDirectory(Outbox);
-            var files = new DirectoryInfo(Outbox).EnumerateFiles()
-                .Where(f => !f.Name.StartsWith('.') && !f.Name.EndsWith(".part", StringComparison.OrdinalIgnoreCase)
-                            && (f.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0)
-                .OrderByDescending(f => f.LastWriteTimeUtc)
-                .Take(500)
-                .Select(f => new
+            if (!IsLocal(ctx)) return Results.Json(new { error = "只能在这台电脑上的界面编辑器里添加" }, statusCode: 403);
+            AddRequest? req;
+            try { req = await ctx.Request.ReadFromJsonAsync<AddRequest>(); }
+            catch (Exception) { return Results.BadRequest(new { error = "格式不对" }); }
+            var files = new List<FileInfo>();
+            foreach (var p in req?.Paths ?? [])
+            {
+                if (string.IsNullOrWhiteSpace(p) || !Path.IsPathFullyQualified(p)) continue;
+                string full = Path.GetFullPath(p);
+                // 遥控器自己的文件夹里有令牌，不许发
+                if (InsideProgramFolder(full)) return Results.BadRequest(new { error = "不能发遥控器程序文件夹里的文件" });
+                if (Directory.Exists(full)) files.AddRange(new DirectoryInfo(full).EnumerateFiles().Where(Visible).OrderBy(f => f.Name));
+                else if (File.Exists(full)) files.Add(new FileInfo(full));
+            }
+            if (files.Count == 0) return Results.BadRequest(new { error = "没有找到能发的文件" });
+            int added = 0;
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            lock (gate)
+            {
+                foreach (var f in files)
                 {
-                    name = f.Name,
-                    size = f.Length,
-                    time = new DateTimeOffset(f.LastWriteTimeUtc).ToUnixTimeMilliseconds(),
-                    kind = Kind(f.Name),
-                });
-            return Results.Ok(new { folder = Outbox, files });
+                    if (queue.Any(q => q.Path.Equals(f.FullName, StringComparison.OrdinalIgnoreCase))) continue;
+                    queue.Insert(0, new OutboxItem(NewId(), f.FullName, now));
+                    added++;
+                }
+                SaveQueue();
+            }
+            log($"发到手机：加了 {added} 个文件");
+            return Results.Ok(new { ok = true, added, message = added == files.Count ? $"放好了 {added} 个" : $"放好了 {added} 个（其余已经在列表里）" });
         });
 
-        api.MapGet("/files/outbox/{name}", (string name) =>
+        // 等手机来取的文件（新加的在前）。原文件被删了、挪走了的自动去掉
+        api.MapGet("/files/outbox", (HttpContext ctx) =>
         {
-            var file = Find(name);
+            bool local = IsLocal(ctx);
+            var list = new List<object>();
+            lock (gate)
+            {
+                int before = queue.Count;
+                queue.RemoveAll(q => !File.Exists(q.Path));
+                if (queue.Count != before) SaveQueue();
+                foreach (var q in queue)
+                {
+                    var f = new FileInfo(q.Path);
+                    list.Add(new
+                    {
+                        id = q.Id,
+                        name = f.Name,
+                        size = f.Length,
+                        time = new DateTimeOffset(f.LastWriteTimeUtc).ToUnixTimeMilliseconds(),
+                        kind = Kind(f.Name),
+                        path = local ? f.FullName : null, // 完整路径只给本机的界面编辑器看
+                    });
+                }
+            }
+            return Results.Ok(new { files = list });
+        });
+
+        api.MapGet("/files/outbox/{id}", (string id, HttpContext ctx) =>
+        {
+            var file = Find(id);
             if (file == null) return Results.NotFound(new { error = "电脑上没有这个文件了" });
-            log($"手机取走 {file.Name}（{Mb(file.Length)}）");
+            // 视频预览会一段一段地读（Range），只在从头读时记一次
+            if (!ctx.Request.Headers.Range.Any()) log($"手机取 {file.Name}（{Mb(file.Length)}）");
             return Results.File(file.FullName, ContentType(file.Name), file.Name, enableRangeProcessing: true);
         });
 
-        api.MapDelete("/files/outbox/{name}", (string name) =>
+        // 小图 / 大图预览（JPEG）。用 Windows 资源管理器同样的缩略图，视频也有画面
+        api.MapGet("/files/outbox/{id}/thumb", async (string id, int? size) =>
         {
-            var file = Find(name);
-            if (file == null) return Results.Ok(new { ok = true, message = "已经没有了" });
-            file.Delete();
-            return Results.Ok(new { ok = true, message = $"已从电脑上删掉 {file.Name}" });
+            var file = Find(id);
+            if (file == null) return Results.NotFound(new { error = "电脑上没有这个文件了" });
+            if (Kind(file.Name) == "other") return Results.NotFound(new { error = "这种文件没有预览" });
+            var jpeg = await ShellThumbnail.GetJpegAsync(file, Math.Clamp(size ?? 300, 64, 2048));
+            return jpeg == null
+                ? Results.NotFound(new { error = "做不出预览图" })
+                : Results.Bytes(jpeg, "image/jpeg");
         });
 
-        // 两个文件夹在哪（界面编辑器里显示和修改）
-        api.MapGet("/files/folders", () => Results.Ok(new
+        // 从列表里去掉（电脑上的原文件不删）
+        api.MapDelete("/files/outbox/{id}", (string id) =>
         {
-            inbox = Inbox,
-            outbox = Outbox,
-            inboxDefault = DefaultInbox,
-            outboxDefault = DefaultOutbox,
-        }));
+            lock (gate)
+            {
+                int n = queue.RemoveAll(q => q.Id == id);
+                if (n > 0) SaveQueue();
+            }
+            return Results.Ok(new { ok = true, message = "已从列表里去掉" });
+        });
 
-        // 改文件夹：JSON {"inbox":"D:\\...", "outbox":"..."}，哪个不改就不写；写空字符串 = 恢复默认
+        api.MapDelete("/files/outbox", () =>
+        {
+            lock (gate)
+            {
+                queue.Clear();
+                SaveQueue();
+            }
+            return Results.Ok(new { ok = true, message = "已清空" });
+        });
+
+        // 手机传来的存在哪（界面编辑器里显示和修改）
+        api.MapGet("/files/folders", () => Results.Ok(new { inbox = Inbox, inboxDefault = DefaultInbox }));
+
+        // 改文件夹：JSON {"inbox":"D:\\..."}；写空字符串 = 恢复默认
         api.MapPut("/files/folders", async (HttpRequest req) =>
         {
             FolderChange? change;
             try { change = await req.ReadFromJsonAsync<FolderChange>(); }
             catch (Exception) { return Results.BadRequest(new { error = "格式不对" }); }
-            if (change == null) return Results.BadRequest(new { error = "格式不对" });
-            var values = new Dictionary<string, string>();
-            foreach (var (key, value, label) in new[] { ("InboxFolder", change.Inbox, "手机传来的"), ("OutboxFolder", change.Outbox, "发到手机的") })
-            {
-                if (value == null) continue;
-                string v = value.Trim().Trim('"');
-                if (v.Length > 0 && CheckFolder(v) is { } problem) return Results.BadRequest(new { error = $"{label}文件夹：{problem}" });
-                values[key] = v.Length > 0 ? Path.GetFullPath(v) : "";
-            }
-            if (values.TryGetValue("InboxFolder", out var inbox)) config.InboxFolder = inbox;
-            if (values.TryGetValue("OutboxFolder", out var outbox)) config.OutboxFolder = outbox;
-            AppConfig.SaveValues(configPath, values);
-            log($"照片文件夹：手机传来的存到 {Inbox}；发到手机的放在 {Outbox}");
-            return Results.Ok(new { ok = true, message = "已保存", inbox = Inbox, outbox = Outbox });
+            if (change?.Inbox == null) return Results.BadRequest(new { error = "格式不对" });
+            string v = change.Inbox.Trim().Trim('"');
+            if (v.Length > 0 && CheckFolder(v) is { } problem) return Results.BadRequest(new { error = problem });
+            config.InboxFolder = v.Length > 0 ? Path.GetFullPath(v) : "";
+            AppConfig.SaveValues(configPath, new Dictionary<string, string> { ["InboxFolder"] = config.InboxFolder });
+            log($"手机传来的照片以后存到 {Inbox}");
+            return Results.Ok(new { ok = true, message = "已保存", inbox = Inbox });
         });
 
-        // 在电脑上打开文件夹（界面编辑器用）。which = inbox / outbox
-        api.MapPost("/files/open", (string? which) =>
+        // 在电脑上打开"手机传来的"文件夹（界面编辑器用）
+        api.MapPost("/files/open", () =>
         {
-            string folder = which == "outbox" ? Outbox : Inbox;
+            string folder = Inbox;
             Directory.CreateDirectory(folder);
             Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true });
             return Results.Ok(new { ok = true, message = "已打开文件夹" });
         });
     }
 
-    static async Task<IResult> ReceiveAsync(HttpContext ctx, string folder, string? name, string what, Action<string> log)
+    static async Task<IResult> ReceiveAsync(HttpContext ctx, string folder, string? name, Action<string> log)
     {
         // 视频可能很大：这个接口不限大小（平时默认最多 30 MB）
         var limit = ctx.Features.Get<IHttpMaxRequestBodySizeFeature>();
@@ -173,24 +287,22 @@ static class PhoneFiles
         catch (Exception e) when (e is IOException or OperationCanceledException or BadHttpRequestException)
         {
             TryDelete(part);
-            log($"{what} {clean} 没传完：{e.Message}");
+            log($"手机传来 {clean} 没传完：{e.Message}");
             return Results.BadRequest(new { error = "没传完，连接断了" });
         }
         var info = new FileInfo(target);
-        log($"{what} {info.Name}（{Mb(info.Length)}）→ {folder}");
+        log($"手机传来 {info.Name}（{Mb(info.Length)}）→ {folder}");
         return Results.Ok(new { ok = true, message = $"已存到电脑：{info.Name}", name = info.Name, folder });
     }
 
-    /// <summary>"发到手机"里的文件。名字里带路径、不存在都算没有</summary>
-    static FileInfo? Find(string name)
+    /// <summary>列表里的一个文件（只认 Id，手机给不了任意路径）</summary>
+    static FileInfo? Find(string id)
     {
-        if (string.IsNullOrWhiteSpace(name) || name != Path.GetFileName(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-            return null;
-        var file = new FileInfo(Path.Combine(Outbox, name));
-        return file.Exists && string.Equals(Path.TrimEndingDirectorySeparator(file.DirectoryName ?? ""),
-                   Path.TrimEndingDirectorySeparator(Path.GetFullPath(Outbox)), StringComparison.OrdinalIgnoreCase)
-            ? file
-            : null;
+        string? path;
+        lock (gate) path = queue.FirstOrDefault(q => q.Id == id)?.Path;
+        if (path == null) return null;
+        var file = new FileInfo(path);
+        return file.Exists ? file : null;
     }
 
     /// <summary>只留文件名本身、去掉 Windows 不允许的字符</summary>
@@ -228,6 +340,8 @@ static class PhoneFiles
         ".webp" => "image/webp",
         ".mp4" or ".m4v" => "video/mp4",
         ".mov" => "video/quicktime",
+        ".pdf" => "application/pdf",
+        ".txt" => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
     };
 
@@ -238,5 +352,6 @@ static class PhoneFiles
         try { File.Delete(path); } catch (Exception) { }
     }
 
-    sealed record FolderChange(string? Inbox, string? Outbox);
+    sealed record FolderChange(string? Inbox);
+    sealed record AddRequest(List<string>? Paths);
 }

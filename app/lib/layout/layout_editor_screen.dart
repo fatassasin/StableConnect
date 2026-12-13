@@ -58,11 +58,8 @@ class LayoutEditorScreenState extends State<LayoutEditorScreen> {
   }
 
   static List<_Row> _flatten(HomeLayout layout) => [
-        for (final s in layout.sections) ...[
-          _Header(s.title, apps: s.apps),
-          for (final i in s.items) _Button(i),
-        ],
-      ];
+    for (final s in layout.sections) ...[_Header(s.title, apps: s.apps), for (final i in s.items) _Button(i)],
+  ];
 
   /// 现在编辑出来的布局
   HomeLayout get layout {
@@ -88,9 +85,9 @@ class LayoutEditorScreenState extends State<LayoutEditorScreen> {
   }
 
   void _change(VoidCallback f) => setState(() {
-        f();
-        _dirty = true;
-      });
+    f();
+    _dirty = true;
+  });
 
   // ── 拖动排序 ────────────────────────────────────────────────────────────
 
@@ -129,7 +126,10 @@ class LayoutEditorScreenState extends State<LayoutEditorScreen> {
   }
 
   Future<void> _addButton() async {
-    final headers = [for (final r in _rows) if (r is _Header) r];
+    final headers = [
+      for (final r in _rows)
+        if (r is _Header) r,
+    ];
     if (headers.isEmpty) {
       _change(() => _rows.add(_Header('新分组')));
       headers.add(_rows.last as _Header);
@@ -382,7 +382,11 @@ class LayoutEditorScreenState extends State<LayoutEditorScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 IconButton(tooltip: '改名', icon: const Icon(Icons.edit_outlined), onPressed: () => _renameSection(row)),
-                IconButton(tooltip: '删除分组', icon: const Icon(Icons.delete_outline), onPressed: () => _deleteSection(row)),
+                IconButton(
+                  tooltip: '删除分组',
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: () => _deleteSection(row),
+                ),
                 handle,
               ],
             ),
@@ -429,9 +433,7 @@ class LayoutEditorScreenState extends State<LayoutEditorScreen> {
 
 class _ButtonEdit {
   const _ButtonEdit.save(LayoutItem this.item) : delete = false;
-  const _ButtonEdit.delete()
-      : item = null,
-        delete = true;
+  const _ButtonEdit.delete() : item = null, delete = true;
 
   final LayoutItem? item;
   final bool delete;
@@ -505,7 +507,10 @@ class _ButtonSheetState extends State<_ButtonSheet> {
                           border: Border.all(color: e.key == selected ? scheme.primary : scheme.outlineVariant),
                           borderRadius: BorderRadius.circular(10),
                         ),
-                        child: Icon(e.value, color: e.key == selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant),
+                        child: Icon(
+                          e.value,
+                          color: e.key == selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant,
+                        ),
                       ),
                     ),
                 ],
@@ -562,10 +567,7 @@ class _AddSheetState<T> extends State<_AddSheet<T>> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final all = [
-      ...builtInActions,
-      for (final a in widget.apps) ActionDef(appAction(a), a, 'apps', '打开程序'),
-    ];
+    final all = [...builtInActions, for (final a in widget.apps) ActionDef(appAction(a), a, 'apps', '打开程序')];
     final categories = <String>[];
     for (final a in all) {
       if (!categories.contains(a.category)) categories.add(a.category);

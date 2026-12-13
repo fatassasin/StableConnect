@@ -61,27 +61,24 @@ class _ScreenshotScreenState extends State<ScreenshotScreen> {
                   },
             child: Text(_hd ? '高清' : '快速', style: const TextStyle(color: Colors.white)),
           ),
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: _loading ? null : _load,
-          ),
+          IconButton(icon: const Icon(Icons.refresh), onPressed: _loading ? null : _load),
         ],
       ),
       body: Stack(
         children: [
           if (_image != null)
             Positioned.fill(
-              child: InteractiveViewer(
-                maxScale: 8,
-                child: Center(child: Image.memory(_image!, gaplessPlayback: true)),
-              ),
+              child: InteractiveViewer(maxScale: 8, child: Center(child: Image.memory(_image!, gaplessPlayback: true))),
             ),
           if (_error != null)
             Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
-                child: Text(_error!,
-                    textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
+                child: Text(
+                  _error!,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white70),
+                ),
               ),
             ),
           if (_loading) const Center(child: CircularProgressIndicator()),

@@ -25,10 +25,7 @@ class _TouchInputLayerState extends State<TouchInputLayer> {
   Offset _normalize(Offset local) {
     final r = widget.videoRect;
     if (r.width <= 0 || r.height <= 0) return const Offset(0.5, 0.5);
-    return Offset(
-      ((local.dx - r.left) / r.width).clamp(0.0, 1.0),
-      ((local.dy - r.top) / r.height).clamp(0.0, 1.0),
-    );
+    return Offset(((local.dx - r.left) / r.width).clamp(0.0, 1.0), ((local.dy - r.top) / r.height).clamp(0.0, 1.0));
   }
 
   void _emit(int changed, String state) {
@@ -36,12 +33,7 @@ class _TouchInputLayerState extends State<TouchInputLayer> {
       't': 'touch',
       'p': [
         for (final e in _points.entries)
-          {
-            'id': e.key,
-            'x': _round(e.value.dx),
-            'y': _round(e.value.dy),
-            's': e.key == changed ? state : 'move',
-          }
+          {'id': e.key, 'x': _round(e.value.dx), 'y': _round(e.value.dy), 's': e.key == changed ? state : 'move'},
       ],
     });
   }
@@ -268,7 +260,8 @@ class _MouseInputLayerState extends State<MouseInputLayer> {
       _moved = false;
       _two = _TwoFinger.undecided;
       final last = _lastTapUp;
-      _maybeDrag = last != null &&
+      _maybeDrag =
+          last != null &&
           DateTime.now().difference(last) < const Duration(milliseconds: 300) &&
           _lastTapPos != null &&
           (_lastTapPos! - e.localPosition).distance < 40;
@@ -604,10 +597,10 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
   Widget _btn(String label, List<String> keys) => _KeyButton(label: label, onTap: () => _key(keys));
 
   Widget _modifier(String label, String key) => _KeyButton(
-        label: label,
-        active: _held.contains(key),
-        onTap: () => setState(() => _held.contains(key) ? _held.remove(key) : _held.add(key)),
-      );
+    label: label,
+    active: _held.contains(key),
+    onTap: () => setState(() => _held.contains(key) ? _held.remove(key) : _held.add(key)),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -622,62 +615,66 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
             children: [
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
-                child: Row(children: [
-                  _btn('Esc', ['esc']),
-                  _btn('Tab', ['tab']),
-                  _modifier('Ctrl', 'ctrl'),
-                  _modifier('Alt', 'alt'),
-                  _modifier('Shift', 'shift'),
-                  _modifier('Win', 'win'),
-                  _btn('←', ['left']),
-                  _btn('↑', ['up']),
-                  _btn('↓', ['down']),
-                  _btn('→', ['right']),
-                  _btn('Del', ['delete']),
-                  _btn('Home', ['home']),
-                  _btn('End', ['end']),
-                  _btn('复制', ['ctrl', 'c']),
-                  _btn('粘贴', ['ctrl', 'v']),
-                  _btn('撤销', ['ctrl', 'z']),
-                  _btn('全选', ['ctrl', 'a']),
-                  _btn('切窗口', ['alt', 'tab']),
-                  for (var i = 1; i <= 12; i++) _btn('F$i', ['f$i']),
-                ]),
+                child: Row(
+                  children: [
+                    _btn('Esc', ['esc']),
+                    _btn('Tab', ['tab']),
+                    _modifier('Ctrl', 'ctrl'),
+                    _modifier('Alt', 'alt'),
+                    _modifier('Shift', 'shift'),
+                    _modifier('Win', 'win'),
+                    _btn('←', ['left']),
+                    _btn('↑', ['up']),
+                    _btn('↓', ['down']),
+                    _btn('→', ['right']),
+                    _btn('Del', ['delete']),
+                    _btn('Home', ['home']),
+                    _btn('End', ['end']),
+                    _btn('复制', ['ctrl', 'c']),
+                    _btn('粘贴', ['ctrl', 'v']),
+                    _btn('撤销', ['ctrl', 'z']),
+                    _btn('全选', ['ctrl', 'a']),
+                    _btn('切窗口', ['alt', 'tab']),
+                    for (var i = 1; i <= 12; i++) _btn('F$i', ['f$i']),
+                  ],
+                ),
               ),
-              Row(children: [
-                Expanded(
-                  child: TextField(
-                    controller: _controller,
-                    focusNode: _focus,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    keyboardType: TextInputType.multiline,
-                    maxLines: 1,
-                    textInputAction: TextInputAction.send,
-                    onSubmitted: (_) {
-                      _key(['enter']);
-                      _focus.requestFocus();
-                    },
-                    style: const TextStyle(color: Colors.white),
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      hintText: '在这里打字，直接发到电脑',
-                      hintStyle: TextStyle(color: Colors.white38),
-                      border: InputBorder.none,
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _controller,
+                      focusNode: _focus,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      keyboardType: TextInputType.multiline,
+                      maxLines: 1,
+                      textInputAction: TextInputAction.send,
+                      onSubmitted: (_) {
+                        _key(['enter']);
+                        _focus.requestFocus();
+                      },
+                      style: const TextStyle(color: Colors.white),
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        hintText: '在这里打字，直接发到电脑',
+                        hintStyle: TextStyle(color: Colors.white38),
+                        border: InputBorder.none,
+                      ),
                     ),
                   ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.keyboard_return, color: Colors.white),
-                  tooltip: '回车',
-                  onPressed: () => _key(['enter']),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.keyboard_hide, color: Colors.white),
-                  tooltip: '收起键盘',
-                  onPressed: widget.onClose,
-                ),
-              ]),
+                  IconButton(
+                    icon: const Icon(Icons.keyboard_return, color: Colors.white),
+                    tooltip: '回车',
+                    onPressed: () => _key(['enter']),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.keyboard_hide, color: Colors.white),
+                    tooltip: '收起键盘',
+                    onPressed: widget.onClose,
+                  ),
+                ],
+              ),
             ],
           ),
         ),

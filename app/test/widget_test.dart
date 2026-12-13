@@ -28,9 +28,9 @@ void main() {
   });
 
   testWidgets('设置页空令牌会提示', (tester) async {
-    await tester.pumpWidget(const MaterialApp(
-      home: SettingsScreen(initial: ConnectionSettings.defaults, firstRun: true),
-    ));
+    await tester.pumpWidget(
+      const MaterialApp(home: SettingsScreen(initial: ConnectionSettings.defaults, firstRun: true)),
+    );
     await tester.tap(find.text('测试连接'));
     await tester.pump();
     expect(find.text('请填写令牌'), findsOneWidget);

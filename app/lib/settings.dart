@@ -39,6 +39,25 @@ class SettingsStore {
 
   static const _kLayout = 'layout';
 
+  /// 电脑发来的照片视频自动存进相册（默认开）
+  static Future<bool> loadAutoSave() async {
+    try {
+      return await _storage.read(key: _kAutoSave) != '0';
+    } on Exception {
+      return true;
+    }
+  }
+
+  static Future<void> saveAutoSave(bool on) async {
+    try {
+      await _storage.write(key: _kAutoSave, value: on ? '1' : '0');
+    } on Exception {
+      // 存不了：下次打开还是默认
+    }
+  }
+
+  static const _kAutoSave = 'autoSave';
+
   static Future<void> save(ConnectionSettings s) async {
     await _storage.write(key: _kHost, value: s.host);
     await _storage.write(key: _kPort, value: '${s.port}');

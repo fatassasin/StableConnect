@@ -24,20 +24,17 @@ class UpdateInfo {
   final String? problem;
 
   factory UpdateInfo.fromJson(Map<String, dynamic> m) => UpdateInfo(
-        build: (m['build'] as num?)?.toInt() ?? 0,
-        title: m['title'] as String? ?? '',
-        time: DateTime.tryParse(m['time'] as String? ?? '')?.toLocal(),
-        size: (m['size'] as num?)?.toInt() ?? 0,
-        url: m['url'] as String?,
-        problem: m['problem'] as String?,
-      );
+    build: (m['build'] as num?)?.toInt() ?? 0,
+    title: m['title'] as String? ?? '',
+    time: DateTime.tryParse(m['time'] as String? ?? '')?.toLocal(),
+    size: (m['size'] as num?)?.toInt() ?? 0,
+    url: m['url'] as String?,
+    problem: m['problem'] as String?,
+  );
 
   /// 要不要提示更新：只有 iPhone/iPad 上、从 GitHub 打包的正式版，电脑上的又比自己新，才提示
   bool isNewerThan(int current, {TargetPlatform? platform}) =>
-      current > 0 &&
-      build > current &&
-      url != null &&
-      (platform ?? defaultTargetPlatform) == TargetPlatform.iOS;
+      current > 0 && build > current && url != null && (platform ?? defaultTargetPlatform) == TargetPlatform.iOS;
 
   /// 让 AltStore 下载并安装这个安装包的链接
   Uri get altStoreUri => Uri(scheme: 'altstore', host: 'install', queryParameters: {'url': url});
@@ -66,10 +63,7 @@ class UpdateBanner extends StatelessWidget {
               children: [
                 Icon(Icons.system_update, color: theme.colorScheme.onPrimaryContainer),
                 const SizedBox(width: 8),
-                Expanded(
-                  child: Text('有新版本：第 ${info.build} 版（现在是第 $appBuild 版$mb）',
-                      style: theme.textTheme.titleSmall),
-                ),
+                Expanded(child: Text('有新版本：第 ${info.build} 版（现在是第 $appBuild 版$mb）', style: theme.textTheme.titleSmall)),
               ],
             ),
             if (info.title.isNotEmpty)
@@ -79,8 +73,7 @@ class UpdateBanner extends StatelessWidget {
               ),
             Padding(
               padding: const EdgeInsets.only(top: 4),
-              child: Text('点"更新"会打开 AltStore 自动安装（要连着家里的 Wi-Fi）',
-                  style: theme.textTheme.bodySmall),
+              child: Text('点"更新"会打开 AltStore 自动安装（要连着家里的 Wi-Fi）', style: theme.textTheme.bodySmall),
             ),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,

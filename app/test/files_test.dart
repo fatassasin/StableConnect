@@ -14,15 +14,27 @@ import '../tool/send_panel.dart';
 class FakePc {
   late HttpServer server;
   final inbox = <String, Uint8List>{};
-  final outbox = <String, Uint8List>{};
-  final deleted = <String>[];
-  var folders = {'inbox': r'E:\图片\SC\来自手机', 'outbox': r'E:\图片\SC\发到手机'};
+
+  /// 等手机来取：id → (文件名, 内容)
+  final outbox = <String, (String, Uint8List)>{};
+  final removed = <String>[];
+  var inboxFolder = r'E:\图片\SC\来自手机';
+  var _next = 0;
+
+  /// 直接往"等手机来取"里放一个（像界面编辑器加的一样）
+  void offer(String name, Uint8List bytes) => outbox['id${_next++}'] = (name, bytes);
 
   Future<RemoteApi> start() async {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((req) => _handle(req).catchError((Object _) {})); // 手机取消了：连接断掉不算错
     return RemoteApi(host: '127.0.0.1', port: server.port, token: 't');
   }
+
+  static String kindOf(String name) => name.endsWith('.mp4')
+      ? 'video'
+      : name.endsWith('.jpg')
+      ? 'image'
+      : 'other';
 
   Future<void> _handle(HttpRequest req) async {
     final res = req.response;
@@ -40,26 +52,37 @@ class FakePc {
     if (seg.length == 3 && seg[2] == 'folders') {
       if (req.method == 'PUT') {
         final body = jsonDecode(await utf8.decodeStream(req)) as Map<String, dynamic>;
-        for (final e in body.entries) {
-          folders[e.key] = (e.value as String).isEmpty ? r'E:\默认\' + e.key : e.value as String;
-        }
+        final v = body['inbox'] as String;
+        inboxFolder = v.isEmpty ? r'E:\默认\inbox' : v;
       }
-      return json({...folders, 'inboxDefault': r'E:\默认\inbox', 'outboxDefault': r'E:\默认\outbox'});
+      return json({'inbox': inboxFolder, 'inboxDefault': r'E:\默认\inbox'});
     }
-    if (seg.length == 3 && req.method == 'POST') {
+    if (seg.length == 3 && seg[2] == 'inbox' && req.method == 'POST') {
       final name = req.uri.queryParameters['name']!;
       final bytes = await req.fold<BytesBuilder>(BytesBuilder(), (b, c) => b..add(c)).then((b) => b.takeBytes());
-      (seg[2] == 'inbox' ? inbox : outbox)[name] = bytes;
-      return json({'ok': true, 'name': name, 'folder': folders[seg[2]]});
+      inbox[name] = bytes;
+      return json({'ok': true, 'name': name, 'folder': inboxFolder});
+    }
+    if (seg.length == 4 && seg[3] == 'add' && req.method == 'POST') {
+      final body = jsonDecode(await utf8.decodeStream(req)) as Map<String, dynamic>;
+      final paths = (body['paths'] as List).cast<String>();
+      for (final p in paths) {
+        offer(File(p).uri.pathSegments.last, File(p).readAsBytesSync());
+      }
+      return json({'ok': true, 'added': paths.length, 'message': '放好了 ${paths.length} 个'});
     }
     if (seg.length == 3 && req.method == 'GET') {
       return json({
-        'folder': 'x',
         'files': [
           for (final e in outbox.entries)
-            {'name': e.key, 'size': e.value.length, 'time': 0, 'kind': e.key.endsWith('.mp4') ? 'video' : 'image'},
+            {'id': e.key, 'name': e.value.$1, 'size': e.value.$2.length, 'time': 0, 'kind': kindOf(e.value.$1)},
         ],
       });
+    }
+    if (seg.length == 3 && req.method == 'DELETE') {
+      removed.addAll(outbox.values.map((v) => v.$1));
+      outbox.clear();
+      return json({'ok': true, 'message': '已清空'});
     }
     if (seg.length == 4 && req.method == 'GET') {
       final data = outbox[seg[3]];
@@ -67,14 +90,14 @@ class FakePc {
         res.statusCode = 404;
         return json({'error': '电脑上没有这个文件了'});
       }
-      res.contentLength = data.length;
-      res.add(data);
+      res.contentLength = data.$2.length;
+      res.add(data.$2);
       return res.close();
     }
     if (seg.length == 4 && req.method == 'DELETE') {
-      outbox.remove(seg[3]);
-      deleted.add(seg[3]);
-      return json({'ok': true, 'message': '删了'});
+      final gone = outbox.remove(seg[3]);
+      if (gone != null) removed.add(gone.$1);
+      return json({'ok': true, 'message': '已从列表里去掉'});
     }
     res.statusCode = 404;
     await res.close();
@@ -138,15 +161,30 @@ void main() {
   });
 
   test('从电脑收：内容一字不差；电脑上没有了会说', () async {
-    pc.outbox['v.mp4'] = data(500000);
+    pc.offer('v.mp4', data(500000));
     final files = await api.outbox();
     expect(files.single.isVideo, isTrue);
     final target = File('${temp.path}/v.mp4');
     var got = 0;
-    await api.downloadFile('v.mp4', target, onProgress: (r, _) => got = r);
+    await api.downloadFile(files.single, target, onProgress: (r, _) => got = r);
     expect(target.readAsBytesSync(), data(500000));
     expect(got, 500000);
-    expect(() => api.downloadFile('没有.jpg', File('${temp.path}/x')), throwsA(isA<ApiException>()));
+    final missing = RemoteFile(id: 'nope', name: '没有.jpg', size: 1, time: DateTime(2026), kind: 'image');
+    expect(() => api.downloadFile(missing, File('${temp.path}/x')), throwsA(isA<ApiException>()));
+  });
+
+  test('自动存：照片视频都存进相册、从列表去掉；别的文件留着', () async {
+    pc.offer('a.jpg', data(1000));
+    pc.offer('说明.pdf', data(300));
+    pc.offer('b.mp4', data(2000));
+    final saver = FakeSaver();
+    final (count, problem) = await PcReceiver(api, saver: saver).receiveAllMedia();
+    expect((count, problem), (2, null));
+    expect(saver.saved.keys, unorderedEquals(['a.jpg', 'b.mp4']));
+    expect(saver.saved['b.mp4'], data(2000));
+    expect([for (final v in pc.outbox.values) v.$1], ['说明.pdf']);
+    // 再来一次：没有新的就什么都不做
+    expect(await PcReceiver(api, saver: saver).receiveAllMedia(), (0, null));
   });
 
   test('取消上传', () async {
@@ -172,27 +210,67 @@ void main() {
     expect(uploadName('旅行.png', '20261213_101500', 0, 2), '旅行.png');
   });
 
-  testWidgets('手机"从电脑收照片"：全部存好，存完从电脑删掉', (t) async {
-    pc.outbox['a.jpg'] = data(1000);
-    pc.outbox['b.mp4'] = data(2000);
+  Widget receiveApp(FakeSaver saver, {ValueNotifier<bool>? autoSave}) => MaterialApp(
+    home: ReceiveScreen(
+      api: api,
+      saver: saver,
+      autoSave: autoSave,
+      thumbnail: (f, size) => null, // 测试里不读预览图
+      refreshEvery: const Duration(hours: 1),
+    ),
+  );
+
+  testWidgets('手机"从电脑收"：小图网格，全部存好后从列表去掉；自动存开关', (t) async {
+    pc.offer('a.jpg', data(1000));
+    pc.offer('b.mp4', data(2000));
     final saver = FakeSaver();
-    await t.pumpWidget(
-      MaterialApp(
-        home: ReceiveScreen(api: api, saver: saver),
-      ),
-    );
+    final auto = ValueNotifier(true);
+    await t.pumpWidget(receiveApp(saver, autoSave: auto));
     await settle(t, () => find.byKey(const ValueKey('remote-a.jpg')).evaluate().isNotEmpty);
     expect(find.byKey(const ValueKey('remote-a.jpg')), findsOneWidget);
+    expect(find.byKey(const ValueKey('remote-b.mp4')), findsOneWidget);
     expect(find.textContaining('全部存到手机（2 个'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('auto-save')));
+    await t.pump();
+    expect(auto.value, isFalse);
     await t.tap(find.byKey(const ValueKey('receive-all')));
-    await settle(t, () => pc.deleted.length == 2 && find.text('已存好 2 个（相册）').evaluate().isNotEmpty);
+    await settle(t, () => pc.removed.length == 2 && find.text('已存好 2 个（相册）').evaluate().isNotEmpty);
     expect(saver.saved['a.jpg'], data(1000));
     expect(saver.saved['b.mp4'], data(2000));
-    expect(pc.deleted, ['a.jpg', 'b.mp4']);
+    expect(pc.removed, ['a.jpg', 'b.mp4']);
     expect(find.text('已存好 2 个（相册）'), findsOneWidget);
     expect(find.byKey(const ValueKey('remote-a.jpg')), findsNothing);
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 20)); // 网络连接的空闲计时器
+  });
+
+  testWidgets('点小图放大预览：左右滑，单个存进相册，"不要了"只从列表去掉', (t) async {
+    pc.offer('a.jpg', data(1000));
+    pc.offer('b.jpg', data(1500));
+    pc.offer('c.mp4', data(2000));
+    final saver = FakeSaver();
+    await t.pumpWidget(receiveApp(saver));
+    await settle(t, () => find.byKey(const ValueKey('remote-b.jpg')).evaluate().isNotEmpty);
+    await t.tap(find.byKey(const ValueKey('remote-b.jpg')));
+    await t.pumpAndSettle();
+    expect(find.byType(PreviewScreen), findsOneWidget);
+    expect(find.text('b.jpg'), findsOneWidget);
+    expect(find.textContaining('2 / 3'), findsOneWidget);
+    // 存这一张
+    await t.tap(find.byKey(const ValueKey('preview-save')));
+    await settle(t, () => saver.saved.containsKey('b.jpg') && find.textContaining('2 / 2').evaluate().isNotEmpty);
+    expect(saver.saved.keys, ['b.jpg']);
+    expect(find.text('c.mp4'), findsOneWidget); // 自动跳到后一个
+    // 往右滑回第一张，"不要了"
+    await t.fling(find.byType(PageView), const Offset(600, 0), 2000);
+    await t.pumpAndSettle();
+    expect(find.text('a.jpg'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('preview-remove')));
+    await settle(t, () => pc.removed.contains('a.jpg') && find.textContaining('1 / 1').evaluate().isNotEmpty);
+    expect(saver.saved.containsKey('a.jpg'), isFalse);
+    expect([for (final v in pc.outbox.values) v.$1], ['c.mp4']);
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 20));
   });
 
   testWidgets('进度框在界面编辑器里（App 外面还套一层）也能自己关掉', (t) async {
@@ -226,15 +304,17 @@ void main() {
     expect(find.text('正在传到电脑'), findsNothing);
   });
 
-  testWidgets('界面编辑器 ≡ 面板：选文件就放进"发到手机"，能删', (t) async {
+  testWidgets('界面编辑器 ≡ 面板：选的文件加进列表（不复制），× 和清空都不删原文件', (t) async {
     final f = File('${temp.path}/照片.jpg')..writeAsBytesSync(data(4000));
+    final g = File('${temp.path}/视频.mp4')..writeAsBytesSync(data(5000));
+    var pick = [f.path];
     t.view.physicalSize = const Size(400, 900);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
     await t.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: SendToPhonePanel(loadApi: () async => api, pickFiles: () async => [f.path]),
+          body: SendToPhonePanel(loadApi: () async => api, pickFiles: () async => pick),
         ),
       ),
     );
@@ -243,35 +323,44 @@ void main() {
     await t.tap(find.byKey(const ValueKey('pick-files')));
     await t.pump();
     await settle(t, () => find.byKey(const ValueKey('outbox-照片.jpg')).evaluate().isNotEmpty);
-    expect(pc.outbox.keys, ['照片.jpg']);
-    expect(pc.outbox['照片.jpg'], data(4000));
-    expect(find.byKey(const ValueKey('outbox-照片.jpg')), findsOneWidget);
+    expect(pc.outbox.values.single.$2, data(4000));
     await t.tap(find.descendant(of: find.byKey(const ValueKey('outbox-照片.jpg')), matching: find.byIcon(Icons.close)));
     await settle(t, () => find.byKey(const ValueKey('outbox-照片.jpg')).evaluate().isEmpty);
     expect(pc.outbox, isEmpty);
-    expect(find.byKey(const ValueKey('outbox-照片.jpg')), findsNothing);
+    expect(f.existsSync(), isTrue);
+    // 再加两个，"全部不发了"
+    pick = [f.path, g.path];
+    await t.tap(find.byKey(const ValueKey('pick-files')));
+    await t.pump();
+    await settle(t, () => find.byKey(const ValueKey('outbox-clear')).evaluate().isNotEmpty);
+    expect(find.text('等手机来取（2 个）'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('outbox-clear')));
+    await settle(t, () => find.text('没有等手机来取的文件').evaluate().isNotEmpty);
+    expect(pc.outbox, isEmpty);
+    expect(f.existsSync() && g.existsSync(), isTrue);
     await t.pumpWidget(const SizedBox()); // 停掉 5 秒刷新
     await t.pump(const Duration(seconds: 20)); // 网络连接的空闲计时器
   });
 
-  testWidgets('界面编辑器 ≡ 面板：能改电脑上的文件夹，也能恢复默认', (t) async {
+  testWidgets('界面编辑器 ≡ 面板：能改手机传来的存到哪，也能恢复默认', (t) async {
     t.view.physicalSize = const Size(400, 900);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
-    await t.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: SendToPhonePanel(loadApi: () async => api, pickFolder: (initial) async => r'D:\手机照片'),
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SendToPhonePanel(loadApi: () async => api, pickFolder: (initial) async => r'D:\手机照片'),
+        ),
       ),
-    ));
+    );
     await settle(t, () => find.text(r'E:\图片\SC\来自手机').evaluate().isNotEmpty);
-    expect(find.text(r'E:\图片\SC\发到手机'), findsOneWidget);
+    expect(find.byKey(const ValueKey('folder-outbox-change')), findsNothing); // 发到手机不用文件夹了
     await t.tap(find.byKey(const ValueKey('folder-inbox-change')));
     await settle(t, () => find.text(r'D:\手机照片').evaluate().isNotEmpty);
-    expect(pc.folders['inbox'], r'D:\手机照片');
-    expect(pc.folders['outbox'], r'E:\图片\SC\发到手机'); // 另一个没动
+    expect(pc.inboxFolder, r'D:\手机照片');
     await t.tap(find.byKey(const ValueKey('folders-default')));
     await settle(t, () => find.byKey(const ValueKey('folders-default')).evaluate().isEmpty);
-    expect(pc.folders['inbox'], r'E:\默认\inbox');
+    expect(pc.inboxFolder, r'E:\默认\inbox');
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(seconds: 20));
   });

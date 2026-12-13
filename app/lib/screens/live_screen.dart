@@ -443,11 +443,13 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     });
     _prefs.save(api: widget.api);
     _sendDisplay(); // 模拟指针时电脑画面里不画鼠标，换模式要告诉电脑
-    _showMessage(_prefs.inputMode == InputMode.touch
-        ? '直接触控：点哪里就是哪里'
-        : _prefs.localPointer
-            ? '鼠标（模拟指针）：手机当触控板用'
-            : '鼠标：手机当触控板用');
+    _showMessage(
+      _prefs.inputMode == InputMode.touch
+          ? '直接触控：点哪里就是哪里'
+          : _prefs.localPointer
+          ? '鼠标（模拟指针）：手机当触控板用'
+          : '鼠标：手机当触控板用',
+    );
   }
 
   void _resetZoom() {
@@ -460,10 +462,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       final newZoom = (_zoom * scale).clamp(1.0, 6.0);
       // 以两指中间为中心放大，同时跟着手指平移
       var p = focal - (focal - _pan) * (newZoom / _zoom) + pan;
-      p = Offset(
-        p.dx.clamp(_area.width * (1 - newZoom), 0.0),
-        p.dy.clamp(_area.height * (1 - newZoom), 0.0),
-      );
+      p = Offset(p.dx.clamp(_area.width * (1 - newZoom), 0.0), p.dy.clamp(_area.height * (1 - newZoom), 0.0));
       _zoom = newZoom;
       _pan = p;
     });
@@ -484,7 +483,9 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     _trackPhone(context);
-    final waiting = _error ?? (_status.isNotEmpty ? _status : _serverStatus) ??
+    final waiting =
+        _error ??
+        (_status.isNotEmpty ? _status : _serverStatus) ??
         (_connected && !widget.preview && _renderer.videoWidth == 0 ? '正在准备画面…' : null);
     return Scaffold(
       backgroundColor: Colors.black,
@@ -492,47 +493,49 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       body: Stack(
         children: [
           Positioned.fill(
-            child: LayoutBuilder(builder: (context, constraints) {
-              _area = constraints.biggest;
-              final rect = _videoRect(_area);
-              final screenW = _screenW > 0 ? _screenW : max(_renderer.videoWidth, 1);
-              return Stack(
-                children: [
-                  Positioned.fill(
-                    child: ClipRect(
-                      child: Transform(
-                        transform: Matrix4.identity()
-                          ..translateByDouble(_pan.dx, _pan.dy, 0, 1)
-                          ..scaleByDouble(_zoom, _zoom, 1, 1),
-                        child: widget.preview ? _PreviewScreen(rect: rect) : RTCVideoView(_renderer),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                _area = constraints.biggest;
+                final rect = _videoRect(_area);
+                final screenW = _screenW > 0 ? _screenW : max(_renderer.videoWidth, 1);
+                return Stack(
+                  children: [
+                    Positioned.fill(
+                      child: ClipRect(
+                        child: Transform(
+                          transform: Matrix4.identity()
+                            ..translateByDouble(_pan.dx, _pan.dy, 0, 1)
+                            ..scaleByDouble(_zoom, _zoom, 1, 1),
+                          child: widget.preview ? _PreviewScreen(rect: rect) : RTCVideoView(_renderer),
+                        ),
                       ),
                     ),
-                  ),
-                  if (_connected && _ready)
-                    Positioned.fill(
-                      child: _prefs.inputMode == InputMode.touch
-                          ? TouchInputLayer(videoRect: rect, send: _send)
-                          : MouseInputLayer(
-                              videoRect: rect,
-                              screenWidth: screenW,
-                              zoom: _zoom,
-                              pan: _pan,
-                              localPointer: _prefs.localPointer,
-                              pointerSpeed: _prefs.pointerSpeed,
-                              scrollSpeed: _prefs.scrollSpeed,
-                              scrollStrip: _prefs.scrollStrip,
-                              stripInvert: _prefs.stripInvert,
-                              stripLeft: _prefs.stripLeft,
-                              stripPos: _prefs.stripPos,
-                              stripSize: _prefs.stripSize,
-                              pointerSize: _prefs.pointerSize,
-                              send: _send,
-                              onPinch: _onPinch,
-                            ),
-                    ),
-                ],
-              );
-            }),
+                    if (_connected && _ready)
+                      Positioned.fill(
+                        child: _prefs.inputMode == InputMode.touch
+                            ? TouchInputLayer(videoRect: rect, send: _send)
+                            : MouseInputLayer(
+                                videoRect: rect,
+                                screenWidth: screenW,
+                                zoom: _zoom,
+                                pan: _pan,
+                                localPointer: _prefs.localPointer,
+                                pointerSpeed: _prefs.pointerSpeed,
+                                scrollSpeed: _prefs.scrollSpeed,
+                                scrollStrip: _prefs.scrollStrip,
+                                stripInvert: _prefs.stripInvert,
+                                stripLeft: _prefs.stripLeft,
+                                stripPos: _prefs.stripPos,
+                                stripSize: _prefs.stripSize,
+                                pointerSize: _prefs.pointerSize,
+                                send: _send,
+                                onPinch: _onPinch,
+                              ),
+                      ),
+                  ],
+                );
+              },
+            ),
           ),
           if (waiting != null)
             IgnorePointer(
@@ -547,7 +550,11 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                     children: [
                       if (_error == null) const CircularProgressIndicator(),
                       const SizedBox(height: 16),
-                      Text(waiting, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70)),
+                      Text(
+                        waiting,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white70),
+                      ),
                     ],
                   ),
                 ),
@@ -559,10 +566,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
               left: 0,
               right: 0,
               bottom: MediaQuery.viewInsetsOf(context).bottom,
-              child: KeyboardPanel(
-                send: _send,
-                onClose: () => setState(() => _keyboard = false),
-              ),
+              child: KeyboardPanel(send: _send, onClose: () => setState(() => _keyboard = false)),
             ),
         ],
       ),
@@ -593,8 +597,12 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
 
   /// 工具栏左上角：现在的分辨率（点一下直接换方案）+ 帧率码率
   Widget _resolutionMenu() {
-    final stats = Text(_stats,
-        maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12));
+    final stats = Text(
+      _stats,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(color: Colors.white70, fontSize: 12),
+    );
     final main = _info?.main;
     if (!_ready || (!_useVirtual && main == null)) return stats;
     final want = _wantedDisplay;
@@ -622,7 +630,10 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(current, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+          Text(
+            current,
+            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+          ),
           const Icon(Icons.arrow_drop_down, color: Colors.white),
           const SizedBox(width: 4),
           Flexible(child: stats),
@@ -693,8 +704,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                   initialValue: _prefs.quality,
                   onSelected: _changeQuality,
                   itemBuilder: (_) => [
-                    for (final q in _qualities.keys)
-                      PopupMenuItem(value: q, child: Text('$q（${_qualities[q]} Mbps）')),
+                    for (final q in _qualities.keys) PopupMenuItem(value: q, child: Text('$q（${_qualities[q]} Mbps）')),
                   ],
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
@@ -734,7 +744,10 @@ class _PreviewScreen extends StatelessWidget {
           rect: rect,
           child: DecoratedBox(
             key: const ValueKey('live-preview'),
-            decoration: BoxDecoration(color: Colors.black, border: Border.all(color: Colors.white24)),
+            decoration: BoxDecoration(
+              color: Colors.black,
+              border: Border.all(color: Colors.white24),
+            ),
             child: const Center(
               child: Text('预览：电脑上不传画面', style: TextStyle(color: Colors.white38)),
             ),
