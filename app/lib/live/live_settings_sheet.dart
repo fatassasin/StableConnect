@@ -244,6 +244,14 @@ Future<void> showLiveSettings(
                     style: theme.textTheme.bodySmall,
                   ),
                 ),
+                if (prefs.inputMode == InputMode.mouse)
+                  SwitchListTile(
+                    title: const Text('模拟指针'),
+                    subtitle: const Text('指针直接画在手机上，手指一动马上跟着走，不用等电脑的画面传回来。'
+                        '点击、拖动、滚动时，电脑的鼠标先跳到指针的位置再操作；手指抬起时电脑的鼠标也会跟过来。'),
+                    value: prefs.localPointer,
+                    onChanged: (v) => change(() => prefs.localPointer = v),
+                  ),
               ],
             ),
           ),

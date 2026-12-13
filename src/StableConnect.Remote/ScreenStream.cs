@@ -202,7 +202,8 @@ public static class ScreenStream
 
                 if (options.Virtual)
                 {
-                    screen = await VirtualDisplay.EnsureAsync(target.W, target.H, log);
+                    screen = await VirtualDisplay.EnsureAsync(target.W, target.H, log,
+                        progress: msg => Send(new { t = "status", msg }));
                     screen = await ApplySoloAsync(screen, target.Solo);
                     SetVirtualScale(screen, target.Scale);
                 }

@@ -62,6 +62,7 @@ class LivePrefs {
     this.mainSize,
     this.mainScale = 0,
     this.virtualOnly = true,
+    this.localPointer = false,
   });
 
   /// true = 看虚拟屏幕（分辨率可调）；false = 看电脑主屏
@@ -91,6 +92,10 @@ class LivePrefs {
   /// 只用虚拟屏：看虚拟屏幕时暂时关掉电脑的其他显示器，所有窗口都挪到虚拟屏幕上
   bool virtualOnly;
 
+  /// 鼠标模式下用"模拟指针"：指针画在手机上，手指一动马上跟着走（不用等电脑的画面传回来），
+  /// 点击、拖动、滚动时电脑的鼠标先跳到指针的位置再操作
+  bool localPointer;
+
   static const _storage = FlutterSecureStorage();
   static const _key = 'live_prefs';
 
@@ -112,6 +117,7 @@ class LivePrefs {
         mainSize: m['msize'] is List ? ((m['msize'] as List)[0] as int, (m['msize'] as List)[1] as int) : null,
         mainScale: m['mscale'] as int? ?? 0,
         virtualOnly: m['solo'] as bool? ?? true,
+        localPointer: m['lptr'] as bool? ?? false,
       );
     } catch (_) {
       return LivePrefs();
@@ -132,6 +138,7 @@ class LivePrefs {
           if (mainSize != null) 'msize': [mainSize!.$1, mainSize!.$2],
           'mscale': mainScale,
           'solo': virtualOnly,
+          'lptr': localPointer,
         }),
       );
 

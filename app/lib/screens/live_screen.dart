@@ -397,7 +397,11 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       if (_prefs.inputMode == InputMode.touch) _resetZoom();
     });
     _prefs.save();
-    _showMessage(_prefs.inputMode == InputMode.touch ? '直接触控：点哪里就是哪里' : '鼠标：手机当触控板用');
+    _showMessage(_prefs.inputMode == InputMode.touch
+        ? '直接触控：点哪里就是哪里'
+        : _prefs.localPointer
+            ? '鼠标（模拟指针）：手机当触控板用'
+            : '鼠标：手机当触控板用');
   }
 
   void _resetZoom() {
@@ -466,6 +470,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                               videoRect: rect,
                               screenWidth: screenW,
                               zoom: _zoom,
+                              pan: _pan,
+                              localPointer: _prefs.localPointer,
                               send: _send,
                               onPinch: _onPinch,
                             ),

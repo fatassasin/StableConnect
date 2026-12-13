@@ -40,7 +40,7 @@ public static class VirtualDisplay
     public static bool IsInstalled => File.Exists(XmlPath);
 
     /// <summary>确保虚拟屏幕开着，并且是 width×height。返回这块屏幕的位置和大小（物理像素）</summary>
-    public static async Task<Screen> EnsureAsync(int width, int height, Action<string> log)
+    public static async Task<Screen> EnsureAsync(int width, int height, Action<string> log, Action<string>? progress = null)
     {
         if (!IsInstalled) throw new InvalidOperationException("没装虚拟屏幕驱动（tools\\VirtualDisplay\\install.ps1）");
         CancelOff();
@@ -55,7 +55,18 @@ public static class VirtualDisplay
             {
                 log(screen == null ? "虚拟屏幕：打开" : $"虚拟屏幕：新分辨率 {width}×{height}，重启驱动");
                 await RunHelperAsync("on");
-                screen = await WaitForScreenAsync(TimeSpan.FromSeconds(20));
+                try
+                {
+                    screen = await WaitForScreenAsync(TimeSpan.FromSeconds(15));
+                }
+                catch (TimeoutException)
+                {
+                    // 驱动偶尔开了却不出屏幕：重启一次驱动再等
+                    log("虚拟屏幕：15 秒没出现，重启驱动再试一次");
+                    progress?.Invoke("虚拟屏幕没出来，正在重启驱动再试一次…");
+                    await RunHelperAsync("restart");
+                    screen = await WaitForScreenAsync(TimeSpan.FromSeconds(20));
+                }
             }
             if (screen.Width != width || screen.Height != height)
             {
@@ -217,15 +228,16 @@ public static class VirtualDisplay
     static async Task<Screen> WaitForScreenAsync(TimeSpan timeout, Func<Screen, bool>? ok = null)
     {
         var deadline = DateTime.UtcNow + timeout;
-        bool attachTried = false;
+        var nextAttach = DateTime.UtcNow;
         while (true)
         {
             var s = Find();
             if (s != null && (ok == null || ok(s))) return s;
-            if (s == null && !attachTried && FindAdapter(attachedOnly: false) is { } detached)
+            if (s == null && DateTime.UtcNow >= nextAttach && FindAdapter(attachedOnly: false) is { } detached)
             {
-                // 驱动开着但 Windows 没把它加进桌面（比如以前被设成"仅在 1 上显示"），手动接上
-                attachTried = true;
+                // 驱动开着但 Windows 没把它加进桌面（比如以前被设成"仅在 1 上显示"），手动接上。
+                // 驱动刚开时可能还接不上，每 3 秒试一次
+                nextAttach = DateTime.UtcNow.AddSeconds(3);
                 SetMode(detached, 1920, 1080);
             }
             if (DateTime.UtcNow > deadline)

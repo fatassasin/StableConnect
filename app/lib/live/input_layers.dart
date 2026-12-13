@@ -80,12 +80,18 @@ class _TouchInputLayerState extends State<TouchInputLayer> {
 ///   两指轻点      右键
 ///   两指上下左右滑  滚动
 ///   两指张合      放大 / 缩小手机上的画面（只是看得更清楚，不改电脑）
+///
+/// 模拟指针（localPointer）：手指移动时只动手机上画的指针，不发给电脑，所以没有延迟；
+/// 点击、拖动、滚动之前先让电脑的鼠标跳到指针的位置（moveTo），再照常操作。
+/// 一次滑动结束（手指抬起）时也同步一次，这样电脑上的悬停效果（提示、菜单）也能出来。
 class MouseInputLayer extends StatefulWidget {
   const MouseInputLayer({
     super.key,
     required this.videoRect,
     required this.screenWidth,
     required this.zoom,
+    this.pan = Offset.zero,
+    this.localPointer = false,
     required this.send,
     required this.onPinch,
   });
@@ -94,7 +100,11 @@ class MouseInputLayer extends StatefulWidget {
 
   /// 电脑屏幕的宽度（像素），用来换算手指移动多少 = 光标移动多少
   final int screenWidth;
+
+  /// 手机上画面的放大倍数和平移（画模拟指针时要跟着画面走）
   final double zoom;
+  final Offset pan;
+  final bool localPointer;
   final SendInput send;
 
   /// 两指缩放：焦点、这一下的缩放倍数、焦点移动了多少
@@ -125,6 +135,34 @@ class _MouseInputLayerState extends State<MouseInputLayer> {
   double? _lastDistance;
   Offset? _lastFocal;
 
+  /// 模拟指针的位置（0~1，按电脑屏幕宽高的比例）
+  Offset _pointer = const Offset(0.5, 0.5);
+
+  /// 指针在这个控件里画在哪（画面被放大、平移过也对得上）
+  Offset get _pointerOnPhone {
+    final r = widget.videoRect;
+    final inVideo = Offset(r.left + _pointer.dx * r.width, r.top + _pointer.dy * r.height);
+    return widget.pan + inVideo * widget.zoom;
+  }
+
+  /// 让电脑的鼠标跳到模拟指针的位置
+  void _syncPointer() {
+    if (!widget.localPointer) return;
+    widget.send({'t': 'moveTo', 'x': _round(_pointer.dx), 'y': _round(_pointer.dy)});
+  }
+
+  void _movePointer(Offset fingerDelta) {
+    final r = widget.videoRect;
+    if (r.width <= 0 || r.height <= 0) return;
+    final k = _speed / widget.zoom;
+    setState(() {
+      _pointer = Offset(
+        (_pointer.dx + fingerDelta.dx * k / r.width).clamp(0.0, 1.0),
+        (_pointer.dy + fingerDelta.dy * k / r.height).clamp(0.0, 1.0),
+      );
+    });
+  }
+
   double get _pixelsPerPoint {
     final w = widget.videoRect.width;
     if (w <= 0) return 1;
@@ -132,6 +170,7 @@ class _MouseInputLayerState extends State<MouseInputLayer> {
   }
 
   void _click(String button) {
+    _syncPointer();
     widget.send({'t': 'btn', 'b': button, 'd': true});
     widget.send({'t': 'btn', 'b': button, 'd': false});
   }
@@ -157,6 +196,15 @@ class _MouseInputLayerState extends State<MouseInputLayer> {
       onPointerMove: _move,
       onPointerUp: (e) => _up(e.pointer, e.localPosition),
       onPointerCancel: (e) => _up(e.pointer, e.localPosition),
+      child: widget.localPointer
+          ? IgnorePointer(
+              child: CustomPaint(
+                key: const ValueKey('local-pointer'),
+                size: Size.infinite,
+                painter: _PointerPainter(_pointerOnPhone),
+              ),
+            )
+          : null,
     );
   }
 
@@ -193,10 +241,17 @@ class _MouseInputLayerState extends State<MouseInputLayer> {
     if (_points.length == 1 && _maxPointers == 1) {
       if (_maybeDrag && _moved && !_dragging) {
         _dragging = true;
+        _syncPointer();
         widget.send({'t': 'btn', 'b': 'left', 'd': true});
       }
-      final d = e.delta * _pixelsPerPoint;
-      if (d != Offset.zero) widget.send({'t': 'move', 'dx': _round(d.dx), 'dy': _round(d.dy)});
+      if (widget.localPointer) {
+        // 只动手机上的指针；按着左键拖的时候电脑的鼠标要跟着（拖窗口、选文字）
+        _movePointer(e.delta);
+        if (_dragging) _syncPointer();
+      } else {
+        final d = e.delta * _pixelsPerPoint;
+        if (d != Offset.zero) widget.send({'t': 'move', 'dx': _round(d.dx), 'dy': _round(d.dy)});
+      }
     } else if (_points.length == 2) {
       final focal = _focal();
       final dist = _distance();
@@ -207,6 +262,7 @@ class _MouseInputLayerState extends State<MouseInputLayer> {
           _two = _TwoFinger.pinch;
         } else if (_moved) {
           _two = _TwoFinger.scroll;
+          _syncPointer(); // 滚动的是指针下面的那个窗口
         }
       }
       if (_two == _TwoFinger.scroll) {
@@ -247,6 +303,8 @@ class _MouseInputLayerState extends State<MouseInputLayer> {
       _click('right');
       _lastTapUp = null;
     } else {
+      // 一次滑动结束：电脑的鼠标跟过来（悬停提示、菜单才会出来）
+      if (_maxPointers == 1 && _moved) _syncPointer();
       _lastTapUp = null;
     }
     _maybeDrag = false;
@@ -254,6 +312,41 @@ class _MouseInputLayerState extends State<MouseInputLayer> {
 }
 
 double _round(double v) => (v * 10000).roundToDouble() / 10000;
+
+/// 模拟指针：白色箭头、黑边，尖端在 tip（和 Windows 默认指针差不多）
+class _PointerPainter extends CustomPainter {
+  _PointerPainter(this.tip);
+
+  final Offset tip;
+
+  static final Path _arrow = Path()
+    ..moveTo(0, 0)
+    ..lineTo(0, 17)
+    ..lineTo(4.2, 13)
+    ..lineTo(7, 19.5)
+    ..lineTo(9.6, 18.4)
+    ..lineTo(6.9, 12.1)
+    ..lineTo(12.4, 12.1)
+    ..close();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = _arrow.shift(tip);
+    canvas.drawShadow(path, Colors.black, 2, false);
+    canvas.drawPath(path, Paint()..color = Colors.white);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = Colors.black
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..strokeJoin = StrokeJoin.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_PointerPainter old) => old.tip != tip;
+}
 
 /// 键盘面板：一排常用按键 + 一个输入框（用手机自带输入法打字，中文也可以）
 class KeyboardPanel extends StatefulWidget {
