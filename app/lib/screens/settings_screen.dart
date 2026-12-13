@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
 import '../settings.dart';
+import '../update.dart';
 
 /// 连接设置页：填电脑的 Tailscale 地址、端口和令牌，可以先测试再保存。
 class SettingsScreen extends StatefulWidget {
@@ -158,6 +159,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
               ],
+            ),
+            const SizedBox(height: 24),
+            Text(
+              appBuild > 0 ? 'App 版本：第 $appBuild 版' : 'App 版本：电脑上编译的开发版',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
         ),

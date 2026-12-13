@@ -3,11 +3,13 @@ import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
 import '../layout/home_layout.dart';
 import '../layout/layout_editor_screen.dart';
 import '../settings.dart';
+import '../update.dart';
 import 'live_screen.dart';
 import 'screenshot_screen.dart';
 import 'settings_screen.dart';
@@ -29,6 +31,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   List<String> _apps = const [];
   HomeLayout _layout = HomeLayout.defaults;
   Timer? _timer;
+  UpdateInfo? _update;
+  int _laterBuild = 0; // 点了"以后再说"的那一版，这次打开 App 期间不再提示
+  DateTime _lastUpdateCheck = DateTime(2000);
 
   @override
   void initState() {
@@ -49,6 +54,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _startPolling();
+      _checkUpdate();
     } else if (state == AppLifecycleState.paused) {
       _timer?.cancel();
     }
@@ -78,6 +84,34 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _startPolling();
     _loadApps();
     _loadLayout();
+    _checkUpdate(force: true);
+  }
+
+  /// 问电脑有没有备好新版本（自己编译的开发版不问）
+  Future<void> _checkUpdate({bool force = false}) async {
+    final api = _api;
+    if (api == null || appBuild == 0) return;
+    if (!force && DateTime.now().difference(_lastUpdateCheck) < const Duration(minutes: 2)) return;
+    _lastUpdateCheck = DateTime.now();
+    try {
+      final info = await api.update();
+      if (mounted && api == _api) setState(() => _update = info);
+    } on ApiException {
+      // 连不上就算了，下次再问
+    }
+  }
+
+  Future<void> _installUpdate(UpdateInfo info) async {
+    bool opened = false;
+    try {
+      opened = await launchUrl(info.altStoreUri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      opened = false;
+    }
+    if (!opened && mounted) {
+      await Clipboard.setData(ClipboardData(text: info.url ?? ''));
+      _toast('没能打开 AltStore。下载地址已复制，可以粘贴到 Safari 里下载后用 AltStore 打开', error: true);
+    }
   }
 
   void _startPolling() {
@@ -303,11 +337,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             )
           : RefreshIndicator(
               onRefresh: () async {
-                await Future.wait([_refreshStatus(), _loadApps(), _loadLayout()]);
+                await Future.wait([_refreshStatus(), _loadApps(), _loadLayout(), _checkUpdate(force: true)]);
               },
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
                 children: [
+                  if (_update case final u? when u.isNewerThan(appBuild) && u.build != _laterBuild) ...[
+                    UpdateBanner(
+                      info: u,
+                      onUpdate: () => _installUpdate(u),
+                      onLater: () => setState(() => _laterBuild = u.build),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   _StatusCard(status: _status, error: _statusError),
                   for (final (title, buttons) in resolveLayout(_layout, _apps)) ...[
                     const SizedBox(height: 16),

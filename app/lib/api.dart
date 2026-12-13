@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import 'update.dart';
+
 /// 调用电脑端遥控器（StableConnect.Remote）接口时出现的、可以直接给用户看的错误
 class ApiException implements Exception {
   ApiException(this.message);
@@ -113,6 +115,13 @@ class RemoteApi {
         timeout: const Duration(seconds: 6));
     if (res.statusCode == 204 || res.bodyBytes.isEmpty) return null;
     return _decode(res);
+  }
+
+  /// 电脑上备好的最新手机 App 安装包
+  Future<UpdateInfo> update() async {
+    final res = await _send(() => _client.get(_uri(['update']), headers: _headers),
+        timeout: const Duration(seconds: 6));
+    return UpdateInfo.fromJson(_decode(res) as Map<String, dynamic>);
   }
 
   /// 保存主页布局；layout 为 null = 恢复默认（删掉电脑上保存的）

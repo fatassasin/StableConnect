@@ -1,0 +1,208 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+
+namespace StableConnect.Remote;
+
+/// <summary>
+/// 手机 App 自动更新（电脑这边的部分）：
+///   1. 每隔一段时间用 GitHub 命令行（gh，电脑上已经登录过）查一下有没有新打包好的 iOS 安装包；
+///   2. 有就下载到 data\updates\StableConnect-第几版.ipa（只留最新的一个）；
+///   3. 手机 App 打开时问 /api/update，发现比自己新，就显示"更新"按钮，
+///      点了让 AltStore 从 /dl/下载密钥/文件名 下载安装。
+///
+/// 下载地址不带访问令牌（AltStore 没法加请求头），所以用一个单独的随机"下载密钥"，
+/// 只能下载安装包，不能遥控电脑；而且遥控器本来就只在 Tailscale 和本机上能访问。
+/// </summary>
+public static class AppUpdates
+{
+    const string Workflow = "ios.yml";
+    const string Artifact = "StableConnect-ipa";
+    static readonly TimeSpan Every = TimeSpan.FromMinutes(20);
+    static readonly TimeSpan MinGap = TimeSpan.FromMinutes(2);
+
+    public sealed record Build(int Number, string Title, DateTimeOffset Time, string Sha, string File, long Size);
+
+    static string folder = "";
+    static string? repoRoot;
+    static string? repo;
+    static Action<string> log = _ => { };
+    static readonly SemaphoreSlim Gate = new(1, 1);
+    static DateTime lastCheck = DateTime.MinValue;
+    static bool ghMissingLogged;
+
+    /// <summary>电脑上备好的最新安装包（没有就是 null）</summary>
+    public static Build? Current { get; private set; }
+
+    /// <summary>上次检查出的问题（没问题就是 null）</summary>
+    public static string? Problem { get; private set; }
+
+    public static void Init(string dataDir, string? repoName, Action<string> logger)
+    {
+        log = logger;
+        repo = string.IsNullOrWhiteSpace(repoName) ? null : repoName.Trim();
+        folder = Path.Combine(dataDir, "updates");
+        Directory.CreateDirectory(folder);
+        repoRoot = FindRepoRoot();
+        Current = LoadInfo();
+
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(20)); // 开机时先让别的东西启动好
+            while (true)
+            {
+                await CheckAsync();
+                await Task.Delay(Every);
+            }
+        });
+    }
+
+    /// <summary>手机来问的时候顺便查一下（距离上次检查不到 2 分钟就不查）。不等结果</summary>
+    public static void Poke()
+    {
+        if (DateTime.UtcNow - lastCheck > MinGap) _ = Task.Run(CheckAsync);
+    }
+
+    public static FileInfo? CurrentFile()
+    {
+        var c = Current;
+        if (c == null) return null;
+        var f = new FileInfo(Path.Combine(folder, c.File));
+        return f.Exists ? f : null;
+    }
+
+    public static async Task CheckAsync()
+    {
+        if (!await Gate.WaitAsync(0)) return; // 正在查
+        try
+        {
+            lastCheck = DateTime.UtcNow;
+            var gh = FindGh();
+            if (gh == null)
+            {
+                Problem = "电脑上没有 GitHub 命令行（gh），没法自动下载新版";
+                if (!ghMissingLogged) log("App 更新：" + Problem);
+                ghMissingLogged = true;
+                return;
+            }
+
+            var (code, output) = await RunAsync(gh, ["run", "list", .. RepoArgs(), "--workflow", Workflow, "--branch", "main",
+                "--status", "success", "--limit", "1", "--json", "databaseId,number,headSha,createdAt,displayTitle"], TimeSpan.FromSeconds(60));
+            if (code != 0)
+            {
+                Problem = "查 GitHub 失败：" + FirstLine(output);
+                log("App 更新：" + Problem);
+                return;
+            }
+
+            using var doc = JsonDocument.Parse(output);
+            if (doc.RootElement.GetArrayLength() == 0) { Problem = null; return; }
+            var run = doc.RootElement[0];
+            int number = run.GetProperty("number").GetInt32();
+            if (Current != null && Current.Number >= number && CurrentFile() != null) { Problem = null; return; }
+
+            long runId = run.GetProperty("databaseId").GetInt64();
+            log($"App 更新：发现第 {number} 版，正在下载…");
+            string tmp = Path.Combine(folder, "download");
+            if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+            (code, output) = await RunAsync(gh, ["run", "download", runId.ToString(), .. RepoArgs(), "--name", Artifact, "--dir", tmp],
+                TimeSpan.FromMinutes(10));
+            var ipa = Directory.Exists(tmp) ? Directory.GetFiles(tmp, "*.ipa", SearchOption.AllDirectories).FirstOrDefault() : null;
+            if (code != 0 || ipa == null)
+            {
+                Problem = "下载新版失败：" + FirstLine(output);
+                log("App 更新：" + Problem);
+                return;
+            }
+
+            string name = $"StableConnect-{number}.ipa";
+            File.Move(ipa, Path.Combine(folder, name), overwrite: true);
+            Directory.Delete(tmp, true);
+            var build = new Build(number, run.GetProperty("displayTitle").GetString() ?? "",
+                run.GetProperty("createdAt").GetDateTimeOffset(), run.GetProperty("headSha").GetString() ?? "",
+                name, new FileInfo(Path.Combine(folder, name)).Length);
+            SaveInfo(build);
+            Current = build;
+            Problem = null;
+            foreach (var old in Directory.GetFiles(folder, "StableConnect-*.ipa"))
+                if (!string.Equals(Path.GetFileName(old), name, StringComparison.OrdinalIgnoreCase))
+                    try { File.Delete(old); } catch { }
+            log($"App 更新：第 {number} 版已备好（{build.Size / 1024 / 1024.0:F1} MB），手机打开 App 就会提示更新");
+        }
+        catch (Exception e)
+        {
+            Problem = "检查新版出错：" + e.Message;
+            log("App 更新：" + Problem);
+        }
+        finally { Gate.Release(); }
+    }
+
+    static string[] RepoArgs() => repo != null ? ["--repo", repo] : [];
+
+    static string InfoPath => Path.Combine(folder, "latest.json");
+
+    static Build? LoadInfo()
+    {
+        try { return File.Exists(InfoPath) ? JsonSerializer.Deserialize<Build>(File.ReadAllText(InfoPath)) : null; }
+        catch { return null; }
+    }
+
+    static void SaveInfo(Build b)
+    {
+        string tmp = InfoPath + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(b));
+        File.Move(tmp, InfoPath, overwrite: true);
+    }
+
+    /// <summary>遥控器装在项目文件夹里（publish\remote），往上找到有 .git 的那层，gh 就知道是哪个仓库</summary>
+    static string? FindRepoRoot()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+            if (Directory.Exists(Path.Combine(dir.FullName, ".git"))) return dir.FullName;
+        return null;
+    }
+
+    static string? FindGh()
+    {
+        var names = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries)
+            .Select(p => Path.Combine(p.Trim(), "gh.exe"))
+            .Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "GitHub CLI", "gh.exe"))
+            .Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "GitHub CLI", "gh.exe"));
+        return names.FirstOrDefault(File.Exists);
+    }
+
+    static async Task<(int Code, string Output)> RunAsync(string exe, string[] args, TimeSpan timeout)
+    {
+        var psi = new ProcessStartInfo(exe)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+            WorkingDirectory = repoRoot ?? folder,
+        };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        psi.Environment["GH_PROMPT_DISABLED"] = "1";
+        psi.Environment["NO_COLOR"] = "1";
+        using var p = Process.Start(psi)!;
+        var stdout = p.StandardOutput.ReadToEndAsync();
+        var stderr = p.StandardError.ReadToEndAsync();
+        using var cts = new CancellationTokenSource(timeout);
+        try { await p.WaitForExitAsync(cts.Token); }
+        catch (OperationCanceledException)
+        {
+            try { p.Kill(true); } catch { }
+            return (-1, "超时");
+        }
+        string output = await stdout;
+        return (p.ExitCode, p.ExitCode == 0 ? output : (await stderr) + output);
+    }
+
+    static string FirstLine(string s)
+    {
+        var line = s.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? "";
+        return line.Length > 120 ? line[..120] : line;
+    }
+}

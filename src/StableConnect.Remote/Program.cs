@@ -78,6 +78,8 @@ ThreadPool.RegisterWaitForSingleObject(quitSignal, (_, _) =>
 // 上次看主屏时改过分辨率/缩放、没来得及改回来（比如遥控器被强行关掉）：先改回原样
 MainDisplay.Init(dataDir, Log);
 DisplayTopology.Init(dataDir, Log);
+// 手机 App 的新版：自动从 GitHub 下载打包好的安装包
+AppUpdates.Init(dataDir, config.UpdateRepo, Log);
 
 Tray.SetStatus("正在等待 Tailscale 连接……");
 IPAddress? tailscaleIp = await TailscaleNet.WaitForIpAsync(TimeSpan.FromSeconds(120));
@@ -138,6 +140,21 @@ app.UseDefaultFiles();
 app.UseStaticFiles();
 
 // ── 3. 接口 ─────────────────────────────────────────────────────────────
+// AltStore 下载手机 App 安装包（不走 /api，带不了令牌；用配置里的下载密钥，只能下载这一个文件）
+app.MapGet("/dl/{key}/{file}", async (HttpContext ctx, string key, string file) =>
+{
+    string from = ctx.Connection.RemoteIpAddress?.ToString() ?? "?";
+    var ipa = AppUpdates.CurrentFile();
+    if (!config.DownloadKeyMatches(key) || ipa == null || !string.Equals(file, ipa.Name, StringComparison.OrdinalIgnoreCase))
+    {
+        Log($"拒绝 {from} 下载安装包（地址不对或已过期）");
+        await Task.Delay(1000);
+        return Results.NotFound();
+    }
+    Log($"{from} 下载安装包 {ipa.Name}（{ipa.Length / 1024 / 1024.0:F1} MB）");
+    return Results.File(ipa.FullName, "application/octet-stream", "StableConnect.ipa", enableRangeProcessing: true);
+});
+
 var api = app.MapGroup("/api");
 
 api.MapGet("/status", async () => Results.Ok(await PcActions.StatusAsync()));
@@ -254,11 +271,30 @@ api.MapDelete("/layout", () =>
     return Ok("已恢复默认布局");
 });
 
+// 手机 App 有没有新版：build = 电脑上备好的最新版本号（0 = 还没有），
+// url = 给 AltStore 的下载地址（不用令牌，用下载密钥；地址按手机连进来的方式拼，保证手机能访问）
+api.MapGet("/update", (HttpRequest req) =>
+{
+    AppUpdates.Poke();
+    var b = AppUpdates.Current;
+    var file = AppUpdates.CurrentFile();
+    if (b == null || file == null) return Results.Ok(new { build = 0, problem = AppUpdates.Problem });
+    return Results.Ok(new
+    {
+        build = b.Number,
+        title = b.Title,
+        time = b.Time,
+        size = file.Length,
+        url = $"http://{req.Host}/dl/{config.DownloadKey}/{b.File}",
+        problem = AppUpdates.Problem,
+    });
+});
+
 // 手机 App 的安装包：tools\ios-build.ps1 会把最新的 ipa 下载到项目的 publish\ios 里，
 // 手机用网页下载后交给 AltStore 安装
 api.MapGet("/ipa", () =>
 {
-    var ipa = FindIpa();
+    var ipa = AppUpdates.CurrentFile() ?? FindIpa();
     if (ipa == null)
         return Results.NotFound(new { error = "电脑上还没有安装包，请先运行 tools\\ios-build.ps1 下载" });
     Log($"下载安装包 {ipa.Name}（{ipa.Length / 1024 / 1024.0:F1} MB，{ipa.LastWriteTime:MM-dd HH:mm}）");

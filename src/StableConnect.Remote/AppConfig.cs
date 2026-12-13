@@ -1,4 +1,4 @@
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 
@@ -15,6 +15,15 @@ public sealed class AppConfig
 
     /// <summary>访问令牌。每个 /api 请求都要在 X-Token 请求头里带上它</summary>
     public string Token { get; set; } = "";
+
+    /// <summary>
+    /// 手机 App 安装包的下载密钥（自动生成）。AltStore 下载安装包时带不了令牌，用它代替；
+    /// 它只能下载安装包，不能遥控电脑
+    /// </summary>
+    public string DownloadKey { get; set; } = "";
+
+    /// <summary>iOS 安装包在哪个 GitHub 仓库打包（"用户名/仓库名"）。留空 = 自动用项目文件夹对应的仓库</summary>
+    public string UpdateRepo { get; set; } = "";
 
     /// <summary>允许从手机一键打开的程序。名字 → 命令。只有这里列出的才能打开</summary>
     public Dictionary<string, string> Apps { get; set; } = new()
@@ -36,9 +45,15 @@ public sealed class AppConfig
             ? JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(path), JsonOptions) ?? new AppConfig()
             : new AppConfig();
 
-        if (string.IsNullOrWhiteSpace(config.Token))
+        bool changed = false;
+        if (string.IsNullOrWhiteSpace(config.Token)) { config.Token = NewToken(); changed = true; }
+        if (string.IsNullOrWhiteSpace(config.DownloadKey))
         {
-            config.Token = NewToken();
+            config.DownloadKey = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+            changed = true;
+        }
+        if (changed)
+        {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path, JsonSerializer.Serialize(config, JsonOptions));
         }
@@ -58,6 +73,10 @@ public sealed class AppConfig
         var s = new string(chars);
         return $"{s[..4]}-{s[4..8]}-{s[8..12]}-{s[12..]}";
     }
+
+    public bool DownloadKeyMatches(string? given) =>
+        !string.IsNullOrEmpty(given) && CryptographicOperations.FixedTimeEquals(
+            System.Text.Encoding.UTF8.GetBytes(given), System.Text.Encoding.UTF8.GetBytes(DownloadKey));
 
     /// <summary>忽略大小写、空格和横杠，用固定时间比较，防止通过响应快慢猜令牌</summary>
     public bool TokenMatches(string? given)

@@ -30,7 +30,8 @@ jobs:
       - name: 运行测试
         run: flutter test
       - name: 编译 iOS
-        run: flutter build ios --release --no-codesign
+        # 版本号 = 第几次打包（GitHub 自动递增）。App 拿它和电脑上备好的新版比较，决定要不要提示更新
+        run: flutter build ios --release --no-codesign --build-number=${{ github.run_number }} --dart-define=SC_BUILD=${{ github.run_number }}
 
       - name: 打包成 ipa
         run: |

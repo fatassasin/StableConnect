@@ -39,6 +39,7 @@ dependencies:
   flutter_secure_storage: ^11.2.0
   flutter_webrtc: ^1.7.0
   wakelock_plus: ^1.8.2
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:
