@@ -1,30 +1,31 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <!-- Reach 图标：炭黑底、白色鱿鱼、镂空笑眼、灰色爱心手 -->
+  <!-- Reach 图标：炭黑底、白色扁头鱿鱼、镂空笑眼、两只交叉的灰色手 -->
   <defs>
     <mask id="eyes">
       <rect width="1024" height="1024" fill="#fff"/>
-      <g fill="none" stroke="#000" stroke-width="38" stroke-linecap="round">
-        <path d="M352 418 A50 50 0 0 1 452 418"/>
-        <path d="M572 418 A50 50 0 0 1 672 418"/>
+      <g fill="none" stroke="#000" stroke-width="36" stroke-linecap="round">
+        <path d="M346 372 A46 46 0 0 1 438 372"/>
+        <path d="M586 372 A46 46 0 0 1 678 372"/>
       </g>
     </mask>
+    <clipPath id="head"><ellipse cx="512" cy="430" rx="340" ry="250"/></clipPath>
   </defs>
   <rect width="1024" height="1024" fill="#232325"/>
   <g mask="url(#eyes)" fill="#fff" stroke="#fff" stroke-linecap="round">
-    <!-- 触手 -->
+    <!-- 短触须 -->
     <g fill="none" stroke-width="100">
-      <path d="M372 640 C350 740 300 800 252 832"/>
-      <path d="M468 660 C462 740 458 800 452 850"/>
-      <path d="M556 660 C562 740 566 800 572 850"/>
-      <path d="M652 640 C674 740 724 800 772 832"/>
+      <path d="M332 640 Q312 720 268 770"/>
+      <path d="M450 660 L444 770"/>
+      <path d="M574 660 L580 770"/>
+      <path d="M692 640 Q712 720 756 770"/>
     </g>
-    <!-- 头 -->
-    <ellipse cx="512" cy="430" rx="300" ry="282" stroke="none"/>
+    <!-- 扁扁的头 -->
+    <ellipse cx="512" cy="430" rx="340" ry="250" stroke="none"/>
   </g>
-  <!-- 爱心手 -->
-  <g fill="#8d8d92" stroke="#8d8d92" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M286 566 Q360 628 446 602" fill="none" stroke-width="40"/>
-    <path d="M738 566 Q664 628 578 602" fill="none" stroke-width="40"/>
-    <path stroke-width="10" transform="translate(512 588) scale(1.15) translate(-512 -588)" d="M512 668 C452 630 418 592 420 556 C422 522 450 504 478 508 C496 511 508 522 512 534 C516 522 528 511 546 508 C574 504 602 522 604 556 C606 592 572 630 512 668 Z"/>
+  <!-- 两只手交叉：右手在后面伸到左边，左手在前面伸到右边，手尖都往上翘 -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M846 470 C770 530 640 548 480 546 C420 546 392 530 398 490" stroke="#8d8d92" stroke-width="100"/>
+    <path d="M182 545 C250 612 380 632 540 628 C604 626 632 608 626 568" stroke="#fff" stroke-width="128" clip-path="url(#head)"/>
+    <path d="M182 545 C250 612 380 632 540 628 C604 626 632 608 626 568" stroke="#8d8d92" stroke-width="100"/>
   </g>
 </svg>

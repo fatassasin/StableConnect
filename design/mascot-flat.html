@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Reach 吉祥物 · 扁平姿态</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #1a1b1f; color: #e8e8ea; width: 1500px; padding: 40px;
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei UI", sans-serif; }
+  .row { display: flex; gap: 30px; flex-wrap: wrap; }
+  .cell { width: 320px; text-align: center; font-size: 15px; color: #a9a9b1; }
+  .cell svg { width: 300px; height: 300px; display: block; margin: 0 auto 10px; }
+  .mz { --b: #f4f4f6; --s: #d9dae0; --o: #a3a4ad; --e: #17171a; --hl: .9; --cap: #4d5468; --capb: #e9e9ee; }
+  .mz.sleepy { --b: #9a9ba3; --s: #81828a; --o: #5c5d65; --e: #26262b; --hl: .25; }
+</style>
+</head>
+<body>
+<div class="row">
+  <div class="cell"><svg class="mz" data-pose="icon"></svg>招牌（捂嘴笑）</div>
+  <div class="cell"><svg class="mz" data-pose="wave"></svg>A 打招呼</div>
+  <div class="cell"><svg class="mz" data-pose="peek"></svg>B 趴边探头</div>
+  <div class="cell"><svg class="mz" data-pose="hug"></svg>B 抱着照片</div>
+  <div class="cell"><svg class="mz" data-pose="shrug"></svg>C 摊手</div>
+  <div class="cell"><svg class="mz sleepy" data-pose="sleep"></svg>D 睡着了</div>
+</div>
+<script>
+// Reach 吉祥物（扁平版）：一套部件 + 几种姿态，画成内联 SVG
+(() => {
+  let uid = 0;
+  const VB = '-28 -28 256 250'; // 全身姿态统一画布，手伸出去也不会被裁掉
+
+  const arm = (d, w = 24) =>
+    `<path d="${d}" style="fill:none;stroke:var(--o);stroke-width:${w + 6};stroke-linecap:round"/>` +
+    `<path d="${d}" style="fill:none;stroke:var(--b);stroke-width:${w};stroke-linecap:round"/>`;
+  const blob = (cx, cy, r, tone = 'b', ry = r) =>
+    `<ellipse cx="${cx}" cy="${cy}" rx="${r}" ry="${ry}" style="fill:var(--${tone});stroke:var(--o);stroke-width:3"/>`;
+
+  // 下面一圈圆圆的小触手：两边的在后面（暗一点），中间的在前面
+  const skirt = () =>
+    blob(32, 160, 22, 's', 27) + blob(168, 160, 22, 's', 27) +
+    blob(66, 184, 24, 'b', 29) + blob(134, 184, 24, 'b', 29) + blob(100, 192, 25, 'b', 29);
+
+  // 大圆头：底色是暗面，左上叠一块亮面，再加一点高光
+  const head = () => {
+    const id = 'mzh' + ++uid;
+    return `<clipPath id="${id}"><ellipse cx="100" cy="88" rx="88" ry="76"/></clipPath>` +
+      `<ellipse cx="100" cy="88" rx="88" ry="76" style="fill:var(--s)"/>` +
+      `<ellipse clip-path="url(#${id})" cx="90" cy="78" rx="88" ry="76" style="fill:var(--b)"/>` +
+      `<ellipse cx="100" cy="88" rx="88" ry="76" style="fill:none;stroke:var(--o);stroke-width:3"/>` +
+      `<ellipse cx="56" cy="42" rx="17" ry="9" transform="rotate(-32 56 42)" style="fill:#fff;opacity:var(--hl)"/>`;
+  };
+
+  const line = (d, w = 7) => `<path d="${d}" style="fill:none;stroke:var(--e);stroke-width:${w};stroke-linecap:round;stroke-linejoin:round"/>`;
+  const eyes = {
+    happy: line('M57 94q14-17 28 0M115 94q14-17 28 0'),
+    sleep: line('M57 90q14 12 28 0M115 90q14 12 28 0'),
+    open:
+      `<ellipse cx="71" cy="88" rx="8" ry="9" style="fill:var(--e)"/><ellipse cx="129" cy="88" rx="8" ry="9" style="fill:var(--e)"/>` +
+      `<circle cx="74" cy="84.5" r="2.6" fill="#fff"/><circle cx="132" cy="84.5" r="2.6" fill="#fff"/>`,
+  };
+  const sparkle = (x, y, s = 1, c = '#fff') =>
+    `<path transform="translate(${x} ${y}) scale(${s})" d="M0-10C1-3 3-1 10 0C3 1 1 3 0 10C-1 3-3 1-10 0C-3-1-1-3 0-10Z" fill="${c}"/>`;
+
+  const P = {
+    // 和图标一样：两只手交叉捂着嘴
+    icon: () => skirt() + head() + eyes.happy +
+      arm('M28 138C62 162 126 158 158 120') + arm('M174 140C146 160 104 156 74 126'),
+
+    // 打开 App：一只手举起来挥，一只手搭在肚子上，张嘴笑
+    wave: () => skirt() + head() + eyes.happy +
+      `<path d="M86 114q14 17 28 0z" style="fill:var(--e)"/>` +
+      arm('M32 140C52 166 92 168 116 150') + arm('M168 134C198 122 206 86 192 56') +
+      `<path d="M204 40q9 8 7 20M213 26q15 13 12 36" style="fill:none;stroke:#c9cad1;stroke-width:4;stroke-linecap:round;opacity:.7"/>`,
+
+    // 主页：从卡片上沿探出头，两只小手扒着边（下半身被卡片挡住）
+    peek: () => head() + eyes.happy + blob(40, 127, 17) + blob(160, 127, 17) +
+      line('M34 113v8M44 112v9M156 112v9M166 113v8', 2.5).replace('var(--e)', 'var(--o)'),
+
+    // 存好了：怀里抱着一张照片，旁边闪两下
+    hug: () => skirt() + head() + eyes.happy +
+      `<g transform="rotate(-7 100 138)">` +
+      `<rect x="56" y="100" width="88" height="70" rx="9" style="fill:#fff;stroke:var(--o);stroke-width:3"/>` +
+      `<rect x="64" y="108" width="72" height="44" rx="5" fill="#c4c8d4"/>` +
+      `<path d="M64 152l22-24 14 13 13-15 23 26z" fill="#878ca0"/><circle cx="121" cy="120" r="5.5" fill="#fff"/></g>` +
+      arm('M22 128C26 150 40 160 60 154') + arm('M178 128C174 150 160 160 140 154') +
+      sparkle(190, 60, 1.1) + sparkle(206, 92, .6) + sparkle(6, 52, .75),
+
+    // 没东西：两手一摊，睁着眼睛，嘴巴撇成小波浪，头上一个问号
+    shrug: () => skirt() + head() + eyes.open +
+      line('M58 66q12-9 24-2M118 64q12-7 24 2', 5) + line('M88 118q6-6 12 0t12 0', 5) +
+      arm('M32 140C12 148-6 136-10 114') + arm('M168 140C188 148 206 136 210 114') +
+      `<text x="168" y="8" style="font:700 40px -apple-system,'Segoe UI',sans-serif;fill:#c9cad1">?</text>`,
+
+    // 连不上：戴睡帽歪着头睡，嘴巴一个小圆，飘 z
+    sleep: () => `<g transform="rotate(-7 100 200)">` + skirt() + head() + eyes.sleep +
+      `<ellipse cx="100" cy="120" rx="6" ry="7" style="fill:var(--e)"/>` +
+      arm('M30 146C60 168 110 168 134 152') + arm('M170 146C140 170 92 168 66 152') +
+      `<path d="M44 40C58-2 118-16 150 6C172 22 188 52 194 78C178 60 166 48 156 40Z" style="fill:var(--cap);stroke:var(--o);stroke-width:3;stroke-linejoin:round"/>` +
+      `<path d="M40 42Q100 2 160 42" style="fill:none;stroke:var(--o);stroke-width:18;stroke-linecap:round"/>` +
+      `<path d="M40 42Q100 2 160 42" style="fill:none;stroke:var(--capb);stroke-width:12;stroke-linecap:round"/>` +
+      blob(194, 84, 11, 'capb') + `</g>` +
+      `<text x="164" y="-2" style="font:800 26px -apple-system,'Segoe UI',sans-serif;fill:#8e8e96">z</text>` +
+      `<text x="186" y="-20" style="font:800 20px -apple-system,'Segoe UI',sans-serif;fill:#6e6e76">z</text>`,
+  };
+  const BOX = { peek: '0 0 200 127' };
+
+  window.drawMascots = (root = document) => root.querySelectorAll('svg[data-pose]').forEach(s => {
+    s.setAttribute('viewBox', BOX[s.dataset.pose] || VB);
+    s.innerHTML = P[s.dataset.pose]();
+  });
+  drawMascots();
+})();
+</script>
+</body>
+</html>

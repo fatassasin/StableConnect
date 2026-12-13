@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Reach 手机界面 · 画面 / 照片 / 设置</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #161618; color: #e8e8ea; width: 1400px;
+    font-family: -apple-system, "PingFang SC", "SF Pro Text", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+    padding: 44px 48px 56px;
+  }
+  h1 { font-size: 26px; font-weight: 600; }
+  .lead { color: #9a9aa1; margin: 8px 0 34px; font-size: 14.5px; }
+  .board { display: flex; gap: 48px; align-items: flex-start; }
+  .col { width: 390px; }
+  .col h2 { font-size: 19px; font-weight: 600; margin-top: 22px; }
+  .col ul { margin: 10px 0 0 18px; color: #b4b4bb; font-size: 13.5px; line-height: 1.75; }
+
+  :root { --bg: #1a1b1f; }
+  .phone {
+    position: relative; width: 390px; height: 844px; border-radius: 52px; overflow: hidden;
+    background: var(--bg); isolation: isolate;
+    box-shadow: 0 0 0 10px #050506, 0 0 0 11px #2a2a2e, 0 30px 60px rgba(0,0,0,.5);
+  }
+  .glow { position: absolute; border-radius: 50%; filter: blur(80px); z-index: -1; pointer-events: none; }
+  .status { height: 54px; display: flex; justify-content: space-between; align-items: flex-end; padding: 0 34px 8px 40px; font-size: 16px; font-weight: 600; }
+  .status .r { display: flex; gap: 6px; align-items: center; }
+  .status .r i { display: block; width: 24px; height: 11px; border: 1.5px solid currentColor; border-radius: 3.5px; position: relative; }
+  .status .r i::after { content: ""; position: absolute; inset: 1.5px 5px 1.5px 1.5px; background: currentColor; border-radius: 1.5px; }
+  .scroll { position: absolute; inset: 54px 0 0 0; padding: 6px 20px 0; }
+  .home-ind { position: absolute; bottom: 8px; left: 50%; width: 134px; height: 5px; margin-left: -67px; border-radius: 3px; background: rgba(255,255,255,.5); z-index: 5; }
+  /* 底部导航下面淡出，提示还能往下滑 */
+  .fade { position: absolute; left: 0; right: 0; bottom: 0; height: 150px; background: linear-gradient(transparent, rgba(20,21,24,.92) 55%); z-index: 3; pointer-events: none; }
+
+  svg.ic { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  svg.ic .f { fill: currentColor; stroke-width: 2.4; }
+
+  /* ---------- 新拟态三种状态 ---------- */
+  .raised {
+    background: linear-gradient(145deg, rgba(255,255,255,.055), rgba(0,0,0,.10)), rgba(30,31,36,.55);
+    -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
+    box-shadow: -6px -6px 14px rgba(255,255,255,.045), 8px 9px 20px rgba(0,0,0,.62), inset 1px 1px 0 rgba(255,255,255,.06);
+  }
+  .inset { background: rgba(18,19,22,.6); box-shadow: inset 4px 4px 9px rgba(0,0,0,.6), inset -3px -3px 8px rgba(255,255,255,.04); }
+  .pressed {
+    background: linear-gradient(145deg, rgba(0,0,0,.12), rgba(255,255,255,.03)), rgba(26,27,31,.6);
+    box-shadow: inset 5px 5px 11px rgba(0,0,0,.62), inset -4px -4px 9px rgba(255,255,255,.045);
+  }
+  .press { cursor: pointer; user-select: none; }
+
+  .ptitle { display: flex; align-items: center; justify-content: space-between; padding: 4px 2px 16px; }
+  .ptitle b { font-size: 32px; font-weight: 700; }
+  .pill { height: 30px; border-radius: 15px; padding: 0 13px; font-size: 12.5px; display: flex; align-items: center; gap: 7px; color: #c9c9d0; }
+  .dot { width: 7px; height: 7px; border-radius: 4px; background: #5ee08a; box-shadow: 0 0 8px #5ee08a; }
+  .lbl { font-size: 13px; color: #8d8d95; padding: 0 4px; margin: 20px 0 10px; display: flex; justify-content: space-between; align-items: center; }
+
+  /* 分段选择：凹槽里一个鼓起的滑块 */
+  .seg { display: flex; height: 42px; border-radius: 21px; padding: 4px; gap: 4px; }
+  .seg div { flex: 1; border-radius: 17px; display: grid; place-items: center; font-size: 14px; color: #8e8e96; cursor: pointer; user-select: none; transition: color .15s; }
+  .seg div.on { color: #fff; background: linear-gradient(145deg, rgba(255,255,255,.08), rgba(0,0,0,.08)), rgba(36,37,42,.9);
+    box-shadow: -3px -3px 7px rgba(255,255,255,.04), 4px 4px 9px rgba(0,0,0,.55), inset 1px 1px 0 rgba(255,255,255,.07); }
+
+  /* 开关：凹槽 + 鼓起的圆钮；开的时候槽变亮 */
+  .tg { width: 54px; height: 32px; border-radius: 16px; position: relative; cursor: pointer; flex: none; transition: background .2s; }
+  .tg::after { content: ""; position: absolute; left: 4px; top: 4px; width: 24px; height: 24px; border-radius: 12px; transition: left .2s, background .2s;
+    background: linear-gradient(145deg, #3a3b41, #26272c); box-shadow: 2px 3px 6px rgba(0,0,0,.6), inset 1px 1px 0 rgba(255,255,255,.08); }
+  .tg.on { background: rgba(255,255,255,.2); box-shadow: inset 3px 3px 7px rgba(0,0,0,.45), inset -2px -2px 6px rgba(255,255,255,.05); }
+  .tg.on::after { left: 26px; background: linear-gradient(145deg, #fff, #d5d5da); }
+
+  /* 滑条 */
+  .track { height: 8px; border-radius: 4px; position: relative; cursor: pointer; touch-action: none; }
+  .track i { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(90deg, #cfcfd5, #fff); border-radius: 4px; }
+  .track b { position: absolute; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 9px; background: linear-gradient(#fff, #d8d8dd); box-shadow: 0 2px 4px rgba(0,0,0,.5); }
+
+  .btn { height: 52px; border-radius: 26px; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 15px; font-weight: 600; color: #ececf0; }
+  .btn svg { width: 20px; height: 20px; }
+
+  /* 假的电脑画面 */
+  .desk { position: relative; width: 100%; height: 100%; border-radius: 12px; overflow: hidden; background: linear-gradient(135deg, #34384a 0%, #2c2c38 55%, #22262c 100%); }
+  .desk .w1 { position: absolute; left: 8%; top: 12%; width: 50%; height: 60%; border-radius: 5px; background: rgba(236,236,240,.88); }
+  .desk .w1::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 12%; background: rgba(200,200,208,.95); border-radius: 5px 5px 0 0; }
+  .desk .w1::after { content: ""; position: absolute; left: 8%; right: 30%; top: 24%; height: 50%; background: repeating-linear-gradient(transparent 0 9px, rgba(120,120,130,.35) 9px 11px); }
+  .desk .w2b { position: absolute; left: 47%; top: 28%; width: 44%; height: 50%; border-radius: 5px; background: rgba(28,30,36,.94); border: 1px solid rgba(255,255,255,.15); }
+  .desk .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 9%; background: rgba(18,18,22,.8); }
+  .desk .cur { position: absolute; left: 62%; top: 46%; width: 14px; height: 14px; color: #fff; filter: drop-shadow(0 1px 1px #000); }
+
+  /* ---------- 画面页 ---------- */
+  .screen { height: 205px; border-radius: 20px; padding: 6px; }
+  .tools { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 18px; }
+  .tool { height: 66px; border-radius: 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; font-size: 11.5px; color: #c4c4cb; }
+  .tool svg { width: 22px; height: 22px; color: #fff; }
+  .pad { margin-top: 16px; height: 150px; border-radius: 24px; position: relative; display: grid; place-items: center; }
+  .pad p { font-size: 12.5px; color: #6f6f77; text-align: center; line-height: 1.8; margin-right: 34px; }
+  .pad .strip { position: absolute; right: 10px; top: 12px; bottom: 12px; width: 26px; border-radius: 13px; background: rgba(255,255,255,.035); display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 8px 0; color: #6f6f77; }
+  .pad .strip svg { width: 14px; height: 14px; }
+  .pad .strip i { display: block; width: 3px; flex: 1; margin: 6px 0; border-radius: 2px; background: repeating-linear-gradient(rgba(255,255,255,.18) 0 2px, transparent 2px 9px); }
+  .clicks { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+  .clicks .btn { height: 48px; font-weight: 500; font-size: 14px; }
+
+  /* ---------- 照片页 ---------- */
+  .send2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .src { height: 112px; border-radius: 24px; padding: 16px; display: flex; flex-direction: column; justify-content: space-between; }
+  .src svg { width: 28px; height: 28px; color: #fff; }
+  .src b { display: block; font-size: 16px; } .src small { font-size: 12px; color: #8e8e96; }
+  .prog { margin-top: 16px; border-radius: 18px; padding: 12px 14px; }
+  .prog .top { display: flex; justify-content: space-between; font-size: 12.5px; color: #a9a9b1; margin-bottom: 9px; }
+  .prog .top b { color: #e8e8ea; font-weight: 600; }
+  .bar2 { height: 6px; border-radius: 3px; background: rgba(255,255,255,.07); overflow: hidden; }
+  .bar2 i { display: block; height: 100%; width: 46%; border-radius: 3px; background: linear-gradient(90deg, #cfcfd5, #fff); }
+  .lbl .tgw { display: flex; align-items: center; gap: 8px; color: #a9a9b1; font-size: 12.5px; }
+  .lbl .tgw .tg { transform: scale(.82); transform-origin: right center; }
+  .thumbs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .th { aspect-ratio: 1; border-radius: 16px; padding: 4px; }
+  .th div { width: 100%; height: 100%; border-radius: 12px; position: relative; overflow: hidden; }
+  .th em { position: absolute; right: 6px; bottom: 6px; font-style: normal; font-size: 10.5px; padding: 1px 6px; border-radius: 6px; background: rgba(0,0,0,.55); color: #fff; }
+  .th .file { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; background: rgba(255,255,255,.04); font-size: 11px; color: #a9a9b1; }
+  .th .file svg { width: 26px; height: 26px; color: #d8d8de; }
+  .saveall { margin-top: 18px; }
+
+  /* ---------- 设置页 ---------- */
+  .group { border-radius: 22px; background: rgba(255,255,255,.025); border: 1px solid rgba(255,255,255,.04); padding: 4px 16px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 54px; border-bottom: 1px solid rgba(255,255,255,.05); font-size: 15px; }
+  .row:last-child { border-bottom: 0; }
+  .row small { display: block; font-size: 11.5px; color: #85858d; margin-top: 2px; }
+  .row .chev { color: #6f6f77; display: flex; align-items: center; gap: 4px; font-size: 13px; }
+  .row .chev svg { width: 16px; height: 16px; }
+  .field { height: 44px; border-radius: 14px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between; font-size: 14.5px; margin: 10px 0; }
+  .field span { color: #85858d; font-size: 12.5px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 4px 0 12px; }
+  .two .btn { height: 46px; font-size: 14px; }
+  .conn { display: flex; align-items: center; justify-content: space-between; padding: 12px 0 2px; font-size: 15px; font-weight: 600; }
+  .conn .pill { height: 26px; font-size: 12px; font-weight: 400; }
+
+  /* ---------- 底部导航 ---------- */
+  .dock { position: absolute; left: 20px; right: 20px; bottom: 26px; height: 70px; border-radius: 35px; display: flex; justify-content: space-around; align-items: center; z-index: 4; padding: 0 9px; }
+  .dock div { width: 74px; height: 52px; border-radius: 26px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; color: #8e8e96; cursor: pointer; }
+  .dock div.on { color: #fff; }
+  .dock { position: absolute; }
+  .dock .ind { position: absolute; top: 9px; left: 0; width: 74px; height: 52px; border-radius: 26px; pointer-events: none;
+    border: 1.5px solid rgba(255,255,255,.55); transition: left .32s cubic-bezier(.3,.75,.2,1); }
+  .slidepick { display: inline-flex; gap: 8px; margin-left: 10px; vertical-align: middle; }
+  .slidepick span { padding: 3px 12px; border-radius: 12px; border: 1px solid rgba(255,255,255,.18); cursor: pointer; font-size: 13px; color: #9a9aa1; }
+  .slidepick span.on { color: #fff; border-color: rgba(255,255,255,.6); }
+  .dock svg { width: 23px; height: 23px; }
+  .dock { gap: 12px; padding: 0 !important; justify-content: space-between !important; height: 64px !important; }
+  .dock div { width: auto !important; flex: 1; height: 62px !important; border-radius: 22px !important; cursor: pointer; user-select: none; }
+  .dock .ind, .slidepick { display: none !important; }
+</style>
+</head>
+<body>
+<h1>Reach · 画面 / 照片 / 设置</h1>
+<p class="lead">和主页同一套：碳黑雾面、新拟态、只用黑白灰。按键音 C（轻触开关），滑条刻度音"细"。页面上的按钮、开关、分段、滑条都能点着试，设置页里关掉"按键声音"后整页都不响。</p>
+
+<div class="board">
+
+<!-- ================= 画面 ================= -->
+<div class="col">
+  <div class="phone">
+    <div class="glow" style="width:320px;height:300px;left:-130px;top:-70px;background:rgba(160,170,200,.2)"></div>
+    <div class="glow" style="width:260px;height:260px;right:-120px;top:420px;background:rgba(120,140,190,.16)"></div>
+    <div class="status"><span>9:41</span><span class="r">●●●● <i></i></span></div>
+    <div class="scroll">
+      <div class="ptitle"><b>画面</b><div class="pill inset"><span class="dot"></span>60 帧/秒 · 不丢包</div></div>
+      <div class="screen inset"><div class="desk"><div class="w1"></div><div class="w2b"></div><div class="bar"></div><b class="cur" data-i="cursor"></b></div></div>
+      <div class="tools">
+        <div class="tool raised press"><b data-i="kbd"></b>键盘</div>
+        <div class="tool raised press"><b data-i="res"></b>1920×1080</div>
+        <div class="tool raised press"><b data-i="hq"></b>画质 标准</div>
+        <div class="tool raised press"><b data-i="full"></b>横屏全屏</div>
+      </div>
+      <div class="lbl" style="margin-top:18px">手指怎么用</div>
+      <div class="seg inset"><div class="on">触控板</div><div>直接点</div></div>
+      <div class="pad inset">
+        <p>单指滑动 = 移动鼠标<br>轻点 = 左键 · 双指点 = 右键</p>
+        <div class="strip"><b data-i="up2"></b><i></i><b data-i="down2"></b></div>
+      </div>
+      <div class="clicks"><div class="btn raised press">左键</div><div class="btn raised press">右键</div></div>
+    </div>
+    <div class="dock">
+      <div class="raised"><b data-i="home"></b>主页</div><div class="on pressed"><b data-i="live"></b>画面</div><div class="raised"><b data-i="photos"></b>照片</div><div class="raised"><b data-i="tune"></b>设置</div>
+    </div>
+    <div class="home-ind"></div>
+  </div>
+  <h2>画面</h2>
+  <ul>
+    <li>竖着拿：上面看电脑画面，下面是触控板 + 左右键，右边那条是滚动条（上下滑 = 滚轮）</li>
+    <li>切到"直接点"，触控板收起来，画面变大，点画面哪里就点电脑哪里</li>
+    <li>"横屏全屏"：画面铺满，工具收成角落一个小圆钮</li>
+    <li>分辨率、画质点开是从下面升起的面板，同一种风格</li>
+  </ul>
+</div>
+
+<!-- ================= 照片 ================= -->
+<div class="col">
+  <div class="phone">
+    <div class="glow" style="width:320px;height:300px;left:-130px;top:-70px;background:rgba(160,170,200,.2)"></div>
+    <div class="glow" style="width:260px;height:260px;right:-120px;top:380px;background:rgba(120,140,190,.16)"></div>
+    <div class="status"><span>9:41</span><span class="r">●●●● <i></i></span></div>
+    <div class="scroll">
+      <div class="ptitle"><b>照片</b></div>
+      <div class="lbl" style="margin-top:0">传到电脑</div>
+      <div class="send2">
+        <div class="src raised press"><b data-i="photoup"></b><div><b>从相册选</b><small>照片 · 视频</small></div></div>
+        <div class="src raised press"><b data-i="file"></b><div><b>从文件选</b><small>任何文件</small></div></div>
+      </div>
+      <div class="prog inset">
+        <div class="top"><span>正在传到电脑 <b>2 / 5</b></span><span>IMG_2041.HEIC</span></div>
+        <div class="bar2"><i></i></div>
+      </div>
+      <div class="lbl"><span>电脑发来的 · 5 个</span><span class="tgw">自动存相册<span class="tg on" data-k="autosave"></span></span></div>
+      <div class="thumbs">
+        <div class="th inset press"><div style="background:linear-gradient(135deg,#6a7fa8,#2e3a55)"></div></div>
+        <div class="th inset press"><div style="background:linear-gradient(160deg,#a89a7a,#4a3f30)"><em>0:42</em></div></div>
+        <div class="th inset press"><div style="background:linear-gradient(135deg,#5e8a7a,#24382f)"></div></div>
+        <div class="th inset press"><div style="background:linear-gradient(200deg,#8a6a7e,#33242f)"></div></div>
+        <div class="th inset press"><div class="file"><b data-i="file"></b>报价单.pdf</div></div>
+      </div>
+      <div class="btn raised press saveall"><b data-i="down"></b>全部存到手机（5 个，48 MB）</div>
+    </div>
+    <div class="dock">
+      <div class="raised"><b data-i="home"></b>主页</div><div class="raised"><b data-i="live"></b>画面</div><div class="on pressed"><b data-i="photos"></b>照片</div><div class="raised"><b data-i="tune"></b>设置</div>
+    </div>
+    <div class="home-ind"></div>
+  </div>
+  <h2>照片</h2>
+  <ul>
+    <li>收发合成一页：上面"传到电脑"，下面"电脑发来的"</li>
+    <li>传的时候出现一条进度，传完自动消失</li>
+    <li>小图点开就是现在的大图预览（两指放大、左右滑、视频边下边播）</li>
+    <li>"自动存相册"开关直接放在标题旁边</li>
+  </ul>
+</div>
+
+<!-- ================= 设置 ================= -->
+<div class="col">
+  <div class="phone">
+    <div class="glow" style="width:320px;height:300px;left:-130px;top:-70px;background:rgba(160,170,200,.2)"></div>
+    <div class="glow" style="width:260px;height:260px;right:-120px;top:420px;background:rgba(120,140,190,.16)"></div>
+    <div class="status"><span>9:41</span><span class="r">●●●● <i></i></span></div>
+    <div class="scroll">
+      <div class="ptitle"><b>设置</b></div>
+      <div class="group">
+        <div class="conn">连接到电脑<span class="pill inset"><span class="dot"></span>DESKTOP 已连接</span></div>
+        <div class="field inset"><span>电脑地址</span>100.x.x.x</div>
+        <div class="field inset"><span>令牌</span>••••••••••</div>
+        <div class="two"><div class="btn raised press">测试连接</div><div class="btn raised press">保存</div></div>
+      </div>
+      <div class="lbl">声音和震动</div>
+      <div class="group">
+        <div class="row"><div>按键声音<small>按按钮时"咔嗒"一声</small></div><span class="tg on" data-k="keys"></span></div>
+        <div class="row"><div>滑条刻度声音<small>拖动时一格一响</small></div><span class="tg on" data-k="ticks"></span></div>
+        <div class="row"><div>震动</div><span class="tg on" data-k="haptic"></span></div>
+      </div>
+      <div class="lbl">照片</div>
+      <div class="group">
+        <div class="row"><div>新拍的照片自动传到电脑<small>测试功能，打开 App 时补传</small></div><span class="tg" data-k="photosync"></span></div>
+      </div>
+      <div class="lbl">其他</div>
+      <div class="group">
+        <div class="row press" style="cursor:pointer">编辑主页<span class="chev"><b data-i="chev"></b></span></div>
+        <div class="row">App 版本<span class="chev">第 16 版</span></div>
+      </div>
+    </div>
+    <div class="fade"></div>
+    <div class="dock">
+      <div class="raised"><b data-i="home"></b>主页</div><div class="raised"><b data-i="live"></b>画面</div><div class="raised"><b data-i="photos"></b>照片</div><div class="on pressed"><b data-i="tune"></b>设置</div>
+    </div>
+    <div class="home-ind"></div>
+  </div>
+  <h2>设置</h2>
+  <ul>
+    <li>新增"声音和震动"：按键声音、滑条刻度声音、震动三个开关，分开管</li>
+    <li>静音开关拨下时一律不响（只震动），这里不用管</li>
+    <li>端口平时用不到，收进"连接到电脑"里点开才显示</li>
+    <li>分组是平的底板，只有按钮、开关是鼓起来的，避免按钮套按钮</li>
+  </ul>
+</div>
+
+</div>
+
+<script>
+const I = {
+  live: '<path d="M20.5 11V7.5a3 3 0 00-3-3h-11a3 3 0 00-3 3v8a3 3 0 003 3H11"/><path d="M3.5 8.5h17"/><path class="f" d="M14 12.5l6.5 2.4-2.8 1.1-1.1 2.8z"/>',
+  chev: '<path d="M9.5 6.5L15 12l-5.5 5.5"/>',
+  photoup: '<rect x="3.5" y="5" width="17" height="14" rx="3.5"/><path d="M4 16.5l4.5-4.5 4 4 2.5-2.5 4.5 4.5"/><circle cx="15.5" cy="9.5" r="1.6"/>',
+  photos: '<rect x="7.5" y="3.5" width="13" height="13" rx="3"/><path d="M4 8v9.5A3 3 0 007 20.5h9"/>',
+  down: '<path d="M12 5v9M8 10l4 4 4-4"/><path d="M5 14v2.5A2.5 2.5 0 007.5 19h9a2.5 2.5 0 002.5-2.5V14"/>',
+  home: '<path d="M4.5 10.5L12 4.5l7.5 6V18a2 2 0 01-2 2h-3v-5h-5v5h-3a2 2 0 01-2-2z"/>',
+  tune: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  kbd: '<rect x="2.5" y="6" width="19" height="12" rx="3"/><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M8 14h8"/>',
+  res: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 11V9h2.5M17 13v2h-2.5"/>',
+  hq: '<path d="M4.5 16.5a8 8 0 1115 0"/><path d="M12 16l3.5-5"/><circle class="f" cx="12" cy="16" r="1"/>',
+  full: '<path d="M4 9V6.5A2.5 2.5 0 016.5 4H9M15 4h2.5A2.5 2.5 0 0120 6.5V9M20 15v2.5a2.5 2.5 0 01-2.5 2.5H15M9 20H6.5A2.5 2.5 0 014 17.5V15"/>',
+  file: '<path d="M7 3.5h6.5l4.5 4.5v10a2.5 2.5 0 01-2.5 2.5h-8.5A2.5 2.5 0 014.5 18V6A2.5 2.5 0 017 3.5z"/><path d="M13.5 3.5V8H18"/>',
+  cursor: '<path class="f" d="M5 3.5l13 6.2-5.3 1.6-2.4 5.2z"/>',
+  up2: '<path d="M7 14l5-5 5 5"/>',
+  down2: '<path d="M7 10l5 5 5-5"/>',
+};
+document.querySelectorAll('[data-i]').forEach(el => {
+  el.insertAdjacentHTML('afterbegin', `<svg class="ic" viewBox="0 0 24 24">${I[el.dataset.i]}</svg>`);
+});
+
+const SOUNDS = {
+  'key-c-down': 'data:audio/wav;base64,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7f/q/+j/5v/k/+L/4P/f/97/3f/d/9z/3P/c/93/3f/e/9//4f/i/+T/5f/n/+r/7P/u//H/8//2//n/+//+/wAAAwAFAAgACwANAA8AEgAUABYAFwAZABsAHAAdAB4AHgAfAB8AHwAfAB8AHgAdABwAGwAaABgAFwAVABMAEQAPAA0ACgAIAAYAAwABAP///f/7//j/9v/0//L/8P/u/+3/6//q/+j/5//n/+b/5f/l/+X/5f/l/+X/5v/n/+j/6f/q/+v/7f/u//D/8v/0//b/+P/6//z//v8AAAEAAwAFAAcACQALAA0ADgAQABEAEwAUABUAFgAWABcAFwAYABgAGAAXABcAFwAWABUAFAATABIAEAAPAA0ADAAKAAkABwAFAAMAAQAAAP///f/7//n/+P/2//X/8//y//H/8P/v/+7/7f/s/+z/7P/r/+v/6//s/+z/7f/t/+7/7//w//H/8v/z//X/9v/4//n/+//8//7///8AAAIAAwAFAAYACAAJAAoACwANAA4ADwAPABAAEQARABIAEgASABIAEgASABEAEQAQABAADwAOAA0ADAALAAoACAAHAAYABAADAAEAAAAAAP7//f/8//r/+f/4//f/9v/1//T/8//y//L/8f/x//H/8P/w//D/8P/x//H/8v/y//P/8//0//X/9v/3//j/+f/6//z//f/+////AAABAAIAAwAEAAUABgAHAAgACQAKAAsACwAMAA0ADQANAA0ADgAOAA4ADQANAA0ADAAMAAsACwAKAAkACAAIAAcABgAFAAQAAwABAAAAAAD///7//f/8//v/+v/5//n/+P/3//b/9v/1//X/9f/0//T/9P/0//T/9P/1//X/9f/2//b/9//3//j/+f/6//v/+//8//3//v///wAAAAABAAIAAwAEAAQABQAGAAcABwAIAAgACQAJAAoACgAKAAoACgAKAAoACgAKAAoACQAJAAgACAAHAAcABgAFAAQABAADAAIAAQABAAAAAAD///7//f/9//z/+//7//r/+v/5//n/+P/4//j/9//3//f/9//3//f/9//4//j/+P/4//n/+f/6//r/+//8//z//f/+//7///8AAAAAAAABAAIAAgADAAQABAAFAAUABgAGAAYABwAHAAcABwAHAAcABwAHAAcABwAHAAYABgAGAAUABQAFAAQABAADAAMAAgABAAEAAAAAAAAAAAD//////v/+//3//f/9//z//P/8//z/+//7//v/+//7//v/+//7//v/+//8//z//P/8//3//f/9//3//v/+/////////wAAAAAAAAAAAAAAAAEAAQABAAIAAgACAAIAAgADAAMAAwADAAMAAwADAAMAAwADAAMAAwADAAIAAgACAAIAAgACAAEAAQABAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAD//////////////////////////////////////////////////////////////////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+  'key-c-up': 'data:audio/wav;base64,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VQBTAFEATQBIAEMAPAA1AC0AJQAcABMACQAAAPj/7v/m/93/1f/O/8j/wv++/7r/uP+2/7b/tv+4/7v/vv/D/8j/zv/U/9v/4//r//P/+/8CAAoAEgAZACAAJwAtADIANwA7AD0APwBAAEEAQAA+ADwAOAA0AC8AKgAkAB4AFwAQAAkAAgD8//X/7v/o/+L/3P/X/9P/z//M/8r/yf/I/8j/yf/L/83/0P/U/9j/3f/i/+j/7v/0//r/AAAGAAwAEQAXABwAIAAlACgAKwAuAC8AMAAxADAALwAuACsAKQAlACEAHQAYABMADgAJAAMA///5//T/7//r/+b/4//f/9z/2v/Y/9f/1v/W/9b/1//Z/9v/3v/h/+T/6P/s//H/9f/6////AwAHAAwAEAAUABcAGwAeACAAIgAjACQAJQAlACQAIwAhAB8AHQAaABcAEwAQAAwACAAEAAAA/P/5//X/8f/u/+v/6P/m/+T/4v/h/+D/4P/g/+H/4v/k/+X/6P/q/+3/8P/z//f/+v/+/wEABAAIAAsADgARABMAFgAYABkAGgAbABwAHAAbABsAGgAYABYAFAASAA8ADQAKAAcABAABAP//+//5//b/8//x/+//7f/r/+r/6f/o/+j/6P/o/+n/6v/s/+3/7//x//P/9v/4//v//v8AAAIABQAHAAoADAAOABAAEQATABQAFAAVABUAFQAUABQAEwARABAADgAMAAoACAAGAAMAAQAAAP3/+//5//f/9f/z//L/8f/w/+//7v/u/+7/7v/v/+//8P/x//P/9P/2//j/+v/8//7/AAABAAMABQAHAAgACgALAA0ADgAOAA8AEAAQABAADwAPAA4ADQAMAAsACgAIAAcABQADAAEAAAD///3/+//6//j/9//2//X/9P/z//P/8v/y//L/8//z//T/9f/2//f/+P/5//v//P/+////AAACAAMABAAGAAcACAAJAAoACwALAAwADAAMAAwACwALAAoACQAJAAgABgAFAAQAAwABAAAAAAD+//3//P/7//r/+f/4//f/9//2//b/9v/2//b/9v/3//f/+P/5//r/+//8//3//v///wAAAQACAAMABAAFAAYABwAHAAgACAAJAAkACQAJAAkACAAIAAcABwAGAAUABAADAAIAAQAAAAAA///+//3//P/8//v/+v/6//n/+f/5//j/+P/5//n/+f/5//r/+//7//z//f/+//7///8AAAAAAQACAAMAAwAEAAUABQAGAAYABgAGAAcABwAGAAYABgAGAAUABQAEAAMAAwACAAEAAAAAAAAA///+//7//f/8//z/+//7//v/+//6//r/+v/7//v/+//7//z//P/9//3//v//////AAAAAAAAAQACAAIAAwADAAQABAAEAAUABQAFAAUABQAFAAQABAAEAAMAAwADAAIAAQABAAAAAAAAAAAA///+//7//v/9//3//P/8//z//P/8//z//P/8//z//f/9//3//v/+//7//////wAAAAAAAAAAAQABAAIAAgADAAMAAwADAAMABAAEAAQAAwADAAMAAwADAAIAAgACAAEAAQAAAAAAAAAAAP////////7//v/+//7//f/9//3//f/9//3//f/9//7//v/+//7/////////AAAAAAAAAAAAAAAAAQABAAEAAQACAAIAAgACAAIAAgACAAIAAgACAAIAAQABAAEAAQABAAAAAAAAAAAAAAAAAAAAAAD/////////////////////////////////////////////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQABAAEAAQABAAEAAQABAAEAAQABAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+  'tick-fine': 'data:audio/wav;base64,UklGRuQGAABXQVZFZm10IBAAAAABAAEAgLsAAAB3AQACABAAZGF0YcAGAAAAABQFIg3aD0UY4w4yD60FxvxN9ULfadSi1jDO2chhx1/T7NcC2QvSquIG7Ln2iAqAHFImATVbOH45mTmyMBslKiGXHQcUPBFNA1P5Mu+Z6n7gxdeizrrMrdHn02vb7eSB8eP9bQWuCqcPYxIoGcobkR6PIRoljyP+IfQauxIgCE8AxPeZ7+jo7eU55PLkG+YB53jnj+iG7O7w3vQg+xMC8gmID5AUKhn0Gq8aOBkuFpQSLw7SCaMF4wE3/vr5sfXM8VLuiOvD6eHpVesl7vXx6vW0+hb/HgOsBnUJ1wsSDmsPkRDvEHMQMA8nDUQKkQZxAlr+tvp69830LfM48uzxXPIV80j08PUF+GP6Ef0MAAID8gVvCI4K4QuJDG4MmQs0CmgIYAYqBOsBvP+Z/Yn7sfkV+Mz2Ava99QH24/ZF+Aj6Dfwu/kgAQAIEBHIFnQZzB/YHHQjzB2kHiQZTBdEDGgJNAH/+1fxt+076jPko+R/5ZPnx+bv6ufvg/Cf+hP/kADsCdwOBBEcFxAXqBb8FSQWRBKgDngKAAV0AQf82/kT9d/zT+2T7Lvs3+4D7A/y7/Jr9k/6W/5MAfgFNAvcCdwPLA/AD5wOwA08DxwIdAloBiACz/+X+K/6P/Rj9zPyr/Lb86Pw+/bH9Pf7Z/oD/KQDOAGcB7QFYAqICyQLKAqYCYAL+AYcBAAFyAOX/XP/f/nP+HP7d/br9s/3K/fz9R/6n/hb/j/8IAH4A6gBHAZEBxQHiAecB1QGuAXMBJwHPAG4ACQCn/0r/+f63/oj+bf5m/nX+lf7H/gb/T/+e//D/QACMANAACQEzAU0BVgFNATQBDQHYAJsAWAATAND/kP9Y/yn/Bf/v/ub+6/79/hz/Rf93/67/6P8hAFcAiACwAM8A4gDqAOcA2ADAAJ8AdwBKABoA6/++/5T/cf9W/0T/PP8+/0n/Xf95/5r/v//m/w0AMwBVAHMAigCaAKIAogCaAIoAdABZADoAGQD5/9n/vP+j/4//gf96/3n/f/+M/53/s//M/+j/AgAdADYASwBdAGkAbwBwAGwAYgBUAEIALQAXAAAA6v/W/8P/tf+q/6T/ov+m/63/uf/H/9j/6//+/xAAIQAxAD0ARgBMAE4ATABGAD0AMQAjABMAAwD1/+b/2f/O/8b/wf+//8H/xf/N/9b/4v/u//z/CAAUAB8AKAAvADQANgA1ADEAKwAkABoAEAAFAPv/8P/n/9//2f/V/9P/1P/X/9v/4v/p//L/+/8DAAwAFAAaACAAIwAlACUAIwAfABoAFAANAAUA/v/3//D/6//m/+P/4f/h/+P/5v/q/+//9f/7/wEABwAMABEAFQAYABkAGQAYABYAEwAPAAoABQAAAPv/9v/y/+//7f/r/+v/7P/t//D/9P/4//z/AAAEAAcACwAOABAAEQARABEAEAANAAsABwAEAAAA/v/6//f/9f/z//L/8v/y//P/9f/3//r//f8AAAIABAAHAAkACwAMAAwADAALAAoACAAGAAMAAQD///3/+//5//f/9//2//b/9//4//n/+//9////AAACAAQABgAHAAgACAAIAAgABwAFAAQAAgABAAAA/v/9//v/+v/6//n/+f/6//r/+//9//7///8AAAEAAwAEAAQABQAFAAUABQAFAAQAAwACAAEAAAD///7//f/8//z//P/8//z//P/9//7//v///wAAAAABAAIAAwADAAQABAADAAMAAwACAAEAAAAAAAAA///+//7//f/9//3//f/9//7//v///wAAAAAAAAEAAQACAAIAAgACAAIAAgACAAEAAQAAAAAAAAAAAP////////7//v/+////////////AAAAAAAAAAAAAAEAAQABAAEAAQABAAEAAQAAAAAAAAAAAAAAAAAAAP///////////////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+};
+const ctx = new (window.AudioContext || window.webkitAudioContext)();
+const bufs = {};
+for (const k of Object.keys(SOUNDS)) {
+  fetch(SOUNDS[k]).then(r => r.arrayBuffer()).then(b => ctx.decodeAudioData(b)).then(d => bufs[k] = d).catch(() => {});
+}
+const opt = { keys: true, ticks: true };
+function play(name, rate = 1) {
+  if ((name.startsWith('key') || name.startsWith('slide')) && !opt.keys) return;
+  if (name.startsWith('tick') && !opt.ticks) return;
+  ctx.resume();
+  const b = bufs[name];
+  if (!b) return;
+  const src = ctx.createBufferSource();
+  src.buffer = b; src.playbackRate.value = rate;
+  src.connect(ctx.destination); src.start();
+}
+
+// 鼓起的按钮：按下凹进去 + "咔"，松开弹回 + 轻一声；滑出去再松开不响
+document.querySelectorAll('.press').forEach(el => {
+  let down = false;
+  el.addEventListener('pointerdown', () => { down = true; el.classList.add('pressed'); play('key-c-down'); });
+  const release = sound => {
+    if (!down) return;
+    down = false;
+    el.classList.remove('pressed');
+    if (sound) play('key-c-up');
+  };
+  el.addEventListener('pointerup', () => release(true));
+  el.addEventListener('pointerleave', () => release(false));
+});
+// 缩略图本来就是凹的，按下时不要变成"鼓起"
+document.querySelectorAll('.th.press').forEach(el => el.addEventListener('pointerdown', () => el.classList.remove('pressed')));
+
+document.querySelectorAll('.dock').forEach(d => {
+  const items = d.querySelectorAll('div');
+  items.forEach(el => {
+    el.addEventListener('pointerdown', () => { if (el.classList.contains('on')) return; el.classList.add('pressed'); play('key-c-down'); });
+    el.addEventListener('pointerleave', () => { if (!el.classList.contains('on')) el.classList.remove('pressed'); });
+    el.addEventListener('click', () => {
+      if (el.classList.contains('on')) return;
+      items.forEach(x => { x.classList.remove('on', 'pressed'); x.classList.add('raised'); });
+      el.classList.remove('raised'); el.classList.add('on', 'pressed'); play('key-c-up');
+    });
+  });
+});
+
+// 开关
+document.querySelectorAll('.tg').forEach(el => el.addEventListener('click', () => {
+  el.classList.toggle('on');
+  const on = el.classList.contains('on');
+  if (el.dataset.k === 'keys') opt.keys = on;
+  if (el.dataset.k === 'ticks') opt.ticks = on;
+  play(on ? 'key-c-down' : 'key-c-up');
+}));
+
+// 分段选择
+document.querySelectorAll('.seg').forEach(s => s.querySelectorAll('div').forEach(el => el.addEventListener('click', () => {
+  if (el.classList.contains('on')) return;
+  s.querySelectorAll('div').forEach(x => x.classList.remove('on'));
+  el.classList.add('on');
+  play('key-c-down');
+  const pad = s.parentElement.querySelectorAll('.pad, .clicks');
+  const screen = s.parentElement.querySelector('.screen');
+  const direct = el.textContent === '直接点';
+  pad.forEach(p => p.style.display = direct ? 'none' : '');
+  screen.style.height = direct ? '300px' : '';
+})));
+
+// 触控板右边的滚动条：上下拖一格响一下
+document.querySelectorAll('.strip').forEach(st => {
+  let last = null;
+  const set = e => {
+    const r = st.getBoundingClientRect();
+    const step = Math.round((e.clientY - r.top) / 14);
+    if (step !== last) { if (last !== null) play('tick-fine'); last = step; }
+  };
+  st.style.touchAction = 'none'; st.style.cursor = 'ns-resize';
+  st.addEventListener('pointerdown', e => { st.setPointerCapture(e.pointerId); last = null; set(e); });
+  st.addEventListener('pointermove', e => { if (st.hasPointerCapture(e.pointerId)) set(e); });
+});
+</script>
+</body>
+</html>

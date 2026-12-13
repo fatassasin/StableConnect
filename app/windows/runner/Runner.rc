@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "io.github.fatassasin" "\0"
-            VALUE "FileDescription", "stableconnect" "\0"
+            VALUE "FileDescription", "Reach" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "stableconnect" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 io.github.fatassasin. All rights reserved." "\0"
             VALUE "OriginalFilename", "stableconnect.exe" "\0"
-            VALUE "ProductName", "stableconnect" "\0"
+            VALUE "ProductName", "Reach" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

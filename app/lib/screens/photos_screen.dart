@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:gal/gal.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +9,10 @@ import 'package:path_provider/path_provider.dart';
 import 'package:video_player/video_player.dart';
 
 import '../api.dart';
+import '../ui/mascot.dart';
+import '../ui/neu.dart';
+import '../ui/reach_icons.dart';
+import '../ui/toast.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 手机 ↔ 电脑传照片和视频
@@ -96,11 +101,25 @@ Future<String?> sendPhotosToPc(BuildContext context, RemoteApi api, {ImagePicker
   // 系统的照片选择器：不用给 App 读整个相册的权限，选了哪些才给哪些
   final picked = await (picker ?? ImagePicker()).pickMultipleMedia(requestFullMetadata: false);
   if (picked.isEmpty || !context.mounted) return null;
-
   final stamp = _stamp(DateTime.now());
-  final files = [
+  return _uploadToPc(context, api, [
     for (var i = 0; i < picked.length; i++) (File(picked[i].path), uploadName(picked[i].name, stamp, i, picked.length)),
-  ];
+  ]);
+}
+
+/// 从"文件"App 选任意文件传到电脑。返回给用户看的结果（null = 没选）
+Future<String?> sendFilesToPc(BuildContext context, RemoteApi api) async {
+  final List<XFile> picked;
+  try {
+    picked = await openFiles();
+  } catch (e) {
+    return '打不开文件选择：$e';
+  }
+  if (picked.isEmpty || !context.mounted) return null;
+  return _uploadToPc(context, api, [for (final f in picked) (File(f.path), f.name)]);
+}
+
+Future<String?> _uploadToPc(BuildContext context, RemoteApi api, List<(File, String)> files) async {
   final sizes = [for (final f in files) await f.$1.length()];
   final total = sizes.fold(0, (a, b) => a + b);
   if (!context.mounted) return null;
@@ -262,10 +281,14 @@ class ReceiveScreen extends StatefulWidget {
     this.autoSave,
     this.thumbnail,
     this.refreshEvery = const Duration(seconds: 5),
+    this.embedded = false,
   });
 
   final RemoteApi api;
   final PhoneSaver saver;
+
+  /// 放在主界面的"照片"页里（外面已经有背景和底部按钮）；false = 单独一页
+  final bool embedded;
 
   /// "自动存进相册"开关（主页管着它；null = 不显示开关）
   final ValueNotifier<bool>? autoSave;
@@ -352,8 +375,11 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
         : done.isEmpty
         ? problem
         : '存好了 ${done.length} 个（$where），剩下的没收：$problem';
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(text), backgroundColor: problem != null ? Theme.of(context).colorScheme.error : null),
+    ReachToast.show(
+      context,
+      text,
+      subtitle: problem == null ? '来自电脑 · 刚刚' : null,
+      kind: problem == null ? ToastKind.success : ToastKind.error,
     );
     return done;
   }
@@ -363,7 +389,7 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
       await widget.api.removeFromOutbox(f);
       if (mounted) setState(() => _files = [...?_files?.where((x) => x != f)]);
     } on ApiException catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      if (mounted) ReachToast.show(context, e.message, kind: ToastKind.error);
     }
   }
 
@@ -387,77 +413,228 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
     );
   }
 
+  Future<void> _send(Future<String?> Function() pick) async {
+    final result = await pick();
+    if (result == null || !mounted) return;
+    final ok = result.startsWith('已传');
+    ReachToast.show(context, result, kind: ok ? ToastKind.success : ToastKind.error);
+  }
+
   @override
   Widget build(BuildContext context) {
     final files = _files;
     final autoSave = widget.autoSave;
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('从电脑收'),
-        actions: [IconButton(tooltip: '刷新', icon: const Icon(Icons.refresh), onPressed: _load)],
-      ),
-      body: Column(
+    final size = formatSize(files?.fold<int>(0, (a, f) => a + f.size) ?? 0);
+    final body = RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(22, 12, 22, 24),
         children: [
-          if (autoSave != null)
-            ValueListenableBuilder(
-              valueListenable: autoSave,
-              builder: (context, on, _) => SwitchListTile(
-                key: const ValueKey('auto-save'),
-                title: const Text('电脑发来的照片视频自动存进相册'),
-                subtitle: const Text('App 开着就会自动存（在后台或关掉时存不了，下次打开再存）'),
-                value: on,
-                onChanged: (v) => autoSave.value = v,
-              ),
-            ),
-          Expanded(
-            child: _error != null && files == null
-                ? _Message(icon: Icons.cloud_off, text: _error!, action: ('重试', _load))
-                : files == null
-                ? const Center(child: CircularProgressIndicator())
-                : files.isEmpty
-                ? const _Message(
-                    icon: Icons.photo_library_outlined,
-                    text:
-                        '电脑上还没有要发给手机的文件。\n\n'
-                        '在电脑上点托盘里的 StableConnect 图标打开界面编辑器，点左上角 ≡，'
-                        '把照片、视频拖进去（或点“选择文件”）。',
-                  )
-                : RefreshIndicator(
-                    onRefresh: _load,
-                    child: GridView.builder(
-                      padding: const EdgeInsets.all(2),
-                      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                        maxCrossAxisExtent: 140,
-                        mainAxisSpacing: 2,
-                        crossAxisSpacing: 2,
-                      ),
-                      itemCount: files.length,
-                      itemBuilder: (context, i) => _Tile(
-                        key: ValueKey('remote-${files[i].name}'),
-                        file: files[i],
-                        image: _thumb(files[i], 300),
-                        onTap: () => _openPreview(i),
-                      ),
-                    ),
-                  ),
-          ),
-        ],
-      ),
-      bottomNavigationBar: files == null || files.isEmpty
-          ? null
-          : SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                child: FilledButton.icon(
-                  key: const ValueKey('receive-all'),
-                  icon: const Icon(Icons.download),
-                  label: Text('全部存到手机（${files.length} 个，${formatSize(files.fold(0, (a, f) => a + f.size))}）'),
-                  onPressed: () => _receive(files),
+          Row(
+            children: [
+              const Expanded(child: Text('照片', style: Neu.title)),
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _load,
+                child: const Padding(
+                  padding: EdgeInsets.all(8),
+                  child: ReachIcon('refresh', size: 20, color: Neu.sub),
                 ),
               ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text('传到电脑', style: Neu.label),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _SendTile(
+                  key: const ValueKey('send-photos'),
+                  icon: 'photoup',
+                  title: '从相册选',
+                  subtitle: '照片 · 视频',
+                  onTap: () => _send(() => sendPhotosToPc(context, widget.api)),
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: _SendTile(
+                  key: const ValueKey('send-files'),
+                  icon: 'file',
+                  title: '从文件选',
+                  subtitle: '任何文件',
+                  onTap: () => _send(() => sendFilesToPc(context, widget.api)),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
+          Row(
+            children: [
+              Expanded(
+                child: Text(files == null || files.isEmpty ? '电脑发来的' : '电脑发来的 · ${files.length} 个', style: Neu.label),
+              ),
+              if (autoSave != null) ...[
+                const Text('自动存相册', style: Neu.label),
+                const SizedBox(width: 10),
+                ValueListenableBuilder(
+                  valueListenable: autoSave,
+                  builder: (context, on, _) =>
+                      NeuToggle(key: const ValueKey('auto-save'), value: on, onChanged: (v) => autoSave.value = v),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (_error != null && files == null)
+            _Message(icon: Icons.cloud_off_rounded, text: _error!, action: ('重试', _load))
+          else if (files == null)
+            const Padding(
+              padding: EdgeInsets.all(40),
+              child: Center(child: CircularProgressIndicator(strokeWidth: 2, color: Neu.sub)),
+            )
+          else if (files.isEmpty)
+            const _EmptyFrame()
+          else ...[
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              padding: EdgeInsets.zero,
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 130,
+                mainAxisSpacing: 12,
+                crossAxisSpacing: 12,
+              ),
+              itemCount: files.length,
+              itemBuilder: (context, i) => _Tile(
+                key: ValueKey('remote-${files[i].name}'),
+                file: files[i],
+                image: _thumb(files[i], 300),
+                onTap: () => _openPreview(i),
+              ),
             ),
+            const SizedBox(height: 20),
+            NeuButton(
+              key: const ValueKey('receive-all'),
+              onTap: () => _receive(files),
+              height: 54,
+              radius: 27,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const ReachIcon('down', size: 20, color: Colors.white),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      '全部存到手机（${files.length} 个，$size）',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
     );
+    if (widget.embedded) return body;
+    return NeuPage(child: SafeArea(child: body));
   }
+}
+
+/// "从相册选""从文件选"
+class _SendTile extends StatelessWidget {
+  const _SendTile({super.key, required this.icon, required this.title, required this.subtitle, required this.onTap});
+
+  final String icon, title, subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => NeuButton(
+    onTap: onTap,
+    height: 104,
+    padding: const EdgeInsets.fromLTRB(16, 16, 12, 14),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ReachIcon(icon, size: 24, color: Colors.white),
+        const Spacer(),
+        Text(
+          title,
+          style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: Colors.white),
+        ),
+        const SizedBox(height: 2),
+        Text(subtitle, style: const TextStyle(fontSize: 11.5, color: Neu.sub)),
+      ],
+    ),
+  );
+}
+
+/// 电脑还没发来照片：空相框（开着吉祥物时，吉祥物扒在相框上沿往外看）
+class _EmptyFrame extends StatelessWidget {
+  const _EmptyFrame();
+
+  @override
+  Widget build(BuildContext context) => NeuBox(
+    style: NeuStyle.inset,
+    radius: 24,
+    padding: const EdgeInsets.fromLTRB(24, 36, 24, 36),
+    child: Column(
+      children: [
+        ValueListenableBuilder(
+          valueListenable: Mascot.enabled,
+          builder: (context, on, _) => on
+              ? const Mascot(MascotPose.photo, width: 150, height: 146, line: Neu.insetColor)
+              : const SizedBox(width: 110, height: 72, child: CustomPaint(painter: _FramePainter())),
+        ),
+        const SizedBox(height: 18),
+        const Text(
+          '电脑还没发来照片',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Colors.white),
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          '在电脑上点托盘里的图标打开界面编辑器，点左上角 ≡，把照片、视频拖进去，就会显示在这里',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 12, color: Neu.sub, height: 1.5),
+        ),
+      ],
+    ),
+  );
+}
+
+/// 空相框：圆角框 + 山 + 太阳（和吉祥物那张图里的相框一样）
+class _FramePainter extends CustomPainter {
+  const _FramePainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final k = size.width / 356;
+    canvas.scale(k);
+    final p = Paint()
+      ..color = const Color(0xFF9B9CA4)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 5 / k * 0.45
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawRRect(RRect.fromLTRBR(0, 0, 356, 232, const Radius.circular(18)), p);
+    canvas.drawPath(
+      Path()
+        ..moveTo(60, 196)
+        ..lineTo(128, 128)
+        ..lineTo(184, 184)
+        ..lineTo(220, 150)
+        ..lineTo(284, 196),
+      p,
+    );
+    canvas.drawCircle(const Offset(246, 76), 18, p);
+  }
+
+  @override
+  bool shouldRepaint(_FramePainter old) => false;
 }
 
 String _when(DateTime t) {
@@ -505,29 +682,32 @@ class _Tile extends StatelessWidget {
     return Semantics(
       button: true,
       label: file.name,
-      child: InkWell(
+      child: GestureDetector(
         onTap: onTap,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (image case final img?)
-              Image(
-                image: img,
-                fit: BoxFit.cover,
-                gaplessPlayback: true,
-                errorBuilder: (_, _, _) => fallback,
-                frameBuilder: (_, child, frame, sync) =>
-                    frame == null && !sync ? Container(color: scheme.surfaceContainerHighest) : child,
-              )
-            else
-              fallback,
-            if (file.isVideo)
-              const Positioned(
-                right: 4,
-                bottom: 4,
-                child: Icon(Icons.play_circle_fill, color: Colors.white, shadows: [Shadow(blurRadius: 4)]),
-              ),
-          ],
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(14),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (image case final img?)
+                Image(
+                  image: img,
+                  fit: BoxFit.cover,
+                  gaplessPlayback: true,
+                  errorBuilder: (_, _, _) => fallback,
+                  frameBuilder: (_, child, frame, sync) =>
+                      frame == null && !sync ? Container(color: scheme.surfaceContainerHighest) : child,
+                )
+              else
+                fallback,
+              if (file.isVideo)
+                const Positioned(
+                  right: 4,
+                  bottom: 4,
+                  child: Icon(Icons.play_circle_fill, color: Colors.white, shadows: [Shadow(blurRadius: 4)]),
+                ),
+            ],
+          ),
         ),
       ),
     );

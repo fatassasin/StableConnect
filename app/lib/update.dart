@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'ui/neu.dart';
+
 /// 这个 App 是第几版：GitHub 打包时填进来（--dart-define=SC_BUILD=第几次打包）。
 /// 0 = 自己电脑上编译的开发版（界面编辑器也是），不提示更新。
 const int appBuild = int.fromEnvironment('SC_BUILD');
@@ -50,41 +52,53 @@ class UpdateBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final mb = info.size > 0 ? '，${(info.size / 1024 / 1024).toStringAsFixed(1)} MB' : '';
-    return Card(
-      color: theme.colorScheme.primaryContainer,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(Icons.system_update, color: theme.colorScheme.onPrimaryContainer),
-                const SizedBox(width: 8),
-                Expanded(child: Text('有新版本：第 ${info.build} 版（现在是第 $appBuild 版$mb）', style: theme.textTheme.titleSmall)),
-              ],
-            ),
-            if (info.title.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(info.title, maxLines: 3, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall),
-              ),
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text('点"更新"会打开 AltStore 自动安装（要连着家里的 Wi-Fi）', style: theme.textTheme.bodySmall),
-            ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                TextButton(onPressed: onLater, child: const Text('以后再说')),
-                const SizedBox(width: 4),
-                FilledButton(onPressed: onUpdate, child: const Text('更新')),
-              ],
-            ),
-          ],
+    Widget button(String text, VoidCallback onTap, {Key? key}) => NeuButton(
+      key: key,
+      onTap: onTap,
+      height: 40,
+      radius: 20,
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      child: Center(
+        widthFactor: 1,
+        child: Text(
+          text,
+          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Colors.white),
         ),
+      ),
+    );
+    return NeuBox(
+      radius: 22,
+      padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '有新版本：第 ${info.build} 版',
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white),
+          ),
+          const SizedBox(height: 3),
+          Text('现在是第 $appBuild 版$mb', style: const TextStyle(fontSize: 12, color: Neu.sub)),
+          if (info.title.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                info.title,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12.5, color: Neu.text),
+              ),
+            ),
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text('点"更新"会打开 AltStore 自动安装（要连着家里的 Wi-Fi）', style: TextStyle(fontSize: 12, color: Neu.sub)),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [button('以后再说', onLater), const SizedBox(width: 12), button('更新', onUpdate)],
+          ),
+        ],
       ),
     );
   }

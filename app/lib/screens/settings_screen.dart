@@ -4,14 +4,34 @@ import 'package:material_ui/material_ui.dart';
 import '../api.dart';
 import '../photo_sync.dart';
 import '../settings.dart';
+import '../ui/mascot.dart';
+import '../ui/neu.dart';
+import '../ui/reach_icons.dart';
+import '../ui/sfx.dart';
 import '../update.dart';
 
-/// 连接设置页：填电脑的 Tailscale 地址、端口和令牌，可以先测试再保存。
+/// 设置页：连接到电脑（地址、端口、令牌，可以先测试再保存）、外观（吉祥物）、
+/// 声音和震动、照片、其他。
+/// 第一次打开 App 时单独弹出来（只有连接那一块），平时是底部"设置"那一页
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, required this.initial, this.firstRun = false});
+  const SettingsScreen({
+    super.key,
+    required this.initial,
+    this.firstRun = false,
+    this.onSaved,
+    this.connectedHost,
+    this.onEditLayout,
+  });
 
   final ConnectionSettings initial;
   final bool firstRun;
+
+  /// 放在底部"设置"页里：保存后调用它（null = 单独一页，保存后关掉这一页）
+  final ValueChanged<ConnectionSettings>? onSaved;
+
+  /// 现在连着的电脑名（标题旁边显示"XX 已连接"）
+  final String? connectedHost;
+  final VoidCallback? onEditLayout;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -26,6 +46,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _showToken = false;
   String? _result;
   bool _resultOk = false;
+
+  /// 连接那一块展开着（第一次、还没填好、或者点了标题）
+  late bool _open = widget.firstRun || !widget.initial.isComplete;
 
   @override
   void dispose() {
@@ -49,16 +72,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
     try {
       final s = await _current.toApi().status();
-      setState(() {
-        _resultOk = true;
-        _result = '连接成功：${s.host}';
-      });
+      if (mounted) {
+        setState(() {
+          _resultOk = true;
+          _result = '连接成功：${s.host}';
+        });
+      }
       return true;
     } on ApiException catch (e) {
-      setState(() {
-        _resultOk = false;
-        _result = e.message;
-      });
+      if (mounted) {
+        setState(() {
+          _resultOk = false;
+          _result = e.message;
+        });
+      }
       return false;
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -68,102 +95,258 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _save() async {
     if (!await _test()) return;
     await SettingsStore.save(_current);
-    if (mounted) Navigator.of(context).pop(_current);
+    if (!mounted) return;
+    if (widget.onSaved case final cb?) {
+      cb(_current);
+    } else {
+      Navigator.of(context).pop(_current);
+    }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      appBar: AppBar(title: Text(widget.firstRun ? '连接到电脑' : '连接设置'), automaticallyImplyLeading: !widget.firstRun),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            Text('在电脑上打开遥控器，它会显示手机访问地址；令牌在电脑的 data\\config.json 里。', style: TextStyle(color: scheme.onSurfaceVariant)),
-            const SizedBox(height: 20),
-            TextFormField(
-              controller: _host,
-              decoration: const InputDecoration(
-                labelText: '电脑地址（Tailscale IP）',
-                hintText: '100.x.x.x',
-                border: OutlineInputBorder(),
+  Widget _field(
+    TextEditingController c,
+    String label, {
+    String? hint,
+    Widget? suffix,
+    bool obscure = false,
+    TextInputType? keyboard,
+    List<TextInputFormatter>? formatters,
+    String? Function(String?)? validator,
+  }) => NeuBox(
+    style: NeuStyle.inset,
+    radius: 16,
+    padding: const EdgeInsets.fromLTRB(16, 2, 6, 2),
+    child: TextFormField(
+      controller: c,
+      obscureText: obscure,
+      autocorrect: false,
+      enableSuggestions: !obscure,
+      keyboardType: keyboard,
+      inputFormatters: formatters,
+      validator: validator,
+      style: const TextStyle(fontSize: 15, color: Colors.white),
+      cursorColor: Colors.white,
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: hint,
+        labelStyle: const TextStyle(color: Neu.sub),
+        floatingLabelStyle: const TextStyle(color: Neu.sub),
+        hintStyle: const TextStyle(color: Neu.faint),
+        border: InputBorder.none,
+        errorStyle: const TextStyle(color: Neu.red),
+        suffixIcon: suffix,
+      ),
+    ),
+  );
+
+  Widget _connection() {
+    final host = widget.connectedHost;
+    return NeuBox(
+      radius: 24,
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.firstRun ? null : () => setState(() => _open = !_open),
+            child: Row(
+              children: [
+                const Text(
+                  '连接到电脑',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: host == null
+                      ? const SizedBox()
+                      : Align(
+                          alignment: Alignment.centerRight,
+                          child: NeuPill(text: '$host 已连接'),
+                        ),
+                ),
+                if (!widget.firstRun) ...[
+                  const SizedBox(width: 6),
+                  AnimatedRotation(
+                    turns: _open ? 0.25 : 0,
+                    duration: const Duration(milliseconds: 160),
+                    child: const ReachIcon('chev', size: 18, color: Neu.sub),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (_open) ...[
+            if (widget.firstRun) ...[
+              const SizedBox(height: 10),
+              const Text(
+                '在电脑上打开遥控器，它会显示手机访问地址；令牌在电脑的 data\\config.json 里。',
+                style: TextStyle(fontSize: 12.5, color: Neu.sub, height: 1.5),
               ),
-              keyboardType: TextInputType.url,
-              autocorrect: false,
+            ],
+            const SizedBox(height: 14),
+            _field(
+              _host,
+              '电脑地址（Tailscale IP）',
+              hint: '100.x.x.x',
+              keyboard: TextInputType.url,
               validator: (v) => (v == null || v.trim().isEmpty) ? '请填写电脑地址' : null,
             ),
-            const SizedBox(height: 14),
-            TextFormField(
-              controller: _port,
-              decoration: const InputDecoration(labelText: '端口', border: OutlineInputBorder()),
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            const SizedBox(height: 12),
+            _field(
+              _port,
+              '端口',
+              keyboard: TextInputType.number,
+              formatters: [FilteringTextInputFormatter.digitsOnly],
               validator: (v) {
                 final p = int.tryParse(v?.trim() ?? '');
                 return (p == null || p < 1 || p > 65535) ? '端口应为 1~65535' : null;
               },
             ),
-            const SizedBox(height: 14),
-            TextFormField(
-              controller: _token,
-              obscureText: !_showToken,
-              autocorrect: false,
-              enableSuggestions: false,
-              decoration: InputDecoration(
-                labelText: '令牌',
-                hintText: 'xxxx-xxxx-xxxx-xxxx',
-                border: const OutlineInputBorder(),
-                suffixIcon: IconButton(
-                  icon: Icon(_showToken ? Icons.visibility_off : Icons.visibility),
-                  onPressed: () => setState(() => _showToken = !_showToken),
-                ),
+            const SizedBox(height: 12),
+            _field(
+              _token,
+              '令牌',
+              hint: 'xxxx-xxxx-xxxx-xxxx',
+              obscure: !_showToken,
+              suffix: IconButton(
+                icon: Icon(_showToken ? Icons.visibility_off_rounded : Icons.visibility_rounded, color: Neu.sub),
+                onPressed: () => setState(() => _showToken = !_showToken),
               ),
               validator: (v) => (v == null || v.trim().isEmpty) ? '请填写令牌' : null,
             ),
-            const SizedBox(height: 20),
             if (_result != null)
               Padding(
-                padding: const EdgeInsets.only(bottom: 16),
+                padding: const EdgeInsets.only(top: 14),
                 child: Row(
                   children: [
-                    Icon(_resultOk ? Icons.check_circle : Icons.error, color: _resultOk ? Colors.green : scheme.error),
+                    Icon(
+                      _resultOk ? Icons.check_circle_rounded : Icons.error_rounded,
+                      size: 18,
+                      color: _resultOk ? Neu.green : Neu.red,
+                    ),
                     const SizedBox(width: 8),
-                    Expanded(child: Text(_result!)),
+                    Expanded(
+                      child: Text(_result!, style: const TextStyle(fontSize: 13, color: Neu.text)),
+                    ),
                   ],
                 ),
               ),
+            const SizedBox(height: 16),
             Row(
               children: [
                 Expanded(
-                  child: OutlinedButton(onPressed: _busy ? null : _test, child: const Text('测试连接')),
+                  child: NeuButton(
+                    key: const ValueKey('settings-test'),
+                    onTap: _busy ? null : _test,
+                    height: 48,
+                    radius: 24,
+                    child: const Center(
+                      child: Text(
+                        '测试连接',
+                        style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: Colors.white),
+                      ),
+                    ),
+                  ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 14),
                 Expanded(
-                  child: FilledButton(
-                    onPressed: _busy ? null : _save,
-                    child: _busy
-                        ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Text('保存'),
+                  child: NeuButton(
+                    key: const ValueKey('settings-save'),
+                    onTap: _busy ? null : _save,
+                    height: 48,
+                    radius: 24,
+                    child: Center(
+                      child: _busy
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            )
+                          : const Text(
+                              '保存',
+                              style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: Colors.white),
+                            ),
+                    ),
                   ),
                 ),
               ],
             ),
-            if (PhotoSync.supported && !widget.firstRun) ...[
-              const SizedBox(height: 24),
-              Text('照片', style: Theme.of(context).textTheme.titleMedium),
-              const PhotoSyncTile(),
-            ],
-            const SizedBox(height: 24),
-            Text(
-              appBuild > 0 ? 'App 版本：第 $appBuild 版' : 'App 版本：电脑上编译的开发版',
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
           ],
-        ),
+        ],
       ),
     );
+  }
+
+  Widget _heading(String text) => Padding(
+    padding: const EdgeInsets.fromLTRB(4, 24, 0, 10),
+    child: Text(text, style: Neu.label),
+  );
+
+  Widget _toggle(String title, String? subtitle, bool value, ValueChanged<bool> onChanged, {Key? key}) => NeuRow(
+    title: title,
+    subtitle: subtitle,
+    trailing: NeuToggle(key: key, value: value, onChanged: onChanged),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final list = Form(
+      key: _formKey,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(22, 12, 22, 28),
+        children: [
+          Text(widget.firstRun ? '连接到电脑' : '设置', style: Neu.title),
+          const SizedBox(height: 18),
+          _connection(),
+          if (!widget.firstRun) ...[
+            _heading('外观'),
+            NeuGroup(
+              children: [
+                ValueListenableBuilder(
+                  valueListenable: Mascot.enabled,
+                  builder: (context, on, _) =>
+                      _toggle('吉祥物', '打开 App、提示、空白页和连不上时出现', on, Mascot.set, key: const ValueKey('mascot-toggle')),
+                ),
+              ],
+            ),
+            _heading('声音和震动'),
+            NeuGroup(
+              children: [
+                _toggle('按键声音', '按按钮时"咔嗒"一声', Sfx.keys.value, (v) => setState(() => Sfx.keys.set(v))),
+                _toggle('滑条刻度声音', '拖动时一格一响', Sfx.ticks.value, (v) => setState(() => Sfx.ticks.set(v))),
+                _toggle('震动', null, Sfx.haptics.value, (v) => setState(() => Sfx.haptics.set(v))),
+              ],
+            ),
+            if (PhotoSync.supported) ...[
+              _heading('照片'),
+              const NeuGroup(children: [PhotoSyncTile()]),
+            ],
+            _heading('其他'),
+            NeuGroup(
+              children: [
+                if (widget.onEditLayout case final edit?)
+                  NeuRow(
+                    title: '编辑主页',
+                    subtitle: '按钮的顺序、名字、图标（也可以在主页长按任意按钮）',
+                    trailing: const ReachIcon('chev', size: 18, color: Neu.sub),
+                    onTap: edit,
+                  ),
+                NeuRow(
+                  title: 'App 版本',
+                  trailing: Text(
+                    appBuild > 0 ? '第 $appBuild 版' : '开发版',
+                    style: const TextStyle(fontSize: 13, color: Neu.sub),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+    if (widget.onSaved != null) return list;
+    // 单独一页（第一次打开 App）
+    return NeuPage(child: SafeArea(child: list));
   }
 }

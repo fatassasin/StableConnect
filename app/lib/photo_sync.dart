@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import 'api.dart';
+import 'ui/neu.dart';
 import 'settings.dart';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -173,15 +174,20 @@ class _PhotoSyncTileState extends State<PhotoSyncTile> {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      SwitchListTile(
-        key: const ValueKey('photo-sync'),
-        contentPadding: EdgeInsets.zero,
-        title: const Text('新拍的照片自动传到电脑（测试）'),
-        subtitle: const Text('每次打开 Reach 时，把上次以后新拍的照片、视频传到电脑。从打开开关这一刻算起，以前的不传'),
-        value: _on ?? false,
-        onChanged: _on == null ? null : _set,
+      NeuRow(
+        title: '新拍的照片自动传到电脑',
+        subtitle: '测试功能。每次打开 Reach 时，把上次以后新拍的照片、视频传到电脑（从打开开关这一刻算起）',
+        trailing: NeuToggle(
+          key: const ValueKey('photo-sync'),
+          value: _on ?? false,
+          onChanged: _on == null ? null : _set,
+        ),
       ),
-      if (_note != null) Text(_note!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+      if (_note != null)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Text(_note!, style: const TextStyle(fontSize: 12, color: Neu.red)),
+        ),
     ],
   );
 }

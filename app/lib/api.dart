@@ -81,6 +81,27 @@ class RemoteApi {
   /// name: up / down / mute / playpause / next / prev
   Future<String> key(String name, {int times = 1}) => _postAction(['key', name], {'times': '$times'});
 
+  /// 电脑主音量（0~100）和是否静音
+  Future<({int level, bool muted})> volume() async {
+    final res = await _send(
+      () => _client.get(_uri(['volume']), headers: _headers),
+      timeout: const Duration(seconds: 6),
+    );
+    return _volume(_decode(res));
+  }
+
+  /// 设电脑主音量（调大会顺便取消静音），返回设好后的样子
+  Future<({int level, bool muted})> setVolume(int level) async {
+    final res = await _send(
+      () => _client.put(_uri(['volume'], {'level': '${level.clamp(0, 100)}'}), headers: _headers),
+      timeout: const Duration(seconds: 6),
+    );
+    return _volume(_decode(res));
+  }
+
+  static ({int level, bool muted}) _volume(dynamic j) =>
+      (level: ((j['level'] as num?) ?? 0).round(), muted: j['muted'] == true);
+
   Future<String> getClipboard() async {
     final res = await _send(() => _client.get(_uri(['clipboard']), headers: _headers));
     return utf8.decode(res.bodyBytes);

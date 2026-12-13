@@ -1,5 +1,6 @@
 ﻿using System.ComponentModel;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using StableConnect.Remote;
@@ -154,7 +155,7 @@ app.MapGet("/dl/{key}/{file}", async (HttpContext ctx, string key, string file) 
         return Results.NotFound();
     }
     Log($"{from} 下载安装包 {ipa.Name}（{ipa.Length / 1024 / 1024.0:F1} MB）");
-    return Results.File(ipa.FullName, "application/octet-stream", "StableConnect.ipa", enableRangeProcessing: true);
+    return Results.File(ipa.FullName, "application/octet-stream", "Reach.ipa", enableRangeProcessing: true);
 });
 
 var api = app.MapGroup("/api");
@@ -184,6 +185,33 @@ api.MapPost("/key/{name}", (string name, int? times) =>
         return Results.BadRequest(new { error = $"不支持的按键：{name}" });
     PcActions.PressKey(vk, Math.Clamp(times ?? 1, 1, 50));
     return Ok("好");
+});
+
+// 主音量：GET 读 {level:0~100, muted}；PUT /api/volume?level=40（&muted=1/0）设好后返回同样的东西
+api.MapGet("/volume", () =>
+{
+    try
+    {
+        var (level, muted) = SystemVolume.Get();
+        return Results.Ok(new { level, muted });
+    }
+    catch (Exception e) when (e is InvalidOperationException or COMException)
+    {
+        return Results.Conflict(new { error = e is InvalidOperationException ? e.Message : "读不到电脑音量" });
+    }
+});
+
+api.MapPut("/volume", (int? level, int? muted) =>
+{
+    try
+    {
+        var (l, m) = SystemVolume.Set(level, muted is null ? null : muted != 0);
+        return Results.Ok(new { level = l, muted = m });
+    }
+    catch (Exception e) when (e is InvalidOperationException or COMException)
+    {
+        return Results.Conflict(new { error = e is InvalidOperationException ? e.Message : "改不了电脑音量" });
+    }
 });
 
 // 读剪贴板：直接返回纯文本，快捷指令拿到后可以直接"拷贝至剪贴板"
@@ -337,7 +365,7 @@ api.MapGet("/ipa", () =>
     if (ipa == null)
         return Results.NotFound(new { error = "电脑上还没有安装包，请先运行 tools\\ios-build.ps1 下载" });
     Log($"下载安装包 {ipa.Name}（{ipa.Length / 1024 / 1024.0:F1} MB，{ipa.LastWriteTime:MM-dd HH:mm}）");
-    return Results.File(ipa.FullName, "application/octet-stream", "StableConnect.ipa");
+    return Results.File(ipa.FullName, "application/octet-stream", "Reach.ipa");
 });
 
 // 实时看屏幕（WebRTC）。请求体 {"sdp": "..."}（手机生成的 offer），返回 {"type":"answer","sdp":"..."}
@@ -389,7 +417,7 @@ api.MapPost("/stream/stop", (int? now) => { ScreenStream.StopAll(now == 1); retu
 
 // ── 4. 启动 ─────────────────────────────────────────────────────────────
 Logger.Plain("");
-Logger.Plain("StableConnect 遥控器已启动（在任务栏右下角的图标里）");
+Logger.Plain("Reach 遥控器已启动（在任务栏右下角的图标里）");
 Logger.Plain($"  本机测试： http://127.0.0.1:{config.Port}");
 if (tailscaleIp != null)
     Logger.Plain($"  手机访问： http://{tailscaleIp}:{config.Port}");
@@ -423,7 +451,7 @@ catch (Exception e)
     // 最常见：端口被别的程序占了
     Log($"启动失败：{e.Message}");
     Tray.SetStatus("启动失败，详情见运行记录");
-    System.Windows.Forms.MessageBox.Show($"遥控器启动失败：{e.Message}\n\n详情见运行记录。", "StableConnect 遥控器");
+    System.Windows.Forms.MessageBox.Show($"遥控器启动失败：{e.Message}\n\n详情见运行记录。", "Reach 遥控器");
     CleanUp();
     Tray.Stop();
     return;

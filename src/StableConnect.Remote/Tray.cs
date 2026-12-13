@@ -33,7 +33,7 @@ static class Tray
             icon = new NotifyIcon
             {
                 Icon = LoadIcon(),
-                Text = "StableConnect 遥控器",
+                Text = "Reach 遥控器",
                 ContextMenuStrip = BuildMenu(),
                 Visible = true,
             };
@@ -60,7 +60,7 @@ static class Tray
     static ContextMenuStrip BuildMenu()
     {
         var menu = new ContextMenuStrip { ShowImageMargin = false };
-        var title = new ToolStripMenuItem("StableConnect 遥控器") { Enabled = false };
+        var title = new ToolStripMenuItem("Reach 遥控器") { Enabled = false };
         title.Font = new Font(title.Font, FontStyle.Bold);
         statusItem = new ToolStripMenuItem("正在启动……") { Enabled = false };
         autoStartItem = new ToolStripMenuItem("开机自动启动", null, (_, _) => ToggleAutoStart());
@@ -90,7 +90,7 @@ static class Tray
         }
         catch (Exception e)
         {
-            MessageBox.Show($"改不了开机启动设置：{e.Message}", "StableConnect 遥控器");
+            MessageBox.Show($"改不了开机启动设置：{e.Message}", "Reach 遥控器");
         }
     }
 
@@ -108,7 +108,7 @@ static class Tray
         if (statusItem != null) statusItem.Text = text;
         if (icon != null)
         {
-            var tip = $"StableConnect 遥控器\n{text}";
+            var tip = $"Reach 遥控器\n{text}";
             icon.Text = tip.Length > 127 ? tip[..127] : tip;
         }
     });
@@ -148,7 +148,7 @@ sealed class LogWindow : Form
 
     public LogWindow()
     {
-        Text = "StableConnect 遥控器 · 运行记录";
+        Text = "Reach 遥控器 · 运行记录";
         Width = 900;
         Height = 560;
         StartPosition = FormStartPosition.CenterScreen;
@@ -267,7 +267,7 @@ static class Editor
         if (exe == null)
         {
             MessageBox.Show("还没有打包界面编辑器。\n在项目文件夹运行 tools\\install-remote.ps1 会一起打包。",
-                "StableConnect 遥控器");
+                "Reach 遥控器");
             return;
         }
 
@@ -303,7 +303,7 @@ static class Editor
         }
         catch (Exception e)
         {
-            MessageBox.Show($"打不开界面编辑器：{e.Message}", "StableConnect 遥控器");
+            MessageBox.Show($"打不开界面编辑器：{e.Message}", "Reach 遥控器");
         }
     }
 

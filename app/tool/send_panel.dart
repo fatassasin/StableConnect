@@ -216,7 +216,7 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
             ),
             const SizedBox(height: 4),
             Text(
-              '放进来的照片、视频，手机开着 StableConnect 就会自动存进相册（也可以在手机主页点“从电脑收照片”挑着存）。'
+              '放进来的照片、视频，手机开着 Reach 就会自动存进相册（也可以在手机主页点“从电脑收照片”挑着存）。'
               '不会复制文件，电脑上的原文件不动。',
               style: text.bodySmall,
             ),

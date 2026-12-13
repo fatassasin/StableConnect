@@ -10,6 +10,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>StableConnect.Remote</AssemblyName>
+    <!-- 任务管理器、开机启动列表里显示的名字（程序文件名不改：开机启动和防火墙规则认它） -->
+    <AssemblyTitle>Reach 遥控器</AssemblyTitle>
+    <Product>Reach</Product>
     <RootNamespace>StableConnect.Remote</RootNamespace>
     <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>

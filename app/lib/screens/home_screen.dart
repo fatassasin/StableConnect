@@ -15,13 +15,21 @@ import '../live/live_settings_sheet.dart';
 import '../settings.dart';
 import '../share_bridge.dart';
 import '../update.dart';
+import '../ui/mascot.dart';
+import '../ui/neu.dart';
+import '../ui/reach_icons.dart';
+import '../ui/sfx.dart';
+import '../ui/toast.dart';
+import 'home_tab.dart';
 import 'live_screen.dart';
 import 'photos_screen.dart';
+import 'screen_tab.dart';
 import 'screenshot_screen.dart';
 import 'settings_screen.dart';
 
-/// 主界面：电脑状态 + 一组组按钮（电源、声音、剪贴板、打开程序……）。
-/// 有哪些按钮、怎么排由"主页布局"决定（见 layout/home_layout.dart），右上角可以编辑。
+/// 主界面：底部四个按钮切换 主页 / 画面 / 照片 / 设置。
+/// 主页上有哪些按钮由"主页布局"决定（见 layout/home_layout.dart），长按任意按钮可以编辑。
+/// 刚打开时是启动画面；连不上电脑时（设置页除外）显示"暂时连不上电脑"。
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -42,6 +50,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   DateTime _lastUpdateCheck = DateTime(2000);
   bool _resumeChecked = false;
 
+  /// 底部四个按钮：0 主页、1 画面、2 照片、3 设置
+  int _tab = 0;
+
+  /// 启动画面：第一次问到电脑状态（或超时）前显示
+  bool _splash = true;
+
   /// "电脑发来的照片视频自动存进相册"（存在手机上，默认开）
   final _autoSave = ValueNotifier<bool>(true);
   bool _autoBusy = false;
@@ -51,8 +65,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    Sfx.init();
+    Mascot.load();
     _init();
     _loadAutoSave();
+    // 电脑一直不回话：最多等 6 秒就收起启动画面
+    Timer(const Duration(seconds: 6), _endSplash);
+  }
+
+  void _endSplash() {
+    if (mounted && _splash) setState(() => _splash = false);
   }
 
   Future<void> _loadAutoSave() async {
@@ -98,6 +120,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   void _apply(ConnectionSettings s) {
     setState(() {
+      if (!s.isComplete) _splash = false;
       _settings = s;
       _api = s.isComplete ? s.toApi() : null;
       _status = null;
@@ -229,7 +252,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (!mounted || api != _api) return;
       if (count > 0) {
         _autoProblem = null;
-        _toast(problem == null ? '电脑发来的 $count 个已存进相册' : '存进相册 $count 个，剩下的没存：$problem', error: problem != null);
+        if (problem == null) {
+          ReachToast.show(context, '已保存 $count 个到相册', subtitle: '来自电脑 · 刚刚', kind: ToastKind.success);
+        } else {
+          _toast('存进相册 $count 个，剩下的没存：$problem', error: true);
+        }
       } else if (problem != null && problem != _autoProblem) {
         _autoProblem = problem;
         _toast('自动存相册没成功：$problem', error: true);
@@ -250,10 +277,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         setState(() {
           _status = s;
           _statusError = null;
+          _splash = false;
         });
       }
     } on ApiException catch (e) {
-      if (mounted && api == _api) setState(() => _statusError = e.message);
+      if (mounted && api == _api) {
+        setState(() {
+          _statusError = e.message;
+          _splash = false;
+        });
+      }
     }
   }
 
@@ -363,13 +396,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         return _openLive();
       case 'photo-up':
         final result = await sendPhotosToPc(context, api);
-        if (result != null && mounted) _toast(result, error: !result.startsWith('已传'));
+        if (result != null && mounted) {
+          final ok = result.startsWith('已传');
+          ReachToast.show(context, result, kind: ok ? ToastKind.success : ToastKind.error);
+        }
       case 'photo-down':
-        await Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => ReceiveScreen(api: api, autoSave: AppMode.onServerPc ? null : _autoSave),
-          ),
-        );
+        _select(2);
       case 'screenshot':
         await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ScreenshotScreen(api: api)));
     }
@@ -386,24 +418,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _openSettings() async {
-    final current = _settings ?? ConnectionSettings.defaults;
-    final saved = await Navigator.of(context)
-        .push<ConnectionSettings>(MaterialPageRoute(builder: (_) => SettingsScreen(initial: current)));
-    if (saved != null) _apply(saved);
+  void _select(int tab) {
+    if (tab != _tab) setState(() => _tab = tab);
   }
 
-  void _toast(String text, {bool error = false}) {
-    final messenger = ScaffoldMessenger.of(context);
-    messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(text),
-        backgroundColor: error ? Theme.of(context).colorScheme.error : null,
-        duration: const Duration(seconds: 2),
-      ),
-    );
-  }
+  void _toast(String text, {bool error = false}) =>
+      ReachToast.show(context, text, kind: error ? ToastKind.error : ToastKind.info);
 
   /// 执行一个操作：轻震动 → 调接口 → 弹出结果
   Future<void> _run(Future<String> Function(RemoteApi api) action, {bool quiet = false}) async {
@@ -463,193 +483,287 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// 播放卡片上的媒体键
+  Future<void> _mediaKey(String key) =>
+      _run((a) => a.key(key, times: key == 'up' || key == 'down' ? 2 : 1), quiet: true);
+
+  Widget _home(RemoteApi api) {
+    final sections = resolveLayout(_layout, _apps);
+    final items = <MosaicItem>[
+      for (final (title, buttons) in sections)
+        for (final b in buttons)
+          if (!soundActions.contains(b.def.id) && b.def.id != 'live') (button: b, section: title),
+    ];
+    final hasPlayer = sections.any((s) => s.$2.any((b) => soundActions.contains(b.def.id)));
+    final status = _status;
+    return RefreshIndicator(
+      onRefresh: () async {
+        await Future.wait([_refreshStatus(), _loadApps(), _loadLayout(), _checkUpdate(force: true)]);
+      },
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(22, 12, 22, 24),
+        children: [
+          Row(
+            children: [
+              const Text('Reach', style: Neu.title),
+              const SizedBox(width: 12),
+              Expanded(
+                child: status == null
+                    ? const SizedBox()
+                    : Align(alignment: Alignment.centerRight, child: NeuPill(text: status.host)),
+              ),
+            ],
+          ),
+          if (_update case final u? when u.isNewerThan(appBuild) && u.build != _laterBuild) ...[
+            const SizedBox(height: 16),
+            UpdateBanner(
+              info: u,
+              onUpdate: () => _installUpdate(u),
+              onLater: () => setState(() => _laterBuild = u.build),
+            ),
+          ],
+          ValueListenableBuilder(
+            valueListenable: Mascot.enabled,
+            builder: (_, on, _) => SizedBox(height: on ? PeekingMascot.overhang(78) + 10 : 20),
+          ),
+          SizedBox(
+            height: 196,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: PeekingMascot(
+                    child: LiveCard(api: api, preview: !AppMode.onServerPc, onTap: _openLive, onLongPress: _editLayout),
+                  ),
+                ),
+                if (hasPlayer) ...[
+                  const SizedBox(width: ActionMosaic.gap),
+                  Expanded(
+                    child: PlayerCard(api: api, onKey: _mediaKey, onLongPress: _editLayout),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: ActionMosaic.gap),
+          ActionMosaic(
+            items: items,
+            onTap: (b) => _perform(b.def),
+            onLongPress: _editLayout,
+            stripBuilder: (m) => OutboxStrip(api: api, item: m, onTap: () => _select(2), onLongPress: _editLayout),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final api = _api;
+    final tab = api == null ? 3 : _tab;
+    final Widget page;
+    if (_splash) {
+      page = const _Splash();
+    } else if (api != null && _statusError != null && tab != 3) {
+      page = _LostView(error: _statusError!, onRetry: _refreshStatus);
+    } else {
+      page = switch (tab) {
+        0 => _home(api!),
+        1 => ScreenTab(key: ValueKey(api), api: api, preview: !AppMode.onServerPc, onOpenLive: _openLive),
+        2 => ReceiveScreen(
+          key: ValueKey(api),
+          api: api!,
+          autoSave: AppMode.onServerPc ? null : _autoSave,
+          embedded: true,
+        ),
+        _ => SettingsScreen(
+          key: ValueKey(_settings),
+          initial: _settings ?? ConnectionSettings.defaults,
+          onSaved: _apply,
+          connectedHost: _statusError == null ? _status?.host : null,
+          onEditLayout: api == null ? null : _editLayout,
+        ),
+      };
+    }
+    ReachToast.bottomGap = _splash ? 40 : 96;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Reach'),
-        actions: [
-          if (api != null)
-            IconButton(icon: const Icon(Icons.dashboard_customize_outlined), onPressed: _editLayout, tooltip: '编辑主页'),
-          IconButton(icon: const Icon(Icons.settings), onPressed: _openSettings, tooltip: '连接设置'),
-        ],
-      ),
-      body: api == null
-          ? Center(
-              child: FilledButton(onPressed: _openSettings, child: const Text('设置连接')),
-            )
-          : RefreshIndicator(
-              onRefresh: () async {
-                await Future.wait([_refreshStatus(), _loadApps(), _loadLayout(), _checkUpdate(force: true)]);
-              },
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-                children: [
-                  if (_update case final u? when u.isNewerThan(appBuild) && u.build != _laterBuild) ...[
-                    UpdateBanner(
-                      info: u,
-                      onUpdate: () => _installUpdate(u),
-                      onLater: () => setState(() => _laterBuild = u.build),
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                  _LiveCard(status: _status, error: _statusError, onTap: _openLive),
-                  for (final (title, buttons) in resolveLayout(_layout, _apps)) ...[
-                    const SizedBox(height: 16),
-                    _Section(
-                      title: title,
-                      children: [
-                        for (final b in buttons)
-                          _ActionTile(
-                            icon: b.icon,
-                            label: b.label,
-                            onTap: () => _perform(b.def),
-                            onLongPress: _editLayout,
-                          ),
-                      ],
-                    ),
-                  ],
-                ],
+      backgroundColor: Neu.bg,
+      body: NeuPage(
+        child: Column(
+          children: [
+            Expanded(
+              child: SafeArea(
+                bottom: false,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 180),
+                  child: KeyedSubtree(
+                    key: ValueKey(_splash ? 'splash' : (page is _LostView ? 'lost' : 'tab$tab')),
+                    child: page,
+                  ),
+                ),
               ),
             ),
+            if (!_splash) _Dock(tab: tab, onSelect: api == null ? (_) {} : _select),
+          ],
+        ),
+      ),
     );
   }
 }
 
-/// 主页最上面：大大的"实时画面"按钮，顺便显示电脑连没连上
-class _LiveCard extends StatelessWidget {
-  const _LiveCard({required this.status, required this.error, required this.onTap});
+/// 底部四个按钮：当前那一页是按下去的样子
+class _Dock extends StatelessWidget {
+  const _Dock({required this.tab, required this.onSelect});
 
-  final PcStatus? status;
-  final String? error;
-  final VoidCallback onTap;
+  final int tab;
+  final ValueChanged<int> onSelect;
+
+  static const _items = [('home', '主页'), ('live', '画面'), ('photos', '照片'), ('tune', '设置')];
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
-    final s = status;
-    final online = error == null && s != null;
-    return Card(
-      key: const ValueKey('live-card'),
-      color: scheme.primaryContainer,
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 20, 12, 20),
-          child: Row(
-            children: [
-              Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(color: scheme.primary, borderRadius: BorderRadius.circular(16)),
-                child: Icon(Icons.live_tv, color: scheme.onPrimary, size: 30),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
+    final bottom = MediaQuery.paddingOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(18, 8, 18, bottom > 0 ? bottom : 14),
+      child: Row(
+        children: [
+          for (final (i, (icon, label)) in _items.indexed) ...[
+            if (i > 0) const SizedBox(width: 12),
+            Expanded(
+              child: NeuButton(
+                key: ValueKey('tab-$i'),
+                selected: i == tab,
+                onTap: () => onSelect(i),
+                height: 58,
+                radius: 20,
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Text('实时画面', style: text.titleLarge?.copyWith(color: scheme.onPrimaryContainer)),
+                    ReachIcon(icon, size: 21, color: i == tab ? Colors.white : const Color(0xFF9A9AA2)),
                     const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: online ? Colors.green : (error != null ? scheme.error : scheme.outline),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            online ? '${s.host} 已连接' : (error ?? '正在连接电脑…'),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: text.bodyMedium?.copyWith(
-                              color: error != null ? scheme.error : scheme.onPrimaryContainer.withValues(alpha: 0.8),
-                            ),
-                          ),
-                        ),
-                      ],
+                    Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: i == tab ? FontWeight.w600 : FontWeight.w400,
+                        color: i == tab ? Colors.white : const Color(0xFF9A9AA2),
+                      ),
                     ),
                   ],
                 ),
               ),
-              Icon(Icons.chevron_right, color: scheme.onPrimaryContainer),
-            ],
-          ),
-        ),
+            ),
+          ],
+        ],
       ),
     );
   }
 }
 
-class _Section extends StatelessWidget {
-  const _Section({required this.title, required this.children});
-
-  final String title;
-  final List<Widget> children;
+/// 打开 App：吉祥物挥手（关掉吉祥物时只有 Reach 几个字）+ "正在连接电脑…"
+class _Splash extends StatelessWidget {
+  const _Splash();
 
   @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+  Widget build(BuildContext context) => Center(
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 4, bottom: 8),
-          child: Text(title, style: Theme.of(context).textTheme.titleSmall),
+        ValueListenableBuilder(
+          valueListenable: Mascot.enabled,
+          builder: (_, on, _) => on
+              ? const Padding(
+                  padding: EdgeInsets.only(bottom: 36),
+                  child: Mascot(MascotPose.wave, width: 190, height: 184, line: Neu.bg),
+                )
+              : const SizedBox.shrink(),
         ),
-        GridView.count(
-          crossAxisCount: 3,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 10,
-          crossAxisSpacing: 10,
-          childAspectRatio: 1.15,
-          children: children,
+        const Text(
+          'Reach',
+          style: TextStyle(fontSize: 38, fontWeight: FontWeight.w700, color: Colors.white),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 7,
+              height: 7,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                color: Neu.green,
+                boxShadow: [BoxShadow(color: Neu.green, blurRadius: 8)],
+              ),
+            ),
+            const SizedBox(width: 8),
+            const Text('正在连接电脑…', style: TextStyle(fontSize: 13, color: Neu.sub)),
+          ],
         ),
       ],
-    );
-  }
+    ),
+  );
 }
 
-class _ActionTile extends StatelessWidget {
-  const _ActionTile({required this.icon, required this.label, required this.onTap, this.onLongPress});
+/// 连不上电脑：吉祥物趴着睡（关掉吉祥物时是"电脑 + 斜杠"图标），连上后自动回去
+class _LostView extends StatelessWidget {
+  const _LostView({required this.error, required this.onRetry});
 
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  /// 长按任意按钮 = 编辑主页
-  final VoidCallback? onLongPress;
+  final String error;
+  final Future<void> Function() onRetry;
 
   @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: scheme.surfaceContainerLow,
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        onLongPress: onLongPress,
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: 28, color: scheme.primary),
-              const SizedBox(height: 8),
-              Text(label, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis),
-            ],
+  Widget build(BuildContext context) => Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ValueListenableBuilder(
+            valueListenable: Mascot.enabled,
+            builder: (_, on, _) => on
+                ? const Mascot(MascotPose.sleep, width: 180, height: 146, line: Neu.bg)
+                : const NeuBox(
+                    radius: 40,
+                    width: 80,
+                    height: 80,
+                    child: Icon(Icons.desktop_access_disabled_rounded, size: 34, color: Color(0xFFC9C9D0)),
+                  ),
           ),
-        ),
+          const SizedBox(height: 24),
+          const Text(
+            '暂时连不上电脑',
+            style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: Colors.white),
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            '请检查电脑是否开机、Tailscale 是否已连接。\n连接恢复后会自动返回。',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13, color: Neu.sub, height: 1.6),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            error,
+            textAlign: TextAlign.center,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11.5, color: Neu.faint),
+          ),
+          const SizedBox(height: 24),
+          NeuButton(
+            key: const ValueKey('retry'),
+            onTap: onRetry,
+            width: 200,
+            height: 50,
+            radius: 25,
+            child: const Center(
+              child: Text(
+                '再试一次',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white),
+              ),
+            ),
+          ),
+        ],
       ),
-    );
-  }
+    ),
+  );
 }
