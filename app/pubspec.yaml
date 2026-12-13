@@ -46,6 +46,7 @@ dependencies:
   desktop_drop: ^0.8.0
   path_provider: ^2.1.6
   video_player: ^2.14.1
+  photo_manager: ^3.12.0
 
 dev_dependencies:
   flutter_test:

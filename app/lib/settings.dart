@@ -58,6 +58,30 @@ class SettingsStore {
 
   static const _kAutoSave = 'autoSave';
 
+  /// 新拍的照片自动传到电脑：传到哪个时间了（null = 没打开）
+  static Future<DateTime?> loadPhotoSyncSince() async {
+    try {
+      final v = int.tryParse(await _storage.read(key: _kPhotoSync) ?? '');
+      return v == null ? null : DateTime.fromMillisecondsSinceEpoch(v);
+    } on Exception {
+      return null;
+    }
+  }
+
+  static Future<void> savePhotoSyncSince(DateTime? t) async {
+    try {
+      if (t == null) {
+        await _storage.delete(key: _kPhotoSync);
+      } else {
+        await _storage.write(key: _kPhotoSync, value: '${t.millisecondsSinceEpoch}');
+      }
+    } on Exception {
+      // 存不了：下次打开再说
+    }
+  }
+
+  static const _kPhotoSync = 'photoSyncSince';
+
   static Future<void> save(ConnectionSettings s) async {
     await _storage.write(key: _kHost, value: s.host);
     await _storage.write(key: _kPort, value: '${s.port}');

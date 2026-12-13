@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../photo_sync.dart';
 import '../settings.dart';
 import '../update.dart';
 
@@ -149,6 +150,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ],
             ),
+            if (PhotoSync.supported && !widget.firstRun) ...[
+              const SizedBox(height: 24),
+              Text('照片', style: Theme.of(context).textTheme.titleMedium),
+              const PhotoSyncTile(),
+            ],
             const SizedBox(height: 24),
             Text(
               appBuild > 0 ? 'App 版本：第 $appBuild 版' : 'App 版本：电脑上编译的开发版',

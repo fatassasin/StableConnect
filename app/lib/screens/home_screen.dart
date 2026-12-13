@@ -10,6 +10,7 @@ import '../app_mode.dart';
 import '../layout/home_layout.dart';
 import '../layout/layout_editor_screen.dart';
 import '../live/live_prefs.dart';
+import '../photo_sync.dart';
 import '../live/live_settings_sheet.dart';
 import '../settings.dart';
 import '../share_bridge.dart';
@@ -76,6 +77,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _startPolling();
+      _syncNewPhotos();
       _checkUpdate();
     } else if (state == AppLifecycleState.paused) {
       _timer?.cancel();
@@ -102,13 +104,30 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _statusError = null;
       _apps = const [];
     });
-    unawaited(ShareBridge.saveConnection(s)); // 共享菜单里的 StableConnect 也用这份连接设置
+    unawaited(ShareBridge.saveConnection(s)); // 共享菜单里的 Reach 也用这份连接设置
     _startPolling();
     _loadApps();
     _loadLayout();
     _checkUpdate(force: true);
     _maybeResumeLive();
     _maybeOpenEditor();
+    _syncNewPhotos();
+  }
+
+  /// 打开 App（或切回来）时把新拍的照片传到电脑（设置里打开了才传）
+  Future<void> _syncNewPhotos() async {
+    final api = _api;
+    if (api == null || !PhotoSync.supported || AppMode.onServerPc) return;
+    final (count, problem) = await PhotoSync().run(api);
+    if (!mounted || (count == 0 && problem == null)) return;
+    _toast(
+      problem == null
+          ? '新拍的 $count 个已传到电脑'
+          : count == 0
+          ? '新照片没传到电脑：$problem'
+          : '新拍的传了 $count 个，剩下的下次打开再传：$problem',
+      error: problem != null,
+    );
   }
 
   /// 从托盘图标打开界面编辑器：布局读好后直接进"编辑主页"
@@ -449,7 +468,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final api = _api;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('StableConnect'),
+        title: const Text('Reach'),
         actions: [
           if (api != null)
             IconButton(icon: const Icon(Icons.dashboard_customize_outlined), onPressed: _editLayout, tooltip: '编辑主页'),

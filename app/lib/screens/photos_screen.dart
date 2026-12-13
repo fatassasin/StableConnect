@@ -13,7 +13,7 @@ import '../api.dart';
 // 手机 ↔ 电脑传照片和视频
 //   "照片传到电脑"：从相簿里选（可以多选），传到电脑的 图片\StableConnect\来自手机
 //   "从电脑收照片"：界面编辑器左上角 ≡ 里拖进去的文件（电脑上不复制，只记下位置），
-//                  照片和视频存进手机相册，别的文件存进"文件"App → 我的 iPhone → StableConnect。
+//                  照片和视频存进手机相册，别的文件存进"文件"App → 我的 iPhone → Reach。
 //                  打开"自动存进相册"后，App 开着时电脑发来的照片视频不用点就存好
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -180,7 +180,7 @@ class DevicePhoneSaver implements PhoneSaver {
         return '相册';
       } on GalException catch (e) {
         if (e.type == GalExceptionType.permissionDenied) {
-          throw ApiException('没有存照片的权限：请到 设置 → StableConnect → 照片 里打开');
+          throw ApiException('没有存照片的权限：请到 设置 → Reach → 照片 里打开');
         }
         if (e.type == GalExceptionType.notEnoughSpace) throw ApiException('手机空间不够了');
         if (e.type != GalExceptionType.notSupportedFormat) throw ApiException('存进相册失败：${e.type.name}');

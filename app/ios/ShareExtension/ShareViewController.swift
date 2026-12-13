@@ -2,11 +2,11 @@ import UIKit
 import UniformTypeIdentifiers
 
 // ═══════════════════════════════════════════════════════════════════════════
-// 系统"共享"菜单里的 StableConnect：在照片、文件等 App 里选好照片 / 视频 / 文件，
-// 点共享 → StableConnect，就直接传到电脑（电脑上默认存到 图片\StableConnect\来自手机）。
+// 系统"共享"菜单里的 Reach：在照片、文件等 App 里选好照片 / 视频 / 文件，
+// 点共享 → Reach，就直接传到电脑（电脑上默认存到 图片\StableConnect\来自手机）。
 //
 // 电脑地址和令牌：主 App 每次打开时写进 App Group 共享文件夹的 connection.json，这里读出来用。
-// 所以要先打开过一次 StableConnect App 并连上电脑。
+// 所以要先打开过一次 Reach App 并连上电脑。
 // ═══════════════════════════════════════════════════════════════════════════
 
 final class ShareViewController: UIViewController {
@@ -108,7 +108,7 @@ final class ShareViewController: UIViewController {
 
     private func run() async {
         guard let conn = Connection.load() else {
-            fail("还没连过电脑：请先打开 StableConnect App，连上电脑后再来共享。")
+            fail("还没连过电脑：请先打开 Reach App，连上电脑后再来共享。")
             return
         }
         let files: [URL]
@@ -234,7 +234,7 @@ final class ShareViewController: UIViewController {
         parts.port = conn.port
         parts.path = "/api/files/inbox"
         parts.percentEncodedQuery = "name=" + (file.lastPathComponent.addingPercentEncoding(withAllowedCharacters: allowed) ?? "file")
-        guard let url = parts.url else { throw ShareError("电脑地址不对，请在 StableConnect App 的设置里检查") }
+        guard let url = parts.url else { throw ShareError("电脑地址不对，请在 Reach App 的设置里检查") }
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -254,7 +254,7 @@ final class ShareViewController: UIViewController {
                 case 200:
                     cont.resume(returning: json["folder"] as? String ?? "")
                 case 401:
-                    cont.resume(throwing: ShareError("令牌错误：请打开 StableConnect App，在设置里重新填写"))
+                    cont.resume(throwing: ShareError("令牌错误：请打开 Reach App，在设置里重新填写"))
                 default:
                     cont.resume(throwing: ShareError(json["error"] as? String ?? "电脑那边出错了（\(status)）"))
                 }
