@@ -337,7 +337,7 @@ public static class ScreenStream
             ChildProcessGuard.Add(p);
             p.BeginErrorReadLine();
             ffmpeg = p;
-            log($"看屏幕：开始（{(o.Virtual ? "虚拟屏幕" : "主屏")} {s.Width}×{s.Height}，{o.Fps} 帧/秒，{o.Mbps} Mbps）");
+            log($"看屏幕：开始（{(o.Virtual ? "虚拟屏幕" : "主屏")} {s.Width}×{s.Height}，{o.Fps} 帧/秒，{o.Mbps} Mbps{(!o.Virtual ? "" : soloApplied ? "，只用虚拟屏" : wanted.Solo ? "，没能关掉其他显示器" : "，手机没要求只用虚拟屏")}）");
 
             var stdout = p.StandardOutput.BaseStream;
             pump = Task.Run(() => PumpFrames(stdout));
