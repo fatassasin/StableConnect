@@ -7,32 +7,37 @@ import 'package:stableconnect/live/live_settings_sheet.dart';
 void main() {
   const rect = Rect.fromLTWH(0, 100, 400, 225);
 
-  Future<List<Map<String, Object?>>> pump(WidgetTester t,
-      {bool strip = true, double pointerSpeed = 1, double scrollSpeed = 1}) async {
+  Future<List<Map<String, Object?>>> pump(
+    WidgetTester t, {
+    bool strip = true,
+    double pointerSpeed = 1,
+    double scrollSpeed = 1,
+  }) async {
     final sent = <Map<String, Object?>>[];
-    await t.pumpWidget(MaterialApp(
-      home: SizedBox(
-        width: 400,
-        height: 425,
-        child: MouseInputLayer(
-          videoRect: rect,
-          screenWidth: 1920,
-          zoom: 1,
-          localPointer: false,
-          pointerSpeed: pointerSpeed,
-          scrollSpeed: scrollSpeed,
-          scrollStrip: strip,
-          send: sent.add,
-          onPinch: (_, _, _) {},
+    await t.pumpWidget(
+      MaterialApp(
+        home: SizedBox(
+          width: 400,
+          height: 425,
+          child: MouseInputLayer(
+            videoRect: rect,
+            screenWidth: 1920,
+            zoom: 1,
+            localPointer: false,
+            pointerSpeed: pointerSpeed,
+            scrollSpeed: scrollSpeed,
+            scrollStrip: strip,
+            send: sent.add,
+            onPinch: (_, _, _) {},
+          ),
         ),
       ),
-    ));
+    );
     return sent;
   }
 
-  double sum(List<Map<String, Object?>> s, String type, String key) => s
-      .where((m) => m['t'] == type)
-      .fold(0.0, (a, m) => a + ((m[key] as num?)?.toDouble() ?? 0));
+  double sum(List<Map<String, Object?>> s, String type, String key) =>
+      s.where((m) => m['t'] == type).fold(0.0, (a, m) => a + ((m[key] as num?)?.toDouble() ?? 0));
 
   testWidgets('右侧滚动滑块：推开就一直滚，推得越远越快，松手停', (t) async {
     final sent = await pump(t);
@@ -65,6 +70,38 @@ void main() {
     expect(sent.where((m) => m['t'] == 'move'), isEmpty);
   });
 
+  testWidgets('滚动滑块：勾了反向就反过来滚', (t) async {
+    final sent = <Map<String, Object?>>[];
+    await t.pumpWidget(
+      MaterialApp(
+        home: SizedBox(
+          width: 400,
+          height: 425,
+          child: MouseInputLayer(
+            videoRect: rect,
+            screenWidth: 1920,
+            zoom: 1,
+            scrollStrip: true,
+            stripInvert: true,
+            stripLeft: true,
+            send: sent.add,
+            onPinch: (_, _, _) {},
+          ),
+        ),
+      ),
+    );
+    final strip = find.byKey(const ValueKey('scroll-strip'));
+    expect(t.getCenter(strip).dx, lessThan(100)); // 在左边
+    final g = await t.startGesture(t.getCenter(strip));
+    await g.moveBy(const Offset(0, -20));
+    await g.moveBy(const Offset(0, -20));
+    for (var i = 0; i < 10; i++) {
+      await t.pump(const Duration(milliseconds: 33));
+    }
+    await g.up();
+    expect(sum(sent, 'wheel', 'dy'), greaterThan(0)); // 往上推，反向 = 正数
+  });
+
   testWidgets('滚动条可以关掉', (t) async {
     await pump(t, strip: false);
     expect(find.byKey(const ValueKey('scroll-strip')), findsNothing);
@@ -89,13 +126,7 @@ void main() {
   });
 
   test('设置存成 JSON 再读回来，新加的几项不丢；超范围的速度会被夹住', () {
-    final p = LivePrefs.fromJson({
-      ...LivePrefs().toJson(),
-      'pspd': 0.7,
-      'sspd': 9.0,
-      'strip': false,
-      'resume': false,
-    });
+    final p = LivePrefs.fromJson({...LivePrefs().toJson(), 'pspd': 0.7, 'sspd': 9.0, 'strip': false, 'resume': false});
     final back = LivePrefs.fromJson(p.toJson());
     expect(back.pointerSpeed, 0.7);
     expect(back.scrollSpeed, LivePrefs.speedMax);
@@ -108,34 +139,94 @@ void main() {
     expect(d.resumeLive, isTrue);
   });
 
-  testWidgets('实时画面设置：右上角有关闭按钮，点了就回到画面', (t) async {
+  Future<LivePrefs> openSheet(WidgetTester t) async {
     t.view.physicalSize = const Size(1179, 2556);
     t.view.devicePixelRatio = 3;
     addTearDown(t.view.reset);
-    await t.pumpWidget(MaterialApp(
-      home: Builder(
-        builder: (context) => Center(
-          child: TextButton(
-            onPressed: () => showLiveSettings(
-              context,
-              prefs: LivePrefs(),
-              phone: const Resolution(2556, 1179),
-              phoneIsPortrait: true,
-              virtualAvailable: true,
-              onChanged: ({bool reconnect = false}) {},
+    final prefs = LivePrefs();
+    await t.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Center(
+            child: TextButton(
+              onPressed: () => showLiveSettings(
+                context,
+                prefs: prefs,
+                phone: const Resolution(2556, 1179),
+                phoneIsPortrait: true,
+                virtualAvailable: true,
+                onChanged: ({bool reconnect = false}) {},
+              ),
+              child: const Text('打开设置'),
             ),
-            child: const Text('打开设置'),
           ),
         ),
       ),
-    ));
+    );
     await t.tap(find.text('打开设置'));
     await t.pumpAndSettle();
+    return prefs;
+  }
+
+  testWidgets('实时画面设置：点面板外面就关掉（不需要 ×）', (t) async {
+    await openSheet(t);
     expect(find.text('实时画面设置'), findsOneWidget);
-    // 面板不会盖满整个屏幕（上面露出一截，点那里也能关）
-    expect(t.getTopLeft(find.byType(BottomSheet)).dy, greaterThan(50));
-    await t.tap(find.byKey(const ValueKey('live-settings-close')));
+    final top = t.getTopLeft(find.byType(BottomSheet)).dy;
+    expect(top, greaterThan(50)); // 上面露出一截画面
+    await t.tapAt(Offset(200, top / 2));
     await t.pumpAndSettle();
     expect(find.text('实时画面设置'), findsNothing);
+  });
+
+  testWidgets('分辨率方案：可以删掉预设、再恢复', (t) async {
+    final prefs = await openSheet(t);
+    expect(find.byKey(const ValueKey('scheme-1280×720')), findsOneWidget);
+    await t.ensureVisible(find.byKey(const ValueKey('edit-schemes')));
+    await t.tap(find.byKey(const ValueKey('edit-schemes')));
+    await t.pumpAndSettle();
+    // 720p 后面的 ×
+    await t.ensureVisible(find.byKey(const ValueKey('scheme-1280×720')));
+    await t.pumpAndSettle();
+    await t.tap(find.descendant(of: find.byKey(const ValueKey('scheme-1280×720')), matching: find.byIcon(Icons.close)));
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('scheme-1280×720')), findsNothing);
+    expect(prefs.hiddenPresets, contains('1280×720'));
+    await t.ensureVisible(find.text('恢复默认方案'));
+    await t.tap(find.text('恢复默认方案'));
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('scheme-1280×720')), findsOneWidget);
+  });
+
+  test('自己保存的方案带名字和缩放，选它时缩放也换', () {
+    final p = LivePrefs();
+    p.addCustom(const Resolution(1920, 1080, label: '看视频', scale: 150));
+    final back = LivePrefs.fromJson(p.toJson());
+    final r = back.customs.single;
+    expect((r.label, r.scale, r.title), ('看视频', 150, '看视频 1920×1080 150%'));
+    // 同样大小的预设被自己的方案替换
+    expect(back.schemes(const Resolution(2556, 1179)).where((s) => s.text == '1920×1080').single.label, '看视频');
+    back.selectScheme(r);
+    expect(back.virtualScale, 150);
+    back.removeScheme(r);
+    expect(back.customs, isEmpty);
+    // 老格式 [长, 短] 也能读
+    expect(
+      LivePrefs.fromJson({
+        'customs': [
+          [1000, 800],
+        ],
+      }).customs.single.text,
+      '1000×800',
+    );
+  });
+
+  test('滑块和指针的新设置能存能读，超范围会被夹住', () {
+    final p = LivePrefs.fromJson({'sinv': true, 'sleft': true, 'spos': 0.2, 'ssize': 9, 'ptsz': 0.1});
+    final back = LivePrefs.fromJson(p.toJson());
+    expect(back.stripInvert, isTrue);
+    expect(back.stripLeft, isTrue);
+    expect(back.stripPos, 0.2);
+    expect(back.stripSize, LivePrefs.stripSizeMax);
+    expect(back.pointerSize, LivePrefs.pointerSizeMin);
   });
 }

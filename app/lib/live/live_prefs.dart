@@ -17,13 +17,28 @@ enum InputMode {
 
 /// 一套分辨率方案。统一用"横着放"的样子保存（长边 × 短边），竖屏时两边对调
 class Resolution {
-  const Resolution(int a, int b, {this.label})
+  const Resolution(int a, int b, {this.label, this.scale})
       : long = a > b ? a : b,
         short = a > b ? b : a;
 
   final int long;
   final int short;
   final String? label;
+
+  /// 自己保存的方案可以带一个缩放（百分比）；选这个方案时缩放也跟着换。null = 不改缩放
+  final int? scale;
+
+  /// 方案按钮上显示的字
+  String get title => [?label, text, if (scale != null) '$scale%'].join(' ');
+
+  List<Object> toJson() => [long, short, if (label != null || scale != null) label ?? '', ?scale];
+
+  static Resolution? fromJson(Object? v) {
+    if (v is! List || v.length < 2 || v[0] is! int || v[1] is! int) return null;
+    final label = v.length > 2 && v[2] is String && (v[2] as String).isNotEmpty ? v[2] as String : null;
+    final scale = v.length > 3 && v[3] is int ? v[3] as int : null;
+    return Resolution(v[0] as int, v[1] as int, label: label, scale: scale);
+  }
 
   (int, int) sized({required bool portrait}) => portrait ? (short, long) : (long, short);
 
@@ -71,7 +86,13 @@ class LivePrefs {
     this.scrollSpeed = 1.0,
     this.scrollStrip = true,
     this.resumeLive = true,
-  });
+    this.stripInvert = false,
+    this.stripLeft = false,
+    this.stripPos = 0.5,
+    this.stripSize = 1.0,
+    this.pointerSize = 1.0,
+    Set<String>? hiddenPresets,
+  }) : hiddenPresets = hiddenPresets ?? {};
 
   /// true = 看虚拟屏幕（分辨率可调）；false = 看电脑主屏
   bool virtualScreen;
@@ -114,7 +135,52 @@ class LivePrefs {
   /// 记住实时画面：上次关 App 时停在实时画面，下次打开直接进去
   bool resumeLive;
 
+  /// 滚动滑块：反过来滚；放在左边；上下位置（0 = 最上，1 = 最下）；大小倍数
+  bool stripInvert;
+  bool stripLeft;
+  double stripPos;
+  double stripSize;
+
+  /// 模拟指针的大小倍数
+  double pointerSize;
+
+  /// 不想看到的预设方案（"长×短"）
+  Set<String> hiddenPresets;
+
   static const speedMin = 0.25, speedMax = 3.0;
+  static const stripSizeMin = 0.6, stripSizeMax = 2.0;
+  static const pointerSizeMin = 0.5, pointerSizeMax = 3.0;
+
+  /// 能选的方案：本机 + 没删掉的预设 + 自己保存的（同样大小的以自己保存的为准）
+  List<Resolution> schemes(Resolution phone) {
+    final list = <Resolution>[Resolution(phone.long, phone.short, label: '本机')];
+    for (final r in [
+      ...presetResolutions.where((p) => !hiddenPresets.contains(p.text) && !customs.contains(p)),
+      ...customs,
+    ]) {
+      if (!list.contains(r)) list.add(r);
+    }
+    return list;
+  }
+
+  /// 删掉一个方案：自己保存的直接删，预设的藏起来（可以恢复）
+  void removeScheme(Resolution r) {
+    if (customs.contains(r)) {
+      customs = customs.where((c) => c != r).toList();
+    } else {
+      hiddenPresets = {...hiddenPresets, r.text};
+    }
+  }
+
+  bool get hasHiddenPresets => hiddenPresets.isNotEmpty;
+
+  void restorePresets() => hiddenPresets = {};
+
+  /// 选一个方案：分辨率换过去；方案带缩放的话缩放也换
+  void selectScheme(Resolution r) {
+    resolution = r;
+    if (r.scale != null) virtualScale = r.scale!;
+  }
 
   /// 电脑画面里要不要画鼠标指针（用模拟指针时不画，免得手机上看到两个指针）
   bool get showRemoteCursor => !(inputMode == InputMode.mouse && localPointer);
@@ -149,7 +215,8 @@ class LivePrefs {
   static double _speed(Object? v) => ((v as num?)?.toDouble() ?? 1.0).clamp(speedMin, speedMax);
 
   static LivePrefs fromJson(Map<String, dynamic> m) {
-    Resolution res(List<dynamic> v) => Resolution(v[0] as int, v[1] as int);
+    Resolution res(List<dynamic> v) => Resolution.fromJson(v) ?? Resolution(v[0] as int, v[1] as int);
+    double range(Object? v, double lo, double hi, double def) => ((v as num?)?.toDouble() ?? def).clamp(lo, hi);
     try {
       return LivePrefs(
         virtualScreen: m['virtual'] as bool? ?? true,
@@ -158,7 +225,7 @@ class LivePrefs {
         followPhone: m['follow'] as bool? ?? true,
         inputMode: m['input'] == 'mouse' ? InputMode.mouse : InputMode.touch,
         quality: m['quality'] as String? ?? '标准',
-        customs: [for (final c in (m['customs'] as List? ?? [])) res(c as List)],
+        customs: [for (final c in (m['customs'] as List? ?? [])) ?Resolution.fromJson(c)],
         virtualScale: m['vscale'] as int? ?? 0,
         mainSize: m['msize'] is List ? ((m['msize'] as List)[0] as int, (m['msize'] as List)[1] as int) : null,
         mainScale: m['mscale'] as int? ?? 0,
@@ -168,6 +235,12 @@ class LivePrefs {
         scrollSpeed: _speed(m['sspd']),
         scrollStrip: m['strip'] as bool? ?? true,
         resumeLive: m['resume'] as bool? ?? true,
+        stripInvert: m['sinv'] as bool? ?? false,
+        stripLeft: m['sleft'] as bool? ?? false,
+        stripPos: range(m['spos'], 0, 1, 0.5),
+        stripSize: range(m['ssize'], stripSizeMin, stripSizeMax, 1.0),
+        pointerSize: range(m['ptsz'], pointerSizeMin, pointerSizeMax, 1.0),
+        hiddenPresets: {for (final h in (m['hide'] as List? ?? [])) if (h is String) h},
       );
     } catch (_) {
       return LivePrefs();
@@ -204,7 +277,7 @@ class LivePrefs {
           'follow': followPhone,
           'input': inputMode.name,
           'quality': quality,
-          'customs': [for (final c in customs) [c.long, c.short]],
+          'customs': [for (final c in customs) c.toJson()],
           'vscale': virtualScale,
           if (mainSize != null) 'msize': [mainSize!.$1, mainSize!.$2],
           'mscale': mainScale,
@@ -214,10 +287,18 @@ class LivePrefs {
           'sspd': scrollSpeed,
           'strip': scrollStrip,
           'resume': resumeLive,
+          'sinv': stripInvert,
+          'sleft': stripLeft,
+          'spos': stripPos,
+          'ssize': stripSize,
+          'ptsz': pointerSize,
+          'hide': hiddenPresets.toList(),
         };
 
+  /// 保存一个自己的方案（同样大小的会被替换），最多记 12 个
   void addCustom(Resolution r) {
-    customs = [r, ...customs.where((c) => c != r)].take(5).toList();
+    customs = [...customs.where((c) => c != r), r].reversed.take(12).toList().reversed.toList();
+    hiddenPresets = {...hiddenPresets}..remove(r.text);
   }
 
   /// 本次要用的电脑分辨率（宽, 高）

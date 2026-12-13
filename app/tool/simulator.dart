@@ -27,6 +27,8 @@ import 'package:stableconnect/main.dart';
 import 'package:stableconnect/platform/device_shell.dart';
 import 'package:stableconnect/settings.dart';
 
+import 'send_panel.dart';
+
 void main() {
   // 模拟器 / 界面编辑器就跑在被遥控的电脑上：不能看自己的实时画面
   AppMode.onServerPc = true;
@@ -335,6 +337,7 @@ class SimulatorAppState extends State<SimulatorApp> {
   int _appGeneration = 0; // 改了这个数，App 就从头打开
   String? _note;
   final _screenKey = GlobalKey();
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
 
   SimDevice get device => devices[_deviceIndex];
   bool get landscape => _landscape;
@@ -502,7 +505,16 @@ class SimulatorAppState extends State<SimulatorApp> {
       debugShowCheckedModeBanner: false,
       theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2F6F5E), brightness: Brightness.dark)),
       home: Scaffold(
+        key: _scaffoldKey,
         backgroundColor: const Color(0xFF1E1F22),
+        // 左上角 ≡：发文件到手机
+        drawer: Drawer(
+          width: 380,
+          child: SendToPhonePanel(loadApi: () async {
+            final s = await SettingsStore.load();
+            return s.isComplete ? s.toApi() : null;
+          }),
+        ),
         body: Column(
           children: [
             _toolbar(),
@@ -532,6 +544,12 @@ class SimulatorAppState extends State<SimulatorApp> {
           runSpacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
+            IconButton(
+              key: const ValueKey('send-menu'),
+              tooltip: '发文件到手机',
+              icon: const Icon(Icons.menu),
+              onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+            ),
             SegmentedButton<int>(
               showSelectedIcon: false,
               segments: [

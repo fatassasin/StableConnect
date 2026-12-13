@@ -288,7 +288,18 @@ public static class ScreenStream
             int target = scale > 0 ? scale : info.Recommended;
             if (info.Current == target) return;
             var done = DisplayScale.Set(s.DeviceName, target);
-            log(done != null ? $"虚拟屏幕：缩放 {done}%" : "虚拟屏幕：改缩放失败");
+            if (done == null) { log("虚拟屏幕：改缩放失败"); return; }
+            // 读回来确认 Windows 真的换了（最多等 1.5 秒）
+            int? now = null;
+            for (int i = 0; i < 15; i++)
+            {
+                Thread.Sleep(100);
+                now = DisplayScale.Get(s.DeviceName)?.Current;
+                if (now == done) break;
+            }
+            log(now == done
+                ? $"虚拟屏幕：缩放 {done}%（已生效）"
+                : $"虚拟屏幕：要改成 {done}%，但 Windows 现在还是 {now?.ToString() ?? "?"}%");
         }
 
         void Send(object message)

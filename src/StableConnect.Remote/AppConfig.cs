@@ -25,6 +25,9 @@ public sealed class AppConfig
     /// <summary>iOS 安装包在哪个 GitHub 仓库打包（"用户名/仓库名"）。留空 = 自动用项目文件夹对应的仓库</summary>
     public string UpdateRepo { get; set; } = "";
 
+    /// <summary>手机传照片的文件夹（里面分"来自手机"、"发到手机"）。留空 = 图片\StableConnect</summary>
+    public string PhotoFolder { get; set; } = "";
+
     /// <summary>允许从手机一键打开的程序。名字 → 命令。只有这里列出的才能打开</summary>
     public Dictionary<string, string> Apps { get; set; } = new()
     {

@@ -95,6 +95,11 @@ class MouseInputLayer extends StatefulWidget {
     this.pointerSpeed = 1.0,
     this.scrollSpeed = 1.0,
     this.scrollStrip = false,
+    this.stripInvert = false,
+    this.stripLeft = false,
+    this.stripPos = 0.5,
+    this.stripSize = 1.0,
+    this.pointerSize = 1.0,
     required this.send,
     required this.onPinch,
   });
@@ -113,8 +118,17 @@ class MouseInputLayer extends StatefulWidget {
   final double pointerSpeed;
   final double scrollSpeed;
 
-  /// 右边显示一个滚动条：按住上下拖就能滚动
+  /// 边上显示一个滚动滑块：按住上下推就一直滚
   final bool scrollStrip;
+
+  /// 滑块：反过来滚、放在左边、上下位置（0 最上 … 1 最下）、大小倍数
+  final bool stripInvert;
+  final bool stripLeft;
+  final double stripPos;
+  final double stripSize;
+
+  /// 模拟指针的大小倍数
+  final double pointerSize;
   final SendInput send;
 
   /// 两指缩放：焦点、这一下的缩放倍数、焦点移动了多少
@@ -205,7 +219,7 @@ class _MouseInputLayerState extends State<MouseInputLayer> {
   static const _stripMaxPerSecond = 2400.0; // 推到头：每秒约 20 格滚轮
 
   void _stripScroll(int units) {
-    widget.send({'t': 'wheel', 'dx': 0, 'dy': units});
+    widget.send({'t': 'wheel', 'dx': 0, 'dy': widget.stripInvert ? -units : units});
   }
 
   @override
@@ -221,7 +235,7 @@ class _MouseInputLayerState extends State<MouseInputLayer> {
               child: CustomPaint(
                 key: const ValueKey('local-pointer'),
                 size: Size.infinite,
-                painter: _PointerPainter(_pointerOnPhone),
+                painter: _PointerPainter(_pointerOnPhone, widget.pointerSize),
               ),
             )
           : null,
@@ -230,13 +244,12 @@ class _MouseInputLayerState extends State<MouseInputLayer> {
     return Stack(
       children: [
         Positioned.fill(child: pad),
-        Align(
-          alignment: Alignment.centerRight,
+        Positioned.fill(
           child: SafeArea(
-            left: false,
-            child: Padding(
-              padding: const EdgeInsets.only(right: 0),
+            child: Align(
+              alignment: Alignment(widget.stripLeft ? -1 : 1, widget.stripPos.clamp(0.0, 1.0) * 2 - 1),
               child: ScrollStrip(
+                scale: widget.stripSize,
                 onStart: _syncPointer,
                 maxPerSecond: _stripMaxPerSecond * widget.scrollSpeed,
                 onScroll: _stripScroll,
@@ -355,7 +368,13 @@ double _round(double v) => (v * 10000).roundToDouble() / 10000;
 
 /// 鼠标模式右边的小滚动条：按住上下拖就是滚轮
 class ScrollStrip extends StatefulWidget {
-  const ScrollStrip({super.key, required this.onStart, required this.maxPerSecond, required this.onScroll});
+  const ScrollStrip({
+    super.key,
+    required this.onStart,
+    required this.maxPerSecond,
+    required this.onScroll,
+    this.scale = 1.0,
+  });
 
   /// 开始拖之前（模拟指针模式下先把电脑鼠标挪到指针那里，滚的是指针下面的窗口）
   final VoidCallback onStart;
@@ -366,10 +385,15 @@ class ScrollStrip extends StatefulWidget {
   /// 要滚多少（整数；负数 = 和手指往上滑一样）
   final void Function(int units) onScroll;
 
-  static const width = 18.0, height = 80.0, knob = 18.0;
+  /// 大小倍数（设置里调，1 = 18×80）
+  final double scale;
+
+  double get width => 18 * scale;
+  double get height => 80 * scale;
+  double get knob => 18 * scale;
 
   /// 滑块最多离开中间多远
-  static const travel = (height - knob) / 2;
+  double get travel => (height - knob) / 2;
 
   @override
   State<ScrollStrip> createState() => _ScrollStripState();
@@ -383,7 +407,7 @@ class _ScrollStripState extends State<ScrollStrip> {
   Timer? _timer;
   double _carry = 0; // 不到 1 的零头留着下次一起发
 
-  double get _n => (_offset / ScrollStrip.travel).clamp(-1.0, 1.0);
+  double get _n => (_offset / widget.travel).clamp(-1.0, 1.0);
 
   void _start() {
     widget.onStart();
@@ -427,29 +451,29 @@ class _ScrollStripState extends State<ScrollStrip> {
       behavior: HitTestBehavior.opaque,
       onVerticalDragStart: (_) => _start(),
       onVerticalDragUpdate: (d) => setState(() {
-        _offset = (_offset + d.delta.dy).clamp(-ScrollStrip.travel * 1.5, ScrollStrip.travel * 1.5);
+        _offset = (_offset + d.delta.dy).clamp(-widget.travel * 1.5, widget.travel * 1.5);
       }),
       onVerticalDragEnd: (_) => _stop(),
       onVerticalDragCancel: _stop,
       child: SizedBox(
-        width: ScrollStrip.width + 16,
-        height: ScrollStrip.height + 16,
+        width: widget.width + 16,
+        height: widget.height + 16,
         child: Center(
           child: Container(
-            width: ScrollStrip.width,
-            height: ScrollStrip.height,
+            width: widget.width,
+            height: widget.height,
             decoration: BoxDecoration(
               color: Colors.black.withValues(alpha: active ? 0.5 : 0.28),
-              borderRadius: BorderRadius.circular(ScrollStrip.width / 2),
+              borderRadius: BorderRadius.circular(widget.width / 2),
               border: Border.all(color: Colors.white.withValues(alpha: active ? 0.6 : 0.3)),
             ),
             child: Transform.translate(
-              offset: Offset(0, _n * ScrollStrip.travel),
+              offset: Offset(0, _n * widget.travel),
               child: Center(
                 child: Container(
                   key: const ValueKey('scroll-knob'),
-                  width: ScrollStrip.knob - 4,
-                  height: ScrollStrip.knob - 4,
+                  width: widget.knob - 4,
+                  height: widget.knob - 4,
                   decoration: BoxDecoration(color: white, shape: BoxShape.circle),
                 ),
               ),
@@ -463,9 +487,10 @@ class _ScrollStripState extends State<ScrollStrip> {
 
 /// 模拟指针：白色箭头、黑边，尖端在 tip（和 Windows 默认指针差不多）
 class _PointerPainter extends CustomPainter {
-  _PointerPainter(this.tip);
+  _PointerPainter(this.tip, [this.size = 1.0]);
 
   final Offset tip;
+  final double size;
 
   static final Path _arrow = Path()
     ..moveTo(0, 0)
@@ -478,8 +503,8 @@ class _PointerPainter extends CustomPainter {
     ..close();
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final path = _arrow.shift(tip);
+  void paint(Canvas canvas, Size area) {
+    final path = _arrow.transform((Matrix4.identity()..scaleByDouble(size, size, 1, 1)).storage).shift(tip);
     canvas.drawShadow(path, Colors.black, 2, false);
     canvas.drawPath(path, Paint()..color = Colors.white);
     canvas.drawPath(
@@ -493,7 +518,7 @@ class _PointerPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_PointerPainter old) => old.tip != tip;
+  bool shouldRepaint(_PointerPainter old) => old.tip != tip || old.size != size;
 }
 
 /// 键盘面板：一排常用按键 + 一个输入框（用手机自带输入法打字，中文也可以）

@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
@@ -24,18 +26,15 @@ class RemoteApi {
 
   static final http.Client _client = http.Client();
 
-  Uri _uri(List<String> segments, [Map<String, String>? query]) => Uri(
-        scheme: 'http',
-        host: host,
-        port: port,
-        pathSegments: ['api', ...segments],
-        queryParameters: query,
-      );
+  Uri _uri(List<String> segments, [Map<String, String>? query]) =>
+      Uri(scheme: 'http', host: host, port: port, pathSegments: ['api', ...segments], queryParameters: query);
 
   Map<String, String> get _headers => {'X-Token': token};
 
-  Future<http.Response> _send(Future<http.Response> Function() request,
-      {Duration timeout = const Duration(seconds: 15)}) async {
+  Future<http.Response> _send(
+    Future<http.Response> Function() request, {
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
     final http.Response res;
     try {
       res = await request().timeout(timeout);
@@ -63,21 +62,21 @@ class RemoteApi {
   }
 
   Future<PcStatus> status() async {
-    final res = await _send(() => _client.get(_uri(['status']), headers: _headers),
-        timeout: const Duration(seconds: 6));
+    final res = await _send(
+      () => _client.get(_uri(['status']), headers: _headers),
+      timeout: const Duration(seconds: 6),
+    );
     return PcStatus.fromJson(_decode(res) as Map<String, dynamic>);
   }
 
   Future<String> lock() => _postAction(['lock']);
   Future<String> monitorOff() => _postAction(['monitor-off']);
   Future<String> sleep() => _postAction(['sleep']);
-  Future<String> shutdown({int delaySeconds = 60}) =>
-      _postAction(['shutdown'], {'delay': '$delaySeconds'});
+  Future<String> shutdown({int delaySeconds = 60}) => _postAction(['shutdown'], {'delay': '$delaySeconds'});
   Future<String> cancelShutdown() => _postAction(['shutdown', 'cancel']);
 
   /// name: up / down / mute / playpause / next / prev
-  Future<String> key(String name, {int times = 1}) =>
-      _postAction(['key', name], {'times': '$times'});
+  Future<String> key(String name, {int times = 1}) => _postAction(['key', name], {'times': '$times'});
 
   Future<String> getClipboard() async {
     final res = await _send(() => _client.get(_uri(['clipboard']), headers: _headers));
@@ -85,18 +84,19 @@ class RemoteApi {
   }
 
   Future<String> setClipboard(String text) async {
-    final res = await _send(() => _client.post(
-          _uri(['clipboard']),
-          headers: {..._headers, 'Content-Type': 'application/json'},
-          body: jsonEncode({'text': text}),
-        ));
+    final res = await _send(
+      () => _client.post(
+        _uri(['clipboard']),
+        headers: {..._headers, 'Content-Type': 'application/json'},
+        body: jsonEncode({'text': text}),
+      ),
+    );
     return (_decode(res)['message'] as String?) ?? '好';
   }
 
   Future<Uint8List> screenshot({double scale = 0.5, int quality = 70}) async {
     final res = await _send(
-      () => _client.get(_uri(['screenshot'], {'scale': '$scale', 'quality': '$quality'}),
-          headers: _headers),
+      () => _client.get(_uri(['screenshot'], {'scale': '$scale', 'quality': '$quality'}), headers: _headers),
       timeout: const Duration(seconds: 30),
     );
     return res.bodyBytes;
@@ -111,33 +111,41 @@ class RemoteApi {
 
   /// 主页布局（JSON）。电脑上还没保存过 = null
   Future<Object?> layout() async {
-    final res = await _send(() => _client.get(_uri(['layout']), headers: _headers),
-        timeout: const Duration(seconds: 6));
+    final res = await _send(
+      () => _client.get(_uri(['layout']), headers: _headers),
+      timeout: const Duration(seconds: 6),
+    );
     if (res.statusCode == 204 || res.bodyBytes.isEmpty) return null;
     return _decode(res);
   }
 
   /// 存在电脑上的一组设置（比如 'live' = 实时画面设置）。没存过 = null
   Future<Map<String, dynamic>?> prefs(String name) async {
-    final res = await _send(() => _client.get(_uri(['prefs', name]), headers: _headers),
-        timeout: const Duration(seconds: 4));
+    final res = await _send(
+      () => _client.get(_uri(['prefs', name]), headers: _headers),
+      timeout: const Duration(seconds: 4),
+    );
     if (res.statusCode == 204 || res.bodyBytes.isEmpty) return null;
     return _decode(res) as Map<String, dynamic>;
   }
 
   Future<String> savePrefs(String name, Map<String, dynamic> value) async {
-    final res = await _send(() => _client.put(
-          _uri(['prefs', name]),
-          headers: {..._headers, 'Content-Type': 'application/json'},
-          body: jsonEncode(value),
-        ));
+    final res = await _send(
+      () => _client.put(
+        _uri(['prefs', name]),
+        headers: {..._headers, 'Content-Type': 'application/json'},
+        body: jsonEncode(value),
+      ),
+    );
     return (_decode(res)['message'] as String?) ?? '好';
   }
 
   /// 电脑上备好的最新手机 App 安装包
   Future<UpdateInfo> update() async {
-    final res = await _send(() => _client.get(_uri(['update']), headers: _headers),
-        timeout: const Duration(seconds: 6));
+    final res = await _send(
+      () => _client.get(_uri(['update']), headers: _headers),
+      timeout: const Duration(seconds: 6),
+    );
     return UpdateInfo.fromJson(_decode(res) as Map<String, dynamic>);
   }
 
@@ -145,11 +153,13 @@ class RemoteApi {
   Future<String> saveLayout(Map<String, dynamic>? layout) async {
     final res = layout == null
         ? await _send(() => _client.delete(_uri(['layout']), headers: _headers))
-        : await _send(() => _client.put(
+        : await _send(
+            () => _client.put(
               _uri(['layout']),
               headers: {..._headers, 'Content-Type': 'application/json'},
               body: jsonEncode(layout),
-            ));
+            ),
+          );
     return (_decode(res)['message'] as String?) ?? '好';
   }
 
@@ -192,12 +202,158 @@ class RemoteApi {
   /// now = 马上把窗口放回原处、关掉虚拟屏幕（退出实时画面时）；不填 = 过几秒再收拾（方便马上重连）
   Future<void> streamStop({bool now = false}) => _postAction(['stream', 'stop'], now ? {'now': '1'} : null);
 
+  // ── 照片和文件 ────────────────────────────────────────────────────────
+
+  /// 把一个文件传到电脑。toOutbox = false：手机传来的（存进"来自手机"）；true：界面编辑器放进"发到手机"。
+  /// onProgress(已传, 总共)；cancel 完成 = 取消。返回电脑上存成的文件名
+  Future<String> uploadFile(
+    File file, {
+    required String name,
+    bool toOutbox = false,
+    void Function(int sent, int total)? onProgress,
+    Future<void>? cancel,
+  }) async {
+    final total = await file.length();
+    final req =
+        http.AbortableStreamedRequest(
+            'POST',
+            _uri(['files', toOutbox ? 'outbox' : 'inbox'], {'name': name}),
+            abortTrigger: cancel,
+          )
+          ..headers.addAll(_headers)
+          ..headers['Content-Type'] = 'application/octet-stream'
+          ..contentLength = total;
+    var sent = 0;
+    // addStream 会等网络发出去再读下一块，大视频也不会整个读进内存
+    final feeding = req.sink
+        .addStream(
+          file.openRead().map((chunk) {
+            sent += chunk.length;
+            onProgress?.call(sent, total);
+            return chunk;
+          }),
+        )
+        .then((_) => req.sink.close(), onError: (Object _) => req.sink.close());
+    final res = await _sendStreamed(req);
+    await feeding;
+    return (_decode(res)['name'] as String?) ?? name;
+  }
+
+  /// 电脑上"发到手机"文件夹里的文件
+  Future<List<RemoteFile>> outbox() async {
+    final res = await _send(() => _client.get(_uri(['files', 'outbox']), headers: _headers));
+    return [
+      for (final f in ((_decode(res) as Map<String, dynamic>)['files'] as List? ?? []))
+        if (f is Map<String, dynamic>) RemoteFile.fromJson(f),
+    ];
+  }
+
+  /// 把"发到手机"里的一个文件下载到 target
+  Future<void> downloadFile(
+    String name,
+    File target, {
+    void Function(int received, int total)? onProgress,
+    Future<void>? cancel,
+  }) async {
+    final req = http.AbortableRequest('GET', _uri(['files', 'outbox', name]), abortTrigger: cancel)
+      ..headers.addAll(_headers);
+    final http.StreamedResponse res;
+    try {
+      res = await _client.send(req).timeout(const Duration(seconds: 20));
+    } on http.RequestAbortedException {
+      throw ApiException('已取消');
+    } on Exception {
+      throw ApiException('连不上电脑，请确认 Tailscale 已连接、电脑端遥控器正在运行');
+    }
+    if (res.statusCode >= 400) _throwFor(res.statusCode, await res.stream.toBytes());
+    final total = res.contentLength ?? 0;
+    var received = 0;
+    final out = target.openWrite();
+    try {
+      await for (final chunk in res.stream) {
+        out.add(chunk);
+        received += chunk.length;
+        onProgress?.call(received, total);
+      }
+    } on http.RequestAbortedException {
+      throw ApiException('已取消');
+    } on Exception {
+      throw ApiException('没收完，连接断了');
+    } finally {
+      await out.close();
+    }
+    if (total > 0 && received != total) throw ApiException('没收完，连接断了');
+  }
+
+  Future<String> deleteFromOutbox(String name) async {
+    final res = await _send(() => _client.delete(_uri(['files', 'outbox', name]), headers: _headers));
+    return (_decode(res)['message'] as String?) ?? '好';
+  }
+
+  /// 在电脑上打开文件夹：outbox = "发到手机"，否则"来自手机"
+  Future<String> openFolder({bool outbox = false}) =>
+      _postAction(['files', 'open'], {'which': outbox ? 'outbox' : 'inbox'});
+
+  Future<http.Response> _sendStreamed(http.BaseRequest req) async {
+    final http.Response res;
+    try {
+      res = await http.Response.fromStream(await _client.send(req));
+    } on http.RequestAbortedException {
+      throw ApiException('已取消');
+    } on Exception {
+      throw ApiException('没传完，连接断了。请确认 Tailscale 已连接、电脑端遥控器正在运行');
+    }
+    if (res.statusCode >= 400) _throwFor(res.statusCode, res.bodyBytes);
+    return res;
+  }
+
+  Never _throwFor(int status, List<int> body) {
+    if (status == 401) throw ApiException('令牌错误，请在设置里重新填写');
+    var message = '出错了（$status）';
+    try {
+      message = (jsonDecode(utf8.decode(body))['error'] as String?) ?? message;
+    } catch (_) {}
+    throw ApiException(message);
+  }
+
   /// 看屏幕前先问电脑：虚拟屏幕驱动装没装、主屏能选哪些分辨率和缩放
   Future<StreamInfo> streamInfo() async {
-    final res = await _send(() => _client.get(_uri(['stream', 'info']), headers: _headers),
-        timeout: const Duration(seconds: 6));
+    final res = await _send(
+      () => _client.get(_uri(['stream', 'info']), headers: _headers),
+      timeout: const Duration(seconds: 6),
+    );
     return StreamInfo.fromJson(_decode(res) as Map<String, dynamic>);
   }
+}
+
+/// 电脑上"发到手机"文件夹里的一个文件
+class RemoteFile {
+  const RemoteFile({required this.name, required this.size, required this.time, required this.kind});
+
+  final String name;
+  final int size;
+  final DateTime time;
+
+  /// image / video / other
+  final String kind;
+
+  bool get isImage => kind == 'image';
+  bool get isVideo => kind == 'video';
+
+  factory RemoteFile.fromJson(Map<String, dynamic> j) => RemoteFile(
+    name: j['name'] as String? ?? '',
+    size: (j['size'] as num?)?.toInt() ?? 0,
+    time: DateTime.fromMillisecondsSinceEpoch((j['time'] as num?)?.toInt() ?? 0),
+    kind: j['kind'] as String? ?? 'other',
+  );
+}
+
+/// 1.5 MB 这样的大小
+String formatSize(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
+  if (bytes < 1024 * 1024 * 1024) return '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB';
+  return '${(bytes / 1024 / 1024 / 1024).toStringAsFixed(2)} GB';
 }
 
 /// 电脑端 /api/stream/info 的内容
@@ -213,10 +369,10 @@ class StreamInfo {
   final MainScreenInfo? main;
 
   factory StreamInfo.fromJson(Map<String, dynamic> j) => StreamInfo(
-        virtualDisplay: j['virtualDisplay'] == true,
-        virtualScales: _ints(j['virtualScales']),
-        main: j['main'] is Map<String, dynamic> ? MainScreenInfo.fromJson(j['main'] as Map<String, dynamic>) : null,
-      );
+    virtualDisplay: j['virtualDisplay'] == true,
+    virtualScales: _ints(j['virtualScales']),
+    main: j['main'] is Map<String, dynamic> ? MainScreenInfo.fromJson(j['main'] as Map<String, dynamic>) : null,
+  );
 }
 
 class MainScreenInfo {
@@ -242,18 +398,18 @@ class MainScreenInfo {
   final int originalWidth, originalHeight, originalScale;
 
   factory MainScreenInfo.fromJson(Map<String, dynamic> j) => MainScreenInfo(
-        width: (j['width'] as num?)?.toInt() ?? 0,
-        height: (j['height'] as num?)?.toInt() ?? 0,
-        scale: (j['scale'] as num?)?.toInt() ?? 0,
-        scales: _ints(j['scales']),
-        modes: [
-          for (final m in (j['modes'] as List? ?? []))
-            if (m is List && m.length == 2) ((m[0] as num).toInt(), (m[1] as num).toInt()),
-        ],
-        originalWidth: (j['originalWidth'] as num?)?.toInt() ?? 0,
-        originalHeight: (j['originalHeight'] as num?)?.toInt() ?? 0,
-        originalScale: (j['originalScale'] as num?)?.toInt() ?? 0,
-      );
+    width: (j['width'] as num?)?.toInt() ?? 0,
+    height: (j['height'] as num?)?.toInt() ?? 0,
+    scale: (j['scale'] as num?)?.toInt() ?? 0,
+    scales: _ints(j['scales']),
+    modes: [
+      for (final m in (j['modes'] as List? ?? []))
+        if (m is List && m.length == 2) ((m[0] as num).toInt(), (m[1] as num).toInt()),
+    ],
+    originalWidth: (j['originalWidth'] as num?)?.toInt() ?? 0,
+    originalHeight: (j['originalHeight'] as num?)?.toInt() ?? 0,
+    originalScale: (j['originalScale'] as num?)?.toInt() ?? 0,
+  );
 }
 
 List<int> _ints(Object? v) => [for (final x in (v as List? ?? [])) (x as num).toInt()];
@@ -269,13 +425,13 @@ class PcStatus {
   });
 
   factory PcStatus.fromJson(Map<String, dynamic> j) => PcStatus(
-        host: j['host'] as String? ?? '',
-        time: j['time'] as String? ?? '',
-        uptime: j['uptime'] as String? ?? '',
-        cpuPercent: (j['cpuPercent'] as num?)?.toDouble() ?? 0,
-        memoryPercent: (j['memoryPercent'] as num?)?.toInt() ?? 0,
-        memoryTotalGB: (j['memoryTotalGB'] as num?)?.toDouble() ?? 0,
-      );
+    host: j['host'] as String? ?? '',
+    time: j['time'] as String? ?? '',
+    uptime: j['uptime'] as String? ?? '',
+    cpuPercent: (j['cpuPercent'] as num?)?.toDouble() ?? 0,
+    memoryPercent: (j['memoryPercent'] as num?)?.toInt() ?? 0,
+    memoryTotalGB: (j['memoryTotalGB'] as num?)?.toDouble() ?? 0,
+  );
 
   final String host;
   final String time;

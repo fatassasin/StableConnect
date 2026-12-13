@@ -36,8 +36,9 @@ const builtInActions = <ActionDef>[
   ActionDef('next', '下一首', 'skip_next', '声音和播放'),
   ActionDef('clip-send', '手机→电脑', 'upload', '剪贴板和屏幕'),
   ActionDef('clip-fetch', '电脑→手机', 'download', '剪贴板和屏幕'),
-  ActionDef('live', '实时画面', 'live', '剪贴板和屏幕'),
   ActionDef('screenshot', '截图', 'screenshot', '剪贴板和屏幕'),
+  ActionDef('photo-up', '照片传到电脑', 'photo_up', '照片和视频'),
+  ActionDef('photo-down', '从电脑收照片', 'photo_down', '照片和视频'),
 ];
 
 /// 找功能。程序类的功能只有电脑上还配置着这个程序时才算存在
@@ -78,6 +79,8 @@ const iconChoices = <String, IconData>{
   'live': Icons.live_tv,
   'screenshot': Icons.screenshot_monitor,
   'camera': Icons.photo_camera,
+  'photo_up': Icons.add_photo_alternate,
+  'photo_down': Icons.photo_library,
   'apps': Icons.apps,
   'folder': Icons.folder,
   'web': Icons.public,
@@ -193,14 +196,19 @@ class HomeLayout {
   static final HomeLayout defaults = HomeLayout([
     LayoutSection(title: '电源', items: _items(['lock', 'monitor-off', 'sleep', 'shutdown', 'shutdown-cancel'])),
     LayoutSection(title: '声音和播放', items: _items(['vol-down', 'vol-up', 'mute', 'prev', 'playpause', 'next'])),
-    LayoutSection(title: '剪贴板和屏幕', items: _items(['clip-send', 'clip-fetch', 'live', 'screenshot'])),
+    LayoutSection(title: '剪贴板和屏幕', items: _items(['clip-send', 'clip-fetch', 'screenshot'])),
+    LayoutSection(title: '照片和视频', items: _items(['photo-up', 'photo-down'])),
     const LayoutSection(title: '打开程序', apps: true),
   ]);
+
+  /// 布局格式里"功能"的版本：2 = 加了照片和视频、实时画面挪到主页顶上（不再是按钮）
+  static const features = 2;
 
   static List<LayoutItem> _items(List<String> ids) => [for (final id in ids) LayoutItem(action: id)];
 
   Map<String, dynamic> toJson() => {
         'version': version,
+        'features': features,
         'sections': [for (final s in sections) s.toJson()],
       };
 
@@ -209,10 +217,25 @@ class HomeLayout {
     if (j is! Map || j['sections'] is! List) return null;
     final v = j['version'];
     if (v is num && v > version) return null;
-    return HomeLayout([
+    var layout = HomeLayout([
       for (final s in j['sections'] as List)
         ?LayoutSection.fromJson(s),
     ]);
+    final f = j['features'];
+    if (f is! num || f < 2) layout = layout._upgradeTo2();
+    return layout;
+  }
+
+  /// 老布局：去掉"实时画面"按钮（挪到主页顶上了），在"打开程序"前面加上"照片和视频"
+  HomeLayout _upgradeTo2() {
+    final list = [
+      for (final s in sections) s.copyWith(items: [for (final i in s.items) if (i.action != 'live') i]),
+    ];
+    if (!referenced.contains('photo-up') && !referenced.contains('photo-down')) {
+      final at = list.indexWhere((s) => s.apps);
+      list.insert(at < 0 ? list.length : at, LayoutSection(title: '照片和视频', items: _items(['photo-up', 'photo-down'])));
+    }
+    return HomeLayout(list);
   }
 
   /// 布局里提到过的所有功能（包括隐藏的）

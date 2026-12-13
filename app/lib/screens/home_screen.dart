@@ -14,6 +14,7 @@ import '../live/live_settings_sheet.dart';
 import '../settings.dart';
 import '../update.dart';
 import 'live_screen.dart';
+import 'photos_screen.dart';
 import 'screenshot_screen.dart';
 import 'settings_screen.dart';
 
@@ -295,15 +296,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       case 'clip-fetch':
         return _fetchClipboard();
       case 'live':
-        if (AppMode.onServerPc) {
-          // 在被遥控的电脑上：看自己的屏幕会无限套娃，改成打开实时画面的设置
-          _toast('电脑上不能看自己的画面，这里可以改实时画面的设置');
-          return _editLiveSettings(context);
-        }
-        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => LiveScreen(api: api)));
+        return _openLive();
+      case 'photo-up':
+        final result = await sendPhotosToPc(context, api);
+        if (result != null && mounted) _toast(result, error: !result.startsWith('已传'));
+      case 'photo-down':
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ReceiveScreen(api: api)));
       case 'screenshot':
         await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ScreenshotScreen(api: api)));
     }
+  }
+
+  /// 实时画面。在被遥控的电脑上（界面编辑器）只看界面、不传画面（黑屏），免得自己看自己无限套娃
+  Future<void> _openLive() async {
+    final api = _api;
+    if (api == null) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => LiveScreen(api: api, preview: AppMode.onServerPc)),
+    );
   }
 
   Future<void> _openSettings() async {
@@ -413,7 +423,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ),
                     const SizedBox(height: 8),
                   ],
-                  _StatusCard(status: _status, error: _statusError),
+                  _LiveCard(status: _status, error: _statusError, onTap: _openLive),
                   for (final (title, buttons) in resolveLayout(_layout, _apps)) ...[
                     const SizedBox(height: 16),
                     _Section(title: title, children: [
@@ -433,91 +443,74 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 }
 
-class _StatusCard extends StatelessWidget {
-  const _StatusCard({required this.status, required this.error});
+/// 主页最上面：大大的"实时画面"按钮，顺便显示电脑连没连上
+class _LiveCard extends StatelessWidget {
+  const _LiveCard({required this.status, required this.error, required this.onTap});
 
   final PcStatus? status;
   final String? error;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
     final s = status;
     final online = error == null && s != null;
     return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 10,
-                  height: 10,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: online ? Colors.green : (error != null ? scheme.error : scheme.outline),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    s?.host ?? '电脑',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-                if (s != null)
-                  Text('已开机 ${s.uptime}', style: TextStyle(color: scheme.onSurfaceVariant)),
-              ],
-            ),
-            const SizedBox(height: 14),
-            if (error != null)
-              Text(error!, style: TextStyle(color: scheme.error))
-            else if (s == null)
-              const LinearProgressIndicator()
-            else ...[
-              _Meter(label: 'CPU', percent: s.cpuPercent),
-              const SizedBox(height: 10),
-              _Meter(
-                label: '内存',
-                percent: s.memoryPercent.toDouble(),
-                suffix: ' / ${s.memoryTotalGB.toStringAsFixed(0)} GB',
+      key: const ValueKey('live-card'),
+      color: scheme.primaryContainer,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 20, 12, 20),
+          child: Row(
+            children: [
+              Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(color: scheme.primary, borderRadius: BorderRadius.circular(16)),
+                child: Icon(Icons.live_tv, color: scheme.onPrimary, size: 30),
               ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('实时画面', style: text.titleLarge?.copyWith(color: scheme.onPrimaryContainer)),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: online ? Colors.green : (error != null ? scheme.error : scheme.outline),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            online ? '${s.host} 已连接' : (error ?? '正在连接电脑…'),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: text.bodyMedium?.copyWith(
+                              color: error != null ? scheme.error : scheme.onPrimaryContainer.withValues(alpha: 0.8),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right, color: scheme.onPrimaryContainer),
             ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _Meter extends StatelessWidget {
-  const _Meter({required this.label, required this.percent, this.suffix = ''});
-
-  final String label;
-  final double percent;
-  final String suffix;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Row(
-      children: [
-        SizedBox(width: 40, child: Text(label)),
-        Expanded(
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: LinearProgressIndicator(
-              value: (percent / 100).clamp(0, 1),
-              minHeight: 8,
-              backgroundColor: scheme.surfaceContainerHighest,
-            ),
           ),
         ),
-        const SizedBox(width: 10),
-        Text('${percent.toStringAsFixed(0)}%$suffix'),
-      ],
+      ),
     );
   }
 }

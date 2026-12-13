@@ -10,12 +10,13 @@ void main() {
     final json = jsonEncode(HomeLayout.defaults.toJson());
     final back = HomeLayout.fromJson(jsonDecode(json))!;
     expect(jsonEncode(back.toJson()), json);
-    expect(back.sections.map((s) => s.title), ['电源', '声音和播放', '剪贴板和屏幕', '打开程序']);
+    expect(back.sections.map((s) => s.title), ['电源', '声音和播放', '剪贴板和屏幕', '照片和视频', '打开程序']);
   });
 
   test('读布局：坏的条目、不认识的图标、更新的版本', () {
     final l = HomeLayout.fromJson({
       'version': 1,
+      'features': HomeLayout.features,
       'sections': [
         {
           'title': 'A',
@@ -36,15 +37,48 @@ void main() {
     expect(HomeLayout.fromJson('乱码'), isNull);
   });
 
+  test('老布局升级：去掉"实时画面"按钮，加上"照片和视频"分组', () {
+    final l = HomeLayout.fromJson({
+      'version': 1,
+      'sections': [
+        {
+          'title': '电源',
+          'items': [
+            {'action': 'live'},
+            {'action': 'lock'},
+          ],
+        },
+        {'title': '打开程序', 'apps': true, 'items': []},
+      ],
+    })!;
+    expect(l.sections.map((s) => s.title), ['电源', '照片和视频', '打开程序']);
+    expect(l.sections.first.items.map((i) => i.action), ['lock']);
+    expect(l.sections[1].items.map((i) => i.action), ['photo-up', 'photo-down']);
+    // 升级后再存再读不会重复加
+    final again = HomeLayout.fromJson(l.toJson())!;
+    expect(again.sections.length, 3);
+    expect(again.toJson()['features'], HomeLayout.features);
+  });
+
   test('主页显示：隐藏的、电脑上没有的程序不显示；新程序自动进"打开程序"；空分组不显示', () {
     final layout = HomeLayout([
-      LayoutSection(title: '常用', items: [
-        const LayoutItem(action: 'lock', label: '锁上'),
-        const LayoutItem(action: 'mute', hidden: true),
-        LayoutItem(action: appAction('已删掉的程序')),
-      ]),
-      const LayoutSection(title: '空的', items: [LayoutItem(action: 'next', hidden: true)]),
-      LayoutSection(title: '程序', apps: true, items: [LayoutItem(action: appAction('记事本'))]),
+      LayoutSection(
+        title: '常用',
+        items: [
+          const LayoutItem(action: 'lock', label: '锁上'),
+          const LayoutItem(action: 'mute', hidden: true),
+          LayoutItem(action: appAction('已删掉的程序')),
+        ],
+      ),
+      const LayoutSection(
+        title: '空的',
+        items: [LayoutItem(action: 'next', hidden: true)],
+      ),
+      LayoutSection(
+        title: '程序',
+        apps: true,
+        items: [LayoutItem(action: appAction('记事本'))],
+      ),
     ]);
     final shown = resolveLayout(layout, ['记事本', '计算器']);
     expect(shown.map((s) => s.$1), ['常用', '程序']);
@@ -56,24 +90,28 @@ void main() {
     tester.view.physicalSize = const Size(1179, 2556);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(MaterialApp(
-      home: Builder(
-        builder: (context) => Scaffold(
-          body: Center(
-            child: FilledButton(
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => LayoutEditorScreen(
-                  initial: HomeLayout.defaults,
-                  apps: const ['记事本'],
-                  onSave: (l) async => saved.add(l),
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: FilledButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => LayoutEditorScreen(
+                      initial: HomeLayout.defaults,
+                      apps: const ['记事本'],
+                      onSave: (l) async => saved.add(l),
+                    ),
+                  ),
                 ),
-              )),
-              child: const Text('打开'),
+                child: const Text('打开'),
+              ),
             ),
           ),
         ),
       ),
-    ));
+    );
     await tester.tap(find.text('打开'));
     await tester.pumpAndSettle();
     return tester.state<LayoutEditorScreenState>(find.byType(LayoutEditorScreen));
@@ -87,10 +125,12 @@ void main() {
     expect(editor.layout.sections.last.items.single.action, appAction('记事本'));
 
     // 隐藏"锁屏"
-    await tester.tap(find.descendant(
-      of: find.ancestor(of: find.text('锁屏'), matching: find.byType(ListTile)),
-      matching: find.byTooltip('隐藏'),
-    ));
+    await tester.tap(
+      find.descendant(
+        of: find.ancestor(of: find.text('锁屏'), matching: find.byType(ListTile)),
+        matching: find.byTooltip('隐藏'),
+      ),
+    );
     await tester.pump();
     expect(find.text('已隐藏'), findsOneWidget);
 
@@ -130,14 +170,16 @@ void main() {
     expect(find.text('原来叫「静音」'), findsOneWidget);
 
     // 删除"电源"分组（里面有按钮，要确认）
-    await tester.tap(find.descendant(
-      of: find.ancestor(of: find.text('电源'), matching: find.byType(ListTile)),
-      matching: find.byTooltip('删除分组'),
-    ));
+    await tester.tap(
+      find.descendant(
+        of: find.ancestor(of: find.text('电源'), matching: find.byType(ListTile)),
+        matching: find.byTooltip('删除分组'),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, '删除'));
     await tester.pumpAndSettle();
-    expect(editor.layout.sections.map((s) => s.title), ['声音和播放', '剪贴板和屏幕', '打开程序']);
+    expect(editor.layout.sections.map((s) => s.title), ['声音和播放', '剪贴板和屏幕', '照片和视频', '打开程序']);
 
     // 有改动时按返回：先问
     await tester.pageBack();

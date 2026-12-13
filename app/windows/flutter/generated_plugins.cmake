@@ -3,8 +3,11 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
+  desktop_drop
+  file_selector_windows
   flutter_secure_storage_windows
   flutter_webrtc
+  gal
   url_launcher_windows
 )
 

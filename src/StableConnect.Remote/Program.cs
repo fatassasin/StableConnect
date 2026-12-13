@@ -81,6 +81,7 @@ DisplayTopology.Init(dataDir, Log);
 // 手机 App 的新版：自动从 GitHub 下载打包好的安装包
 AppUpdates.Init(dataDir, config.UpdateRepo, Log);
 TailscaleHttps.Init(config.Port, Log);
+PhoneFiles.Init(config.PhotoFolder);
 
 Tray.SetStatus("正在等待 Tailscale 连接……");
 IPAddress? tailscaleIp = await TailscaleNet.WaitForIpAsync(TimeSpan.FromSeconds(120));
@@ -300,6 +301,9 @@ api.MapPut("/prefs/{name}", async (string name, HttpRequest req) =>
     File.Move(path + ".tmp", path, overwrite: true);
     return Ok("设置已保存");
 });
+
+// 手机 ↔ 电脑传照片、视频
+PhoneFiles.Map(api, Log);
 
 // 手机 App 有没有新版：build = 电脑上备好的最新版本号（0 = 还没有），
 // url = 给 AltStore 的下载地址（不用令牌，用下载密钥；地址按手机连进来的方式拼，保证手机能访问）

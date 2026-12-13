@@ -22,9 +22,12 @@ import '../platform/device_shell.dart';
 /// 可以看"虚拟屏幕"（电脑多出一块屏，分辨率和方向由手机定）或"电脑主屏"。
 /// 操作方式有两种：直接触控（像平板）、鼠标（手机当触控板）。
 class LiveScreen extends StatefulWidget {
-  const LiveScreen({super.key, required this.api});
+  const LiveScreen({super.key, required this.api, this.preview = false});
 
   final RemoteApi api;
+
+  /// 只看界面、不连画面（黑屏）：电脑上的界面编辑器用——在被遥控的电脑上看自己会无限套娃
+  final bool preview;
 
   @override
   State<LiveScreen> createState() => _LiveScreenState();
@@ -81,7 +84,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     DeviceShell.setImmersive(true);
     // 看画面时手机不会自动锁屏；离开这个页面就恢复
-    WakelockPlus.enable();
+    if (!widget.preview) WakelockPlus.enable();
     _renderer.onResize = () {
       if (mounted) setState(() {});
     };
@@ -89,9 +92,9 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _start() async {
-    await _renderer.initialize();
+    if (!widget.preview) await _renderer.initialize();
     _prefs = await LivePrefs.load(api: widget.api);
-    unawaited(LivePrefs.markLive(true)); // 下次打开 App 可以直接回到这里
+    if (!widget.preview) unawaited(LivePrefs.markLive(true)); // 下次打开 App 可以直接回到这里
     try {
       _info = await widget.api.streamInfo();
     } catch (_) {
@@ -110,10 +113,12 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     DeviceShell.setImmersive(false);
     DeviceShell.setPreferredOrientations([]);
     _screenScale.dispose();
-    WakelockPlus.disable();
-    unawaited(LivePrefs.markLive(false)); // 自己退出实时画面：下次打开 App 回主页
-    _disconnect(leaving: true);
-    _renderer.dispose();
+    if (!widget.preview) WakelockPlus.disable();
+    if (!widget.preview) {
+      unawaited(LivePrefs.markLive(false)); // 自己退出实时画面：下次打开 App 回主页
+      _disconnect(leaving: true);
+      _renderer.dispose();
+    }
     super.dispose();
   }
 
@@ -167,6 +172,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   // ── 连接 ───────────────────────────────────────────────────────────────
 
   Future<void> _connect() async {
+    if (widget.preview) return _fakeConnect();
     await _disconnect();
     if (!mounted) return;
     setState(() {
@@ -329,8 +335,35 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     return (w: size.$1, h: size.$2, scale: _prefs.mainScale, solo: false, cursor: _prefs.showRemoteCursor);
   }
 
+  /// 预览：假装连上了，画面区域按要的分辨率画成黑的
+  void _fakeConnect() {
+    if (!mounted) return;
+    setState(() {
+      _connected = true;
+      _status = '';
+      _error = null;
+      _serverStatus = null;
+      _stats = '预览';
+      _applyPreviewSize();
+    });
+    Future.delayed(const Duration(seconds: 3), () {
+      if (mounted && !_keyboard) setState(() => _showBar = false);
+    });
+  }
+
+  void _applyPreviewSize() {
+    final want = _wantedDisplay;
+    final main = _info?.main;
+    _screenW = want.w > 0 ? want.w : (main?.width ?? 1920);
+    _screenH = want.h > 0 ? want.h : (main?.height ?? 1080);
+  }
+
   /// 把现在要的分辨率和缩放告诉电脑（和上次一样就不发）
   void _sendDisplay() {
+    if (widget.preview) {
+      if (mounted) setState(_applyPreviewSize);
+      return;
+    }
     if (!mounted || _pc == null) return;
     final want = _wantedDisplay;
     if (want == _requested) return;
@@ -452,7 +485,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     _trackPhone(context);
     final waiting = _error ?? (_status.isNotEmpty ? _status : _serverStatus) ??
-        (_connected && _renderer.videoWidth == 0 ? '正在准备画面…' : null);
+        (_connected && !widget.preview && _renderer.videoWidth == 0 ? '正在准备画面…' : null);
     return Scaffold(
       backgroundColor: Colors.black,
       resizeToAvoidBottomInset: false,
@@ -471,7 +504,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                         transform: Matrix4.identity()
                           ..translateByDouble(_pan.dx, _pan.dy, 0, 1)
                           ..scaleByDouble(_zoom, _zoom, 1, 1),
-                        child: RTCVideoView(_renderer),
+                        child: widget.preview ? _PreviewScreen(rect: rect) : RTCVideoView(_renderer),
                       ),
                     ),
                   ),
@@ -488,6 +521,11 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                               pointerSpeed: _prefs.pointerSpeed,
                               scrollSpeed: _prefs.scrollSpeed,
                               scrollStrip: _prefs.scrollStrip,
+                              stripInvert: _prefs.stripInvert,
+                              stripLeft: _prefs.stripLeft,
+                              stripPos: _prefs.stripPos,
+                              stripSize: _prefs.stripSize,
+                              pointerSize: _prefs.pointerSize,
                               send: _send,
                               onPinch: _onPinch,
                             ),
@@ -553,6 +591,61 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     );
   }
 
+  /// 工具栏左上角：现在的分辨率（点一下直接换方案）+ 帧率码率
+  Widget _resolutionMenu() {
+    final stats = Text(_stats,
+        maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70, fontSize: 12));
+    final main = _info?.main;
+    if (!_ready || (!_useVirtual && main == null)) return stats;
+    final want = _wantedDisplay;
+    final current = want.w > 0 ? '${want.w}×${want.h}' : '原样';
+    // 看虚拟屏幕：本机 / 预设 / 自己保存的方案；看主屏：原样 / 显示器支持的分辨率
+    final items = <(String, String, bool)>[
+      if (_useVirtual)
+        for (final r in _prefs.schemes(_phoneResolution)) (r.text, r.title, _prefs.resolution == r)
+      else ...[
+        ('', '原样 ${main!.originalWidth}×${main.originalHeight}', _prefs.mainSize == null),
+        for (final m in main.modes) ('${m.$1}×${m.$2}', '${m.$1}×${m.$2}', _prefs.mainSize == m),
+      ],
+    ];
+    return PopupMenuButton<String>(
+      key: const ValueKey('resolution-menu'),
+      tooltip: '换分辨率',
+      position: PopupMenuPosition.under,
+      onSelected: _pickResolution,
+      itemBuilder: (_) => [
+        for (final (value, title, selected) in items)
+          CheckedPopupMenuItem(value: value, checked: selected, child: Text(title)),
+        const PopupMenuDivider(),
+        const PopupMenuItem(value: '__manage', child: Text('管理方案…')),
+      ],
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(current, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+          const Icon(Icons.arrow_drop_down, color: Colors.white),
+          const SizedBox(width: 4),
+          Flexible(child: stats),
+        ],
+      ),
+    );
+  }
+
+  void _pickResolution(String value) {
+    if (value == '__manage') return _openSettings();
+    setState(() {
+      if (_useVirtual) {
+        final r = _prefs.schemes(_phoneResolution).firstWhere((r) => r.text == value);
+        _prefs.selectScheme(r);
+      } else {
+        final parts = value.split('×');
+        _prefs.mainSize = value.isEmpty ? null : (int.parse(parts[0]), int.parse(parts[1]));
+      }
+    });
+    _prefs.save(api: widget.api);
+    _sendDisplay();
+  }
+
   Widget _topBar(BuildContext context) {
     const white = Colors.white;
     return Positioned(
@@ -573,11 +666,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                   tooltip: '关闭',
                   onPressed: () => Navigator.of(context).pop(),
                 ),
-                Expanded(
-                  child: Text(_stats,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white70, fontSize: 12)),
-                ),
+                Expanded(child: _resolutionMenu()),
                 if (_zoom > 1.01)
                   IconButton(
                     icon: const Icon(Icons.zoom_out_map, color: white),
@@ -627,6 +716,31 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 预览时的"画面"：黑屏 + 细边框，标出电脑屏幕在哪
+class _PreviewScreen extends StatelessWidget {
+  const _PreviewScreen({required this.rect});
+
+  final Rect rect;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        Positioned.fromRect(
+          rect: rect,
+          child: DecoratedBox(
+            key: const ValueKey('live-preview'),
+            decoration: BoxDecoration(color: Colors.black, border: Border.all(color: Colors.white24)),
+            child: const Center(
+              child: Text('预览：电脑上不传画面', style: TextStyle(color: Colors.white38)),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

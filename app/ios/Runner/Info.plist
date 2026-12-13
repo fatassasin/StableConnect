@@ -74,5 +74,14 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于连接你自己的电脑</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>选照片和视频传到你的电脑</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>把电脑发来的照片和视频存进相册</string>
+	<!-- 电脑发来的非照片文件存在 App 的“文稿”里，在“文件”App → 我的 iPhone → StableConnect 能看到 -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 </dict>
 </plist>
