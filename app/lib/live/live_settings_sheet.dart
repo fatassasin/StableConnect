@@ -27,6 +27,9 @@ Future<void> showLiveSettings(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
+    useSafeArea: true, // 不钻到刘海 / 状态栏底下，顶上的把手和关闭按钮一定点得到
+    // 最多占屏幕 85% 高：上面露出一截画面，点那里也能关
+    constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.85),
     builder: (context) => StatefulBuilder(
       builder: (context, setSheet) {
         void change(VoidCallback edit, {bool reconnect = false}) {
@@ -117,7 +120,8 @@ Future<void> showLiveSettings(
               : ValueListenableBuilder<ScreenScale>(valueListenable: screenScale, builder: (_, v, _) => build(v));
         }
 
-        return SafeArea(
+        return _SheetFrame(
+          title: '实时画面设置',
           child: SingleChildScrollView(
             padding: const EdgeInsets.only(bottom: 16),
             child: Column(
@@ -368,4 +372,42 @@ Future<(Resolution, bool)?> _askCustom(BuildContext context, (int, int) current)
       },
     ),
   );
+}
+
+/// 设置面板的外框：顶上一行标题 + 关闭按钮（不跟着滚动），下面是能滚动的内容。
+/// 往下拖标题这一行、点关闭、点面板外面都能关掉。
+class _SheetFrame extends StatelessWidget {
+  const _SheetFrame({required this.title, required this.child});
+
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      top: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 4, 0),
+            child: Row(
+              children: [
+                Expanded(child: Text(title, style: Theme.of(context).textTheme.titleMedium)),
+                IconButton(
+                  key: const ValueKey('live-settings-close'),
+                  tooltip: '关闭',
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.of(context).maybePop(),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Flexible(child: child),
+        ],
+      ),
+    );
+  }
 }

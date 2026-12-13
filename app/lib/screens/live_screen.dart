@@ -112,16 +112,16 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     _screenScale.dispose();
     WakelockPlus.disable();
     unawaited(LivePrefs.markLive(false)); // 自己退出实时画面：下次打开 App 回主页
-    _disconnect();
+    _disconnect(leaving: true);
     _renderer.dispose();
     super.dispose();
   }
 
-  /// 切到后台时 iOS 会暂停 App，连接反正会断，干脆主动断开；回来时自动重连
+  /// 切到后台（或者在后台被划掉）：马上告诉电脑退出——窗口放回原处、关掉虚拟屏幕；回来时自动重连
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused) {
-      _disconnect();
+    if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+      _disconnect(leaving: true);
     } else if (state == AppLifecycleState.resumed && _pc == null && _ready) {
       _connect();
     }
@@ -252,7 +252,11 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       await pc.setRemoteDescription(RTCSessionDescription(answer, 'answer'));
 
       _lastBytes = null;
-      _statsTimer = Timer.periodic(const Duration(seconds: 1), (_) => _updateStats());
+      _statsTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        // 心跳：电脑 4 秒收不到就当 App 被关掉了，马上收拾（不用等连接超时的二十多秒）
+        _send({'t': 'hb'});
+        _updateStats();
+      });
     } on ApiException catch (e) {
       await _disconnect();
       if (mounted) setState(() => _error = e.message);
@@ -262,17 +266,22 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _disconnect() async {
+  /// leaving = 真的不看了（退出、切到后台）：先告诉电脑马上收拾。
+  /// 只是重连（换画质等）时不告诉——新连接一来电脑就接着用原来的虚拟屏幕，窗口也不来回挪
+  Future<void> _disconnect({bool leaving = false}) async {
     _statsTimer?.cancel();
     _statsTimer = null;
     final pc = _pc;
+    if (pc != null && leaving) {
+      // 数据通道最快（已经连着）；再补一个 HTTP 请求，两条都在 App 被暂停前发出去
+      _send({'t': 'bye'});
+      unawaited(widget.api.streamStop(now: true).catchError((_) {}));
+    }
     _pc = null;
     _channel = null;
     if (pc != null) {
       _renderer.srcObject = null;
       await pc.close();
-      // 告诉电脑停止抓屏（失败也没关系，电脑发现连接断开后也会自己停）
-      unawaited(widget.api.streamStop().catchError((_) {}));
     }
   }
 

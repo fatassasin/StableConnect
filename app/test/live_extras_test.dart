@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stableconnect/live/input_layers.dart';
 import 'package:stableconnect/live/live_prefs.dart';
+import 'package:stableconnect/live/live_settings_sheet.dart';
 
 void main() {
   const rect = Rect.fromLTWH(0, 100, 400, 225);
@@ -33,13 +34,34 @@ void main() {
       .where((m) => m['t'] == type)
       .fold(0.0, (a, m) => a + ((m[key] as num?)?.toDouble() ?? 0));
 
-  testWidgets('右侧滚动条：上下拖就发滚轮', (t) async {
+  testWidgets('右侧滚动滑块：推开就一直滚，推得越远越快，松手停', (t) async {
     final sent = await pump(t);
     final strip = find.byKey(const ValueKey('scroll-strip'));
     expect(strip, findsOneWidget);
-    await t.drag(strip, const Offset(0, -60));
-    await t.pump(const Duration(milliseconds: 100));
-    expect(sent.where((m) => m['t'] == 'wheel'), isNotEmpty);
+    expect(t.getSize(strip).height, lessThan(100)); // 比原来小一半
+
+    Future<double> hold(double dy) async {
+      sent.clear();
+      final g = await t.startGesture(t.getCenter(strip));
+      await g.moveBy(Offset(0, dy.sign * 20)); // 先越过拖动的起步距离
+      await g.moveBy(Offset(0, dy - dy.sign * 20));
+      for (var i = 0; i < 15; i++) {
+        await t.pump(const Duration(milliseconds: 33));
+      }
+      final total = sum(sent, 'wheel', 'dy');
+      await g.up();
+      await t.pump(const Duration(milliseconds: 100));
+      sent.clear();
+      await t.pump(const Duration(milliseconds: 500));
+      expect(sent, isEmpty, reason: '松手后不再滚');
+      return total;
+    }
+
+    final small = await hold(-12);
+    final big = await hold(-31);
+    expect(small, lessThan(0)); // 往上推 = 和手指往上滑一样
+    expect(big, lessThan(small * 3)); // 推到头快得多
+    expect(await hold(31), greaterThan(0));
     expect(sent.where((m) => m['t'] == 'move'), isEmpty);
   });
 
@@ -84,5 +106,36 @@ void main() {
     expect(d.pointerSpeed, 1.0);
     expect(d.scrollStrip, isTrue);
     expect(d.resumeLive, isTrue);
+  });
+
+  testWidgets('实时画面设置：右上角有关闭按钮，点了就回到画面', (t) async {
+    t.view.physicalSize = const Size(1179, 2556);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(MaterialApp(
+      home: Builder(
+        builder: (context) => Center(
+          child: TextButton(
+            onPressed: () => showLiveSettings(
+              context,
+              prefs: LivePrefs(),
+              phone: const Resolution(2556, 1179),
+              phoneIsPortrait: true,
+              virtualAvailable: true,
+              onChanged: ({bool reconnect = false}) {},
+            ),
+            child: const Text('打开设置'),
+          ),
+        ),
+      ),
+    ));
+    await t.tap(find.text('打开设置'));
+    await t.pumpAndSettle();
+    expect(find.text('实时画面设置'), findsOneWidget);
+    // 面板不会盖满整个屏幕（上面露出一截，点那里也能关）
+    expect(t.getTopLeft(find.byType(BottomSheet)).dy, greaterThan(50));
+    await t.tap(find.byKey(const ValueKey('live-settings-close')));
+    await t.pumpAndSettle();
+    expect(find.text('实时画面设置'), findsNothing);
   });
 }

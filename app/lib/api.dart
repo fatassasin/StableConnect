@@ -189,7 +189,8 @@ class RemoteApi {
     return _decode(res)['sdp'] as String;
   }
 
-  Future<void> streamStop() => _postAction(['stream', 'stop']);
+  /// now = 马上把窗口放回原处、关掉虚拟屏幕（退出实时画面时）；不填 = 过几秒再收拾（方便马上重连）
+  Future<void> streamStop({bool now = false}) => _postAction(['stream', 'stop'], now ? {'now': '1'} : null);
 
   /// 看屏幕前先问电脑：虚拟屏幕驱动装没装、主屏能选哪些分辨率和缩放
   Future<StreamInfo> streamInfo() async {

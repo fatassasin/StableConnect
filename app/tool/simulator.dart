@@ -22,11 +22,16 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:stableconnect/app_mode.dart';
 import 'package:stableconnect/main.dart';
 import 'package:stableconnect/platform/device_shell.dart';
 import 'package:stableconnect/settings.dart';
 
 void main() {
+  // 模拟器 / 界面编辑器就跑在被遥控的电脑上：不能看自己的实时画面
+  AppMode.onServerPc = true;
+  // 从托盘图标打开（遥控器会告诉我们配置文件在哪）：直接进"编辑主页"
+  AppMode.openEditorOnStart = Platform.environment['SC_REMOTE_CONFIG'] != null;
   SimBinding();
   runApp(const SimulatorApp());
 }

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
+import '../app_mode.dart';
 import '../layout/home_layout.dart';
 import '../layout/layout_editor_screen.dart';
 import '../live/live_prefs.dart';
@@ -89,6 +90,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _loadLayout();
     _checkUpdate(force: true);
     _maybeResumeLive();
+    _maybeOpenEditor();
+  }
+
+  /// 从托盘图标打开界面编辑器：布局读好后直接进"编辑主页"
+  Future<void> _maybeOpenEditor() async {
+    if (_api == null || !AppMode.takeOpenEditor()) return;
+    await _loadLayout();
+    if (mounted) await _editLayout();
   }
 
   /// 上次关 App 时停在实时画面（而且设置里开着"记住实时画面"）：直接进去
@@ -96,7 +105,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (_resumeChecked) return;
     _resumeChecked = true;
     final api = _api;
-    if (api == null || !await LivePrefs.wasLive()) return;
+    if (api == null || AppMode.onServerPc || !await LivePrefs.wasLive()) return;
     final prefs = await LivePrefs.load();
     if (!prefs.resumeLive || !mounted || api != _api) return;
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => LiveScreen(api: api)));
@@ -278,6 +287,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       case 'clip-fetch':
         return _fetchClipboard();
       case 'live':
+        if (AppMode.onServerPc) {
+          // 在被遥控的电脑上：看自己的屏幕会无限套娃，改成打开实时画面的设置
+          _toast('电脑上不能看自己的画面，这里可以改实时画面的设置');
+          return _editLiveSettings(context);
+        }
         await Navigator.of(context).push(MaterialPageRoute(builder: (_) => LiveScreen(api: api)));
       case 'screenshot':
         await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ScreenshotScreen(api: api)));

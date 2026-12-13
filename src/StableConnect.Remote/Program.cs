@@ -374,7 +374,8 @@ api.MapGet("/stream/info", () => Results.Ok(new
     main = MainDisplay.Info(),
 }));
 
-api.MapPost("/stream/stop", () => { ScreenStream.StopAll(); return Ok("已停止"); });
+// now=1：手机退出实时画面，窗口马上放回原处、虚拟屏幕马上关；不带 = 过几秒再收拾（方便重连）
+api.MapPost("/stream/stop", (int? now) => { ScreenStream.StopAll(now == 1); return Ok("已停止"); });
 
 // ── 4. 启动 ─────────────────────────────────────────────────────────────
 Logger.Plain("");
@@ -422,7 +423,7 @@ if (tailscaleIp != null)
 {
     Tray.SetStatus($"手机访问：http://{tailscaleIp}:{config.Port}");
     if (!autostarted)
-        Tray.Balloon("遥控器已在后台运行", "图标在这里。右键可以打开界面编辑器、查看运行记录、退出。");
+        Tray.Balloon("遥控器已在后台运行", "图标在这里。点一下打开界面编辑器；右键可以查看运行记录、退出。");
 }
 else
 {

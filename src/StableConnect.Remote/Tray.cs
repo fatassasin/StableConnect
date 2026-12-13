@@ -37,7 +37,8 @@ static class Tray
                 ContextMenuStrip = BuildMenu(),
                 Visible = true,
             };
-            icon.DoubleClick += (_, _) => ShowLog();
+            // 左键点图标：直接打开界面编辑器（进"编辑主页"）；右键是菜单
+            icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) Editor.Open(configPath); };
             ready.Set();
             Application.Run();
         })
@@ -67,7 +68,7 @@ static class Tray
         menu.Items.Add(title);
         menu.Items.Add(statusItem);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(new ToolStripMenuItem("打开界面编辑器", null, (_, _) => Editor.Open(configPath)));
+        menu.Items.Add(new ToolStripMenuItem("打开界面编辑器（左键点图标也行）", null, (_, _) => Editor.Open(configPath)));
         menu.Items.Add(new ToolStripMenuItem("查看运行记录", null, (_, _) => ShowLog()));
         menu.Items.Add(new ToolStripMenuItem("打开配置文件夹", null,
             (_, _) => OpenFolder(Path.GetDirectoryName(configPath)!)));

@@ -21,6 +21,8 @@ namespace StableConnect.Remote;
 ///   4. 手机的触摸 / 鼠标 / 键盘操作从数据通道过来，交给 InputInjector；
 ///      手机要换分辨率（比如手机转成横屏）也走数据通道：{"t":"res","w":2556,"h":1179}，
 ///      这里换好分辨率后重启 FFmpeg，视频不断线。
+///   5. 手机每秒发一个心跳 {"t":"hb"}；4 秒收不到（App 在后台被划掉、手机锁屏）就马上结束，
+///      窗口立刻放回原处、虚拟屏幕立刻关掉。手机自己退出时发 {"t":"bye"}，同样马上收拾。
 ///
 /// 同一时间只允许一个人看；新的连接进来会关掉旧的。
 /// 网络端口只开在 Tailscale 地址上（和遥控器本身一样），视频和操作都经过 WebRTC 自带的加密（DTLS）。
@@ -58,11 +60,12 @@ public static class ScreenStream
         }
     }
 
-    public static void StopAll()
+    /// <param name="now">true = 窗口马上放回原处、虚拟屏幕马上关（手机退出实时画面）</param>
+    public static void StopAll(bool now = false)
     {
         Session? s;
         lock (Gate) { s = current; current = null; }
-        s?.Close("手机要求停止");
+        s?.Close(now ? "手机退出了实时画面" : "手机要求停止", now);
     }
 
     static void Stop(Session s)
@@ -97,6 +100,9 @@ public static class ScreenStream
         readonly Queue<DateTime> crashes = new(); // FFmpeg 意外退出的时间（短时间内太多次就不再重启）
         VirtualDisplay.Screen? screen;    // 正在看的屏幕
         int started, closed;
+        long lastSeen = Environment.TickCount64; // 最后一次收到手机消息的时间
+        bool heartbeats;                        // 手机会发心跳（老版本 App 不发，就不按心跳判断）
+        static readonly TimeSpan HeartbeatTimeout = TimeSpan.FromSeconds(4);
 
         public Session(IPAddress? bindIp, Options options, string ffmpegPath, Action<string> log)
         {
@@ -134,6 +140,22 @@ public static class ScreenStream
                 else if (state is RTCPeerConnectionState.failed or RTCPeerConnectionState.closed or RTCPeerConnectionState.disconnected)
                     Close("连接断开");
             };
+
+            _ = WatchHeartbeatAsync();
+        }
+
+        /// 手机 4 秒没动静（App 被划掉、锁屏、断网）：马上结束，不等 WebRTC 自己发现（要二十多秒）
+        async Task WatchHeartbeatAsync()
+        {
+            while (closed == 0)
+            {
+                await Task.Delay(1000);
+                if (heartbeats && Environment.TickCount64 - Interlocked.Read(ref lastSeen) > HeartbeatTimeout.TotalMilliseconds)
+                {
+                    Close("手机没有响应（App 可能被关掉了）", now: true);
+                    return;
+                }
+            }
         }
 
         public async Task<string> AnswerAsync(string offerSdp)
@@ -150,6 +172,14 @@ public static class ScreenStream
         void OnMessage(string json)
         {
             if (closed != 0) return;
+            Interlocked.Exchange(ref lastSeen, Environment.TickCount64);
+            if (json == "{\"t\":\"hb\"}") { heartbeats = true; return; }
+            if (json == "{\"t\":\"bye\"}")
+            {
+                lock (Gate) { if (current == this) current = null; }
+                Close("手机退出了实时画面", now: true);
+                return;
+            }
             if (json.Contains("\"res\""))
             {
                 try
@@ -380,7 +410,9 @@ public static class ScreenStream
             log($"看屏幕：这一段共发送 {frames} 帧");
         }
 
-        public void Close(string reason)
+        /// <param name="now">true = 手机确实不看了：窗口马上放回原处、虚拟屏幕马上关；
+        /// false = 可能马上重连（比如网络闪断）：过几秒再收拾</param>
+        public void Close(string reason, bool now = false)
         {
             if (Interlocked.Exchange(ref closed, 1) != 0) return;
             log($"看屏幕：结束（{reason}）");
@@ -393,11 +425,20 @@ public static class ScreenStream
             // 虚拟屏幕过半分钟再关：手机切到后台再回来、或者换画质重连时，不用重新开屏
             if (options.Virtual)
             {
-                // 挪过去的窗口 5 秒后放回原处（这几秒内重连就接着用）；虚拟屏幕半分钟后再关
-                WindowMover.ScheduleRestore(TimeSpan.FromSeconds(5), log);
-                VirtualDisplay.ScheduleOff(TimeSpan.FromSeconds(30), log);
+                if (now)
+                {
+                    WindowMover.RestoreNow(log);
+                    VirtualDisplay.ScheduleOff(TimeSpan.Zero, log);
+                }
+                else
+                {
+                    // 挪过去的窗口 5 秒后放回原处（这几秒内重连就接着用）；虚拟屏幕半分钟后再关
+                    WindowMover.ScheduleRestore(TimeSpan.FromSeconds(5), log);
+                    VirtualDisplay.ScheduleOff(TimeSpan.FromSeconds(30), log);
+                }
             }
-            // 主屏改过分辨率/缩放的话，过几秒改回原样（这几秒内重连就接着用，不来回切）
+            // 主屏改过分辨率/缩放的话，改回原样（不是马上退出时过几秒再改，这几秒内重连就接着用，不来回切）
+            else if (now) MainDisplay.RestoreNow(log);
             else MainDisplay.ScheduleRestore(TimeSpan.FromSeconds(5), log);
         }
     }

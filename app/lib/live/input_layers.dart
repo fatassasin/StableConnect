@@ -201,9 +201,11 @@ class _MouseInputLayerState extends State<MouseInputLayer> {
     return (list[0] - list[1]).distance;
   }
 
-  /// 右边滚动条被拖了 dy（手指往下 = 内容往下走，和两指滑动一样）
-  void _stripScroll(double dy) {
-    widget.send({'t': 'wheel', 'dx': 0, 'dy': _round(dy * _wheelPerPixel * 1.5)});
+  /// 右边滚动滑块：滑块推开时一直在滚，推得越远滚得越快（往上推 = 和手指往上滑一样）
+  static const _stripMaxPerSecond = 2400.0; // 推到头：每秒约 20 格滚轮
+
+  void _stripScroll(int units) {
+    widget.send({'t': 'wheel', 'dx': 0, 'dy': units});
   }
 
   @override
@@ -233,8 +235,12 @@ class _MouseInputLayerState extends State<MouseInputLayer> {
           child: SafeArea(
             left: false,
             child: Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: ScrollStrip(onStart: _syncPointer, onDrag: _stripScroll),
+              padding: const EdgeInsets.only(right: 0),
+              child: ScrollStrip(
+                onStart: _syncPointer,
+                maxPerSecond: _stripMaxPerSecond * widget.scrollSpeed,
+                onScroll: _stripScroll,
+              ),
             ),
           ),
         ),
@@ -349,40 +355,111 @@ double _round(double v) => (v * 10000).roundToDouble() / 10000;
 
 /// 鼠标模式右边的小滚动条：按住上下拖就是滚轮
 class ScrollStrip extends StatefulWidget {
-  const ScrollStrip({super.key, required this.onStart, required this.onDrag});
+  const ScrollStrip({super.key, required this.onStart, required this.maxPerSecond, required this.onScroll});
 
+  /// 开始拖之前（模拟指针模式下先把电脑鼠标挪到指针那里，滚的是指针下面的窗口）
   final VoidCallback onStart;
-  final void Function(double dy) onDrag;
+
+  /// 滑块推到头时每秒滚多少（120 = 一格滚轮）
+  final double maxPerSecond;
+
+  /// 要滚多少（整数；负数 = 和手指往上滑一样）
+  final void Function(int units) onScroll;
+
+  static const width = 18.0, height = 80.0, knob = 18.0;
+
+  /// 滑块最多离开中间多远
+  static const travel = (height - knob) / 2;
 
   @override
   State<ScrollStrip> createState() => _ScrollStripState();
 }
 
+/// 变速滚动滑块：按住往上 / 往下推，松手弹回中间。离中间越远滚得越快（平方曲线：小推慢慢滚，推到头飞快）
 class _ScrollStripState extends State<ScrollStrip> {
-  bool _active = false;
+  static const _tick = Duration(milliseconds: 33);
+
+  double _offset = 0; // 滑块离中间多远（-travel … travel，负数 = 往上）
+  Timer? _timer;
+  double _carry = 0; // 不到 1 的零头留着下次一起发
+  DateTime _last = DateTime.now();
+
+  double get _n => (_offset / ScrollStrip.travel).clamp(-1.0, 1.0);
+
+  void _start() {
+    widget.onStart();
+    _carry = 0;
+    _last = DateTime.now();
+    _timer?.cancel();
+    _timer = Timer.periodic(_tick, (_) => _step());
+    setState(() {});
+  }
+
+  void _step() {
+    final now = DateTime.now();
+    var dt = now.difference(_last).inMicroseconds / 1e6;
+    _last = now;
+    if (dt <= 0 || dt > 0.2) dt = _tick.inMicroseconds / 1e6; // 测试里时间是假的；卡顿时也别一下滚太多
+    final n = _n;
+    _carry += n.sign * n * n * widget.maxPerSecond * dt;
+    final units = _carry.truncate();
+    if (units != 0) {
+      _carry -= units;
+      widget.onScroll(units);
+    }
+  }
+
+  void _stop() {
+    _timer?.cancel();
+    _timer = null;
+    setState(() => _offset = 0);
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final active = _timer != null;
+    final white = Colors.white.withValues(alpha: active ? 0.9 : 0.6);
+    // 看得见的部分很细，能按的范围宽一点，手指好按
     return GestureDetector(
       key: const ValueKey('scroll-strip'),
       behavior: HitTestBehavior.opaque,
-      onVerticalDragStart: (_) {
-        setState(() => _active = true);
-        widget.onStart();
-      },
-      onVerticalDragUpdate: (d) => widget.onDrag(d.delta.dy),
-      onVerticalDragEnd: (_) => setState(() => _active = false),
-      onVerticalDragCancel: () => setState(() => _active = false),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 120),
-        width: 36,
-        height: 160,
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: _active ? 0.55 : 0.3),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: Colors.white.withValues(alpha: _active ? 0.7 : 0.35)),
+      onVerticalDragStart: (_) => _start(),
+      onVerticalDragUpdate: (d) => setState(() {
+        _offset = (_offset + d.delta.dy).clamp(-ScrollStrip.travel * 1.5, ScrollStrip.travel * 1.5);
+      }),
+      onVerticalDragEnd: (_) => _stop(),
+      onVerticalDragCancel: _stop,
+      child: SizedBox(
+        width: ScrollStrip.width + 16,
+        height: ScrollStrip.height + 16,
+        child: Center(
+          child: Container(
+            width: ScrollStrip.width,
+            height: ScrollStrip.height,
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: active ? 0.5 : 0.28),
+              borderRadius: BorderRadius.circular(ScrollStrip.width / 2),
+              border: Border.all(color: Colors.white.withValues(alpha: active ? 0.6 : 0.3)),
+            ),
+            child: Transform.translate(
+              offset: Offset(0, _n * ScrollStrip.travel),
+              child: Center(
+                child: Container(
+                  key: const ValueKey('scroll-knob'),
+                  width: ScrollStrip.knob - 4,
+                  height: ScrollStrip.knob - 4,
+                  decoration: BoxDecoration(color: white, shape: BoxShape.circle),
+                ),
+              ),
+            ),
+          ),
         ),
-        child: Icon(Icons.unfold_more, color: Colors.white.withValues(alpha: _active ? 1 : 0.7)),
       ),
     );
   }

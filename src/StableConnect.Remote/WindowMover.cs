@@ -164,7 +164,14 @@ public static class WindowMover
             var work = WorkArea(mon);
             return SetWindowPos(h, IntPtr.Zero, work.Left, work.Top, work.Width, work.Height, SWP_NOZORDER | SWP_NOACTIVATE);
         }
-        return SetWindowPos(h, IntPtr.Zero, normal.Left, normal.Top, normal.Width, normal.Height, SWP_NOZORDER | SWP_NOACTIVATE);
+        if (!SetWindowPos(h, IntPtr.Zero, normal.Left, normal.Top, normal.Width, normal.Height, SWP_NOZORDER | SWP_NOACTIVATE))
+            return false;
+        // 两块屏缩放不一样时，窗口挪过去后程序会按新屏幕的缩放自己改大小（位置/大小就歪了）；
+        // 这时它已经在新屏幕上了，再摆一次就准了
+        if (GetWindowRect(h, out var now) &&
+            (now.Left != normal.Left || now.Top != normal.Top || now.Width != normal.Width || now.Height != normal.Height))
+            SetWindowPos(h, IntPtr.Zero, normal.Left, normal.Top, normal.Width, normal.Height, SWP_NOZORDER | SWP_NOACTIVATE);
+        return true;
     }
 
     /// <summary>只给测试用：只挪这些窗口</summary>
@@ -217,6 +224,8 @@ public static class WindowMover
     }
 
     // ── Windows 接口 ──────────────────────────────────────────────
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT
     {
