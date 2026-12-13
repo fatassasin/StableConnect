@@ -382,24 +382,20 @@ class _ScrollStripState extends State<ScrollStrip> {
   double _offset = 0; // 滑块离中间多远（-travel … travel，负数 = 往上）
   Timer? _timer;
   double _carry = 0; // 不到 1 的零头留着下次一起发
-  DateTime _last = DateTime.now();
 
   double get _n => (_offset / ScrollStrip.travel).clamp(-1.0, 1.0);
 
   void _start() {
     widget.onStart();
     _carry = 0;
-    _last = DateTime.now();
     _timer?.cancel();
     _timer = Timer.periodic(_tick, (_) => _step());
     setState(() {});
   }
 
   void _step() {
-    final now = DateTime.now();
-    var dt = now.difference(_last).inMicroseconds / 1e6;
-    _last = now;
-    if (dt <= 0 || dt > 0.2) dt = _tick.inMicroseconds / 1e6; // 测试里时间是假的；卡顿时也别一下滚太多
+    // 每一跳固定滚一份（不看实际过了多久：卡顿时不会一下滚一大截）
+    const dt = 0.033;
     final n = _n;
     _carry += n.sign * n * n * widget.maxPerSecond * dt;
     final units = _carry.truncate();

@@ -140,7 +140,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _checkUpdate({bool force = false}) async {
     final api = _api;
     if (api == null || appBuild == 0) return;
-    if (!force && DateTime.now().difference(_lastUpdateCheck) < const Duration(minutes: 2)) return;
+    if (!force && DateTime.now().difference(_lastUpdateCheck) < const Duration(minutes: 1)) return;
     _lastUpdateCheck = DateTime.now();
     try {
       final info = await api.update();
@@ -167,7 +167,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _timer?.cancel();
     if (_api == null) return;
     _refreshStatus();
-    _timer = Timer.periodic(const Duration(seconds: 5), (_) => _refreshStatus());
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) {
+      _refreshStatus();
+      _checkUpdate(); // 开着主页时每分钟问一次有没有新版（不用切出去再回来）
+    });
   }
 
   Future<void> _refreshStatus() async {

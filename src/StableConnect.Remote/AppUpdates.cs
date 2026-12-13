@@ -20,6 +20,8 @@ public static class AppUpdates
     const string Artifact = "StableConnect-ipa";
     static readonly TimeSpan Every = TimeSpan.FromMinutes(5); // 查一次只是问一下 GitHub，很便宜
     static readonly TimeSpan MinGap = TimeSpan.FromMinutes(2);
+    static readonly TimeSpan Soon = TimeSpan.FromSeconds(30); // 云端正在打包、或者刚才没连上 GitHub：半分钟后再查
+    static TimeSpan next = TimeSpan.FromMinutes(5);
 
     public sealed record Build(int Number, string Title, DateTimeOffset Time, string Sha, string File, long Size);
 
@@ -52,7 +54,7 @@ public static class AppUpdates
             while (true)
             {
                 await CheckAsync();
-                await Task.Delay(Every);
+                await Task.Delay(next);
             }
         });
     }
@@ -61,6 +63,20 @@ public static class AppUpdates
     public static void Poke()
     {
         if (DateTime.UtcNow - lastCheck > MinGap) _ = Task.Run(CheckAsync);
+    }
+
+    /// <summary>云端是不是正在打包新版（是的话半分钟后再查，打包完很快就能下载）</summary>
+    static async Task<bool> BuildingAsync(string gh)
+    {
+        var (code, output) = await RunAsync(gh, ["run", "list", .. RepoArgs(), "--workflow", Workflow, "--branch", "main",
+            "--limit", "1", "--json", "status"], TimeSpan.FromSeconds(60));
+        if (code != 0) return true; // 没查到：当作可能在打包，半分钟后再试
+        try
+        {
+            using var doc = JsonDocument.Parse(output);
+            return doc.RootElement.GetArrayLength() > 0 && doc.RootElement[0].GetProperty("status").GetString() != "completed";
+        }
+        catch (JsonException) { return false; }
     }
 
     public static FileInfo? CurrentFile()
@@ -77,6 +93,7 @@ public static class AppUpdates
         try
         {
             lastCheck = DateTime.UtcNow;
+            next = Soon; // 下面没走到最后（出错、正在打包）就半分钟后再查
             var gh = FindGh();
             if (gh == null)
             {
@@ -96,10 +113,15 @@ public static class AppUpdates
             }
 
             using var doc = JsonDocument.Parse(output);
-            if (doc.RootElement.GetArrayLength() == 0) { Problem = null; return; }
+            if (doc.RootElement.GetArrayLength() == 0) { Problem = null; next = await BuildingAsync(gh) ? Soon : Every; return; }
             var run = doc.RootElement[0];
             int number = run.GetProperty("number").GetInt32();
-            if (Current != null && Current.Number >= number && CurrentFile() != null) { Problem = null; return; }
+            if (Current != null && Current.Number >= number && CurrentFile() != null)
+            {
+                Problem = null;
+                next = await BuildingAsync(gh) ? Soon : Every;
+                return;
+            }
 
             long runId = run.GetProperty("databaseId").GetInt64();
             log($"App 更新：发现第 {number} 版，正在下载…");
@@ -127,6 +149,7 @@ public static class AppUpdates
             foreach (var old in Directory.GetFiles(folder, "StableConnect-*.ipa"))
                 if (!string.Equals(Path.GetFileName(old), name, StringComparison.OrdinalIgnoreCase))
                     try { File.Delete(old); } catch { }
+            next = Every;
             log($"App 更新：第 {number} 版已备好（{build.Size / 1024 / 1024.0:F1} MB），手机打开 App 就会提示更新");
         }
         catch (Exception e)
