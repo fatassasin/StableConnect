@@ -55,6 +55,34 @@ Future<void> showLiveSettings(
               child: Wrap(spacing: 8, runSpacing: 4, children: children),
             );
         final useVirtual = prefs.virtualScreen && virtualAvailable;
+
+        /// 灵敏度：拖动时只更新数字，松手才保存、生效
+        Widget speedSlider({required String title, required double value, required ValueChanged<double> onChanged}) =>
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
+              child: Row(
+                children: [
+                  SizedBox(width: 72, child: Text(title)),
+                  Text('慢', style: theme.textTheme.bodySmall),
+                  Expanded(
+                    child: Slider(
+                      value: value.clamp(LivePrefs.speedMin, LivePrefs.speedMax),
+                      min: LivePrefs.speedMin,
+                      max: LivePrefs.speedMax,
+                      divisions: 11,
+                      label: '×${value.toStringAsFixed(2)}',
+                      onChanged: onChanged,
+                      onChangeEnd: (_) => change(() {}),
+                    ),
+                  ),
+                  Text('快', style: theme.textTheme.bodySmall),
+                  SizedBox(
+                    width: 48,
+                    child: Text('×${value.toStringAsFixed(2)}', textAlign: TextAlign.end, style: theme.textTheme.bodySmall),
+                  ),
+                ],
+              ),
+            );
         final main = info?.main;
 
         /// 缩放档位：电脑告诉过我们这块屏真正能选的，就用那个
@@ -127,9 +155,9 @@ Future<void> showLiveSettings(
                 ),
                 if (prefs.virtualScreen && virtualAvailable) ...[
                   SwitchListTile(
-                    title: const Text('只用虚拟屏'),
-                    subtitle: const Text('看的时候暂时关掉电脑的其他显示器，所有窗口都会挪到虚拟屏幕上；'
-                        '停止看约 5 秒后恢复，窗口也会回去。这段时间电脑前的显示器是黑的。'),
+                    title: const Text('窗口都挪到虚拟屏幕'),
+                    subtitle: const Text('看的时候把电脑上的窗口都挪到虚拟屏幕上（之后新打开的也会挪过去），'
+                        '电脑前的显示器不动、不关；停止看约 5 秒后，窗口放回原来的位置。'),
                     value: prefs.virtualOnly,
                     onChanged: (v) => change(() => prefs.virtualOnly = v),
                   ),
@@ -244,14 +272,39 @@ Future<void> showLiveSettings(
                     style: theme.textTheme.bodySmall,
                   ),
                 ),
-                if (prefs.inputMode == InputMode.mouse)
+                if (prefs.inputMode == InputMode.mouse) ...[
                   SwitchListTile(
                     title: const Text('模拟指针'),
-                    subtitle: const Text('指针直接画在手机上，手指一动马上跟着走，不用等电脑的画面传回来。'
-                        '点击、拖动、滚动时，电脑的鼠标先跳到指针的位置再操作；手指抬起时电脑的鼠标也会跟过来。'),
+                    subtitle: const Text('指针直接画在手机上，手指一动马上跟着走，不用等电脑的画面传回来；'
+                        '这时电脑画面里不画鼠标，只看到手机上这一个指针。'
+                        '点击、拖动、滚动时，电脑的鼠标先跳到指针的位置再操作。'),
                     value: prefs.localPointer,
                     onChanged: (v) => change(() => prefs.localPointer = v),
                   ),
+                  SwitchListTile(
+                    title: const Text('右侧滚动条'),
+                    subtitle: const Text('屏幕右边显示一个小条，按住上下拖就能滚动（和两指滑动一样）'),
+                    value: prefs.scrollStrip,
+                    onChanged: (v) => change(() => prefs.scrollStrip = v),
+                  ),
+                  speedSlider(
+                    title: '指针速度',
+                    value: prefs.pointerSpeed,
+                    onChanged: (v) => setSheet(() => prefs.pointerSpeed = v),
+                  ),
+                  speedSlider(
+                    title: '滚动速度',
+                    value: prefs.scrollSpeed,
+                    onChanged: (v) => setSheet(() => prefs.scrollSpeed = v),
+                  ),
+                ],
+                section('打开 App 时'),
+                SwitchListTile(
+                  title: const Text('记住实时画面'),
+                  subtitle: const Text('上次关 App 时停在实时画面，下次打开就直接进来'),
+                  value: prefs.resumeLive,
+                  onChanged: (v) => change(() => prefs.resumeLive = v),
+                ),
               ],
             ),
           ),

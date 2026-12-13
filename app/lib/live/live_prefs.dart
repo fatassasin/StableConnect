@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import '../api.dart';
 
 /// 操作方式
 enum InputMode {
@@ -48,7 +51,8 @@ const presetResolutions = [
 /// 允许的分辨率范围（和电脑端一致）
 const minSide = 320, maxSide = 7680;
 
-/// 实时画面的设置，存在手机上，下次打开还是这样
+/// 实时画面的设置。存在手机上，同时存一份在电脑上（和主页布局一样），
+/// 所以在电脑上的界面编辑器里改，手机下次打开实时画面也会用上
 class LivePrefs {
   LivePrefs({
     this.virtualScreen = true,
@@ -63,6 +67,10 @@ class LivePrefs {
     this.mainScale = 0,
     this.virtualOnly = true,
     this.localPointer = false,
+    this.pointerSpeed = 1.0,
+    this.scrollSpeed = 1.0,
+    this.scrollStrip = true,
+    this.resumeLive = true,
   });
 
   /// true = 看虚拟屏幕（分辨率可调）；false = 看电脑主屏
@@ -89,22 +97,60 @@ class LivePrefs {
   /// 看电脑主屏时临时换成的缩放（百分比）。0 = 保持原样
   int mainScale;
 
-  /// 只用虚拟屏：看虚拟屏幕时暂时关掉电脑的其他显示器，所有窗口都挪到虚拟屏幕上
+  /// 窗口都挪到虚拟屏幕：看虚拟屏幕时把电脑上的窗口都挪过去（显示器都不动），停止后放回原处
   bool virtualOnly;
 
   /// 鼠标模式下用"模拟指针"：指针画在手机上，手指一动马上跟着走（不用等电脑的画面传回来），
   /// 点击、拖动、滚动时电脑的鼠标先跳到指针的位置再操作
   bool localPointer;
 
+  /// 鼠标模式的灵敏度倍数：指针移动、滚动（1 = 默认）
+  double pointerSpeed;
+  double scrollSpeed;
+
+  /// 鼠标模式右边显示一个滚动条（按住上下拖就能滚动）
+  bool scrollStrip;
+
+  /// 记住实时画面：上次关 App 时停在实时画面，下次打开直接进去
+  bool resumeLive;
+
+  static const speedMin = 0.25, speedMax = 3.0;
+
+  /// 电脑画面里要不要画鼠标指针（用模拟指针时不画，免得手机上看到两个指针）
+  bool get showRemoteCursor => !(inputMode == InputMode.mouse && localPointer);
+
   static const _storage = FlutterSecureStorage();
   static const _key = 'live_prefs';
+  static const _lastKey = 'live_last';
 
-  static Future<LivePrefs> load() async {
+  /// 读设置：有 api 时先问电脑要最新的（几秒内没回就用手机上存的）
+  static Future<LivePrefs> load({RemoteApi? api}) async {
+    if (api != null) {
+      try {
+        final m = await api.prefs('live');
+        if (m != null) {
+          final p = fromJson(m);
+          await p._saveLocal();
+          return p;
+        }
+      } catch (_) {
+        // 连不上电脑就用手机上存的
+      }
+    }
     try {
       final raw = await _storage.read(key: _key);
       if (raw == null) return LivePrefs();
-      final m = jsonDecode(raw) as Map<String, dynamic>;
-      Resolution res(List<dynamic> v) => Resolution(v[0] as int, v[1] as int);
+      return fromJson(jsonDecode(raw) as Map<String, dynamic>);
+    } catch (_) {
+      return LivePrefs();
+    }
+  }
+
+  static double _speed(Object? v) => ((v as num?)?.toDouble() ?? 1.0).clamp(speedMin, speedMax);
+
+  static LivePrefs fromJson(Map<String, dynamic> m) {
+    Resolution res(List<dynamic> v) => Resolution(v[0] as int, v[1] as int);
+    try {
       return LivePrefs(
         virtualScreen: m['virtual'] as bool? ?? true,
         resolution: m['res'] is List ? res(m['res'] as List) : const Resolution(1920, 1080),
@@ -118,15 +164,40 @@ class LivePrefs {
         mainScale: m['mscale'] as int? ?? 0,
         virtualOnly: m['solo'] as bool? ?? true,
         localPointer: m['lptr'] as bool? ?? false,
+        pointerSpeed: _speed(m['pspd']),
+        scrollSpeed: _speed(m['sspd']),
+        scrollStrip: m['strip'] as bool? ?? true,
+        resumeLive: m['resume'] as bool? ?? true,
       );
     } catch (_) {
       return LivePrefs();
     }
   }
 
-  Future<void> save() => _storage.write(
-        key: _key,
-        value: jsonEncode({
+  /// 保存：手机上存一份；有 api 时也存到电脑上（不等结果，连不上也没关系）
+  Future<void> save({RemoteApi? api}) async {
+    await _saveLocal();
+    if (api != null) unawaited(api.savePrefs('live', toJson()).catchError((_) => ''));
+  }
+
+  Future<void> _saveLocal() => _storage.write(key: _key, value: jsonEncode(toJson()));
+
+  /// 记下"现在在不在实时画面"，下次打开 App 时用
+  static Future<void> markLive(bool live) async {
+    try {
+      await _storage.write(key: _lastKey, value: live ? '1' : '0');
+    } catch (_) {}
+  }
+
+  static Future<bool> wasLive() async {
+    try {
+      return await _storage.read(key: _lastKey) == '1';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Map<String, dynamic> toJson() => {
           'virtual': virtualScreen,
           'res': [resolution.long, resolution.short],
           'portrait': portrait,
@@ -139,8 +210,11 @@ class LivePrefs {
           'mscale': mainScale,
           'solo': virtualOnly,
           'lptr': localPointer,
-        }),
-      );
+          'pspd': pointerSpeed,
+          'sspd': scrollSpeed,
+          'strip': scrollStrip,
+          'resume': resumeLive,
+        };
 
   void addCustom(Resolution r) {
     customs = [r, ...customs.where((c) => c != r)].take(5).toList();

@@ -30,9 +30,10 @@ public static class ScreenStream
     /// <summary>
     /// Virtual=true 时看虚拟屏幕（Width×Height），否则看电脑主屏（Width/Height 为 0 = 保持原样）。
     /// Scale 是 Windows 缩放百分比：虚拟屏幕 0 = 自动（系统推荐值），主屏 0 = 保持原样。
-    /// Solo = 只用虚拟屏：看的时候暂时关掉其他显示器，所有窗口都会挪到虚拟屏幕上。
+    /// Solo = 看虚拟屏幕时把电脑上的窗口都挪过去（显示器都不动），停止后放回原处。
+    /// Cursor = 画面里要不要带电脑的鼠标指针（手机用"模拟指针"时不带，免得看到两个指针）。
     /// </summary>
-    public sealed record Options(int Fps, int Mbps, bool Virtual, int Width, int Height, int Scale, bool Solo);
+    public sealed record Options(int Fps, int Mbps, bool Virtual, int Width, int Height, int Scale, bool Solo, bool Cursor = true);
 
     static readonly object Gate = new();
     static Session? current;
@@ -91,8 +92,9 @@ public static class ScreenStream
         InputInjector? input;
         Process? ffmpeg;
         Task? pump;
-        (int W, int H, int Scale, bool Solo) wanted; // 手机最新要的分辨率、缩放、要不要只用虚拟屏
-        bool soloApplied;
+        (int W, int H, int Scale, bool Solo, bool Cursor) wanted; // 手机最新要的分辨率、缩放、要不要挪窗口、画不画鼠标
+        bool soloApplied, cursorApplied = true;
+        readonly Queue<DateTime> crashes = new(); // FFmpeg 意外退出的时间（短时间内太多次就不再重启）
         VirtualDisplay.Screen? screen;    // 正在看的屏幕
         int started, closed;
 
@@ -101,7 +103,7 @@ public static class ScreenStream
             this.options = options;
             this.ffmpegPath = ffmpegPath;
             this.log = log;
-            wanted = (options.Width, options.Height, options.Scale, options.Solo);
+            wanted = (options.Width, options.Height, options.Scale, options.Solo, options.Cursor);
 
             pc = new RTCPeerConnection(new RTCConfiguration
             {
@@ -162,9 +164,10 @@ public static class ScreenStream
                             int h = m.TryGetProperty("h", out var ph) ? ph.GetInt32() : wanted.H;
                             int scale = m.TryGetProperty("scale", out var ps) ? ps.GetInt32() : wanted.Scale;
                             bool solo = m.TryGetProperty("solo", out var po) ? po.GetBoolean() : wanted.Solo;
+                            bool cursor = m.TryGetProperty("cursor", out var pc2) ? pc2.GetBoolean() : wanted.Cursor;
                             if (options.Virtual) (w, h) = VirtualDisplay.Normalize(w, h);
                             else if (w <= 0 || h <= 0) (w, h) = (0, 0);
-                            wanted = (w, h, Math.Max(0, scale), solo);
+                            wanted = (w, h, Math.Max(0, scale), solo, cursor);
                         }
                         _ = Task.Run(() => RestartCaptureAsync(first: false));
                         return;
@@ -182,10 +185,10 @@ public static class ScreenStream
             try
             {
                 if (closed != 0) return;
-                (int W, int H, int Scale, bool Solo) target;
+                (int W, int H, int Scale, bool Solo, bool Cursor) target;
                 lock (this) target = wanted;
                 var size = options.Virtual ? (target.W, target.H) : MainDisplay.Resolve(target.W, target.H);
-                bool soloSame = !options.Virtual || target.Solo == soloApplied;
+                bool soloSame = (!options.Virtual || target.Solo == soloApplied) && target.Cursor == cursorApplied;
 
                 // 只改缩放、分辨率没变：不用重启抓屏（画面尺寸不变，桌面内容会自己重新排版）
                 if (!first && screen != null && ffmpeg != null && soloSame && screen.Width == size.Item1 && screen.Height == size.Item2)
@@ -204,7 +207,7 @@ public static class ScreenStream
                 {
                     screen = await VirtualDisplay.EnsureAsync(target.W, target.H, log,
                         progress: msg => Send(new { t = "status", msg }));
-                    screen = await ApplySoloAsync(screen, target.Solo);
+                    ApplyWindows(screen, target.Solo);
                     SetVirtualScale(screen, target.Scale);
                 }
                 else
@@ -217,6 +220,7 @@ public static class ScreenStream
                 if (input == null) input = new InputInjector(screen, log);
                 else input.SetTarget(screen);
 
+                cursorApplied = target.Cursor;
                 StartFfmpeg(screen);
                 SendScreenInfo();
             }
@@ -238,39 +242,12 @@ public static class ScreenStream
             Send(new { t = "screen", w = s.Width, h = s.Height, @virtual = options.Virtual, scale = info?.Current ?? 0, scales = info?.Allowed ?? [] });
         }
 
-        /// <summary>
-        /// 只用虚拟屏：关掉 / 开回其他显示器。显示器一变，虚拟屏幕的位置和句柄也会变，所以重新找一次
-        /// </summary>
-        async Task<VirtualDisplay.Screen> ApplySoloAsync(VirtualDisplay.Screen s, bool solo)
+        /// <summary>把电脑上的窗口挪到虚拟屏幕 / 放回原处（显示器都不动）</summary>
+        void ApplyWindows(VirtualDisplay.Screen s, bool solo)
         {
-            bool changed;
-            if (solo)
-            {
-                var r = DisplayTopology.Solo(s.DeviceName, log);
-                changed = r == DisplayTopology.SoloResult.Switched;
-                if (r == DisplayTopology.SoloResult.Failed) Send(new { t = "error", msg = "没能关掉其他显示器，先照常看虚拟屏幕" });
-            }
-            else
-            {
-                changed = DisplayTopology.IsSolo;
-                DisplayTopology.RestoreNow(log);
-            }
-            soloApplied = solo && DisplayTopology.IsSolo;
-            if (!changed) return s;
-
-            // 等系统切换好（最多约 3 秒）：只用虚拟屏时它会被挪到 (0,0) 成为主屏
-            await Task.Delay(450);
-            for (int i = 0; i < 18; i++)
-            {
-                var now = VirtualDisplay.Find();
-                if (now != null && (!soloApplied || (now.X == 0 && now.Y == 0)))
-                {
-                    await Task.Delay(300);
-                    return VirtualDisplay.Find() ?? now;
-                }
-                await Task.Delay(150);
-            }
-            return VirtualDisplay.Find() ?? s;
+            if (solo) WindowMover.Start(s.HMonitor, log);
+            else if (WindowMover.Active) WindowMover.RestoreNow(log);
+            soloApplied = solo;
         }
 
         /// <summary>虚拟屏幕的缩放：0 = 系统推荐值</summary>
@@ -298,6 +275,7 @@ public static class ScreenStream
         {
             var o = options;
             int kbps = o.Mbps * 1000;
+            int cursor = cursorApplied ? 1 : 0;
             // 抓屏：
             //   gfxcapture  Windows 新的抓屏接口，按显示器句柄抓指定的那块屏（用于虚拟屏幕）；
             //               输出尺寸固定成屏幕尺寸，万一刚换完分辨率系统还没完全切好，也不会卡在旧尺寸
@@ -308,17 +286,17 @@ public static class ScreenStream
             //   baseline/bf 0  不用 B 帧，手机收到一帧就能马上显示
             //   cbr + bufsize  码率稳定，单帧不会突然变得特别大
             //   g              每 2 秒一个完整画面（关键帧），丢包后最多 2 秒自动恢复
-            //   aud 1          每帧前加分隔符，方便这里把数据切成一帧一帧
+            //   flv            每帧前面写明长度，读完一帧马上发（见 FlvH264Reader）；flush_packets 每帧立刻写出来
             string capture = o.Virtual
-                ? $"gfxcapture=hmonitor={s.HMonitor.ToInt64()}:max_framerate={o.Fps}:capture_cursor=1:width={s.Width}:height={s.Height}:resize_mode=scale"
-                : $"ddagrab=output_idx=0:framerate={o.Fps}:draw_mouse=1";
+                ? $"gfxcapture=hmonitor={s.HMonitor.ToInt64()}:max_framerate={o.Fps}:capture_cursor={cursor}:width={s.Width}:height={s.Height}:resize_mode=scale"
+                : $"ddagrab=output_idx=0:framerate={o.Fps}:draw_mouse={cursor}";
             var args = string.Join(' ',
                 "-hide_banner -loglevel error -nostats",
                 $"-filter_complex \"{capture}\"",
                 "-c:v h264_nvenc -preset p1 -tune ull -zerolatency 1 -profile:v baseline -bf 0",
                 $"-rc cbr -b:v {kbps}k -maxrate {kbps}k -bufsize {kbps / o.Fps * 2}k",
-                $"-g {o.Fps * 2} -forced-idr 1 -aud 1",
-                "-f h264 -");
+                $"-g {o.Fps * 2} -forced-idr 1",
+                "-flush_packets 1 -f flv -flvflags no_duration_filesize -");
 
             var p = new Process
             {
@@ -332,12 +310,12 @@ public static class ScreenStream
                 EnableRaisingEvents = true,
             };
             p.ErrorDataReceived += (_, e) => { if (!string.IsNullOrWhiteSpace(e.Data)) log("FFmpeg：" + e.Data); };
-            p.Exited += (_, _) => { if (closed == 0 && ffmpeg == p) Close($"FFmpeg 意外退出（{SafeExitCode(p)}）"); };
+            p.Exited += (_, _) => OnFfmpegExited(p);
             p.Start();
             ChildProcessGuard.Add(p);
             p.BeginErrorReadLine();
             ffmpeg = p;
-            log($"看屏幕：开始（{(o.Virtual ? "虚拟屏幕" : "主屏")} {s.Width}×{s.Height}，{o.Fps} 帧/秒，{o.Mbps} Mbps{(!o.Virtual ? "" : soloApplied ? "，只用虚拟屏" : wanted.Solo ? "，没能关掉其他显示器" : "，手机没要求只用虚拟屏")}）");
+            log($"看屏幕：开始（{(o.Virtual ? "虚拟屏幕" : "主屏")} {s.Width}×{s.Height}，{o.Fps} 帧/秒，{o.Mbps} Mbps{(cursorApplied ? "" : "，画面不带鼠标")}{(!o.Virtual ? "" : soloApplied ? "，窗口都挪到虚拟屏幕" : "，窗口不挪")}）");
 
             var stdout = p.StandardOutput.BaseStream;
             pump = Task.Run(() => PumpFrames(stdout));
@@ -356,53 +334,40 @@ public static class ScreenStream
         static string SafeExitCode(Process p) { try { return p.ExitCode.ToString(); } catch { return "?"; } }
 
         /// <summary>
-        /// FFmpeg 输出的是连续的 H.264 数据（Annex B 格式：每个单元前面有 00 00 01 起始码）。
-        /// 每帧以"帧分隔符"（AUD，类型 9）开头；看到下一个分隔符，就说明上一帧完整了，把它发出去。
+        /// FFmpeg 意外退出（比如显示器布局变了，抓屏被系统打断）：重新准备屏幕再抓，
+        /// 手机那边只会卡一下，不用断开重连。1 分钟内退出超过 3 次才放弃
         /// </summary>
+        void OnFfmpegExited(Process p)
+        {
+            if (closed != 0 || ffmpeg != p) return;
+            var now = DateTime.UtcNow;
+            lock (crashes)
+            {
+                while (crashes.Count > 0 && now - crashes.Peek() > TimeSpan.FromMinutes(1)) crashes.Dequeue();
+                crashes.Enqueue(now);
+                if (crashes.Count > 3)
+                {
+                    Close($"FFmpeg 反复意外退出（{SafeExitCode(p)}）");
+                    return;
+                }
+            }
+            log($"看屏幕：FFmpeg 意外退出（{SafeExitCode(p)}），重新开始抓屏");
+            Send(new { t = "status", msg = "画面中断了一下，正在恢复…" });
+            ffmpeg = null;
+            _ = Task.Run(() => RestartCaptureAsync(first: false));
+        }
+
         void PumpFrames(Stream stdout)
         {
             uint duration = (uint)(90000 / options.Fps);
-            var buf = new byte[1 << 20];
-            var frame = new MemoryStream(1 << 20);
-            int len = 0;
+            var reader = new FlvH264Reader(stdout);
             long frames = 0;
             try
             {
-                while (closed == 0)
+                while (closed == 0 && reader.ReadFrame() is { } frame)
                 {
-                    if (len == buf.Length) Array.Resize(ref buf, buf.Length * 2);
-                    int n = stdout.Read(buf, len, buf.Length - len);
-                    if (n <= 0) break;
-                    len += n;
-
-                    // 找出缓冲区里所有完整的 NAL 单元（两个起始码之间的部分）
-                    int start = FindStartCode(buf, 0, len, out int scLen);
-                    if (start < 0) { continue; }
-                    while (true)
-                    {
-                        int next = FindStartCode(buf, start + scLen, len, out int nextScLen);
-                        if (next < 0) break;
-                        int nalType = buf[start + scLen] & 0x1F;
-                        if (nalType == 9)
-                        {
-                            // 新的一帧开始了：把攒好的上一帧发出去
-                            if (frame.Length > 0)
-                            {
-                                pc.SendVideo(duration, frame.ToArray());
-                                frame.SetLength(0);
-                                frames++;
-                            }
-                        }
-                        else
-                        {
-                            frame.Write(buf, start, next - start);
-                        }
-                        start = next;
-                        scLen = nextScLen;
-                    }
-                    // 把没处理完的部分挪到缓冲区开头
-                    Buffer.BlockCopy(buf, start, buf, 0, len - start);
-                    len -= start;
+                    pc.SendVideo(duration, frame);
+                    frames++;
                 }
             }
             catch (Exception e) when (closed != 0 || e is ObjectDisposedException or IOException)
@@ -413,20 +378,6 @@ public static class ScreenStream
                 log("看屏幕：发送出错 " + e.Message);
             }
             log($"看屏幕：这一段共发送 {frames} 帧");
-        }
-
-        static int FindStartCode(byte[] b, int from, int to, out int scLen)
-        {
-            for (int i = from; i + 2 < to; i++)
-            {
-                if (b[i] == 0 && b[i + 1] == 0)
-                {
-                    if (b[i + 2] == 1) { scLen = 3; return i; }
-                    if (b[i + 2] == 0 && i + 3 < to && b[i + 3] == 1) { scLen = 4; return i; }
-                }
-            }
-            scLen = 0;
-            return -1;
         }
 
         public void Close(string reason)
@@ -442,8 +393,8 @@ public static class ScreenStream
             // 虚拟屏幕过半分钟再关：手机切到后台再回来、或者换画质重连时，不用重新开屏
             if (options.Virtual)
             {
-                // 关掉的显示器 5 秒后开回来（这几秒内重连就接着用）；虚拟屏幕半分钟后再关
-                DisplayTopology.ScheduleRestore(TimeSpan.FromSeconds(5), log);
+                // 挪过去的窗口 5 秒后放回原处（这几秒内重连就接着用）；虚拟屏幕半分钟后再关
+                WindowMover.ScheduleRestore(TimeSpan.FromSeconds(5), log);
                 VirtualDisplay.ScheduleOff(TimeSpan.FromSeconds(30), log);
             }
             // 主屏改过分辨率/缩放的话，过几秒改回原样（这几秒内重连就接着用，不来回切）

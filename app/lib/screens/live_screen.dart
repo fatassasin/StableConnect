@@ -31,7 +31,7 @@ class LiveScreen extends StatefulWidget {
 }
 
 /// 要电脑把屏幕调成的样子
-typedef _Display = ({int w, int h, int scale, bool solo});
+typedef _Display = ({int w, int h, int scale, bool solo, bool cursor});
 
 /// 画质档位：名字 → 码率（Mbps）
 const _qualities = {'流畅': 6, '标准': 12, '清晰': 20};
@@ -90,7 +90,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
 
   Future<void> _start() async {
     await _renderer.initialize();
-    _prefs = await LivePrefs.load();
+    _prefs = await LivePrefs.load(api: widget.api);
+    unawaited(LivePrefs.markLive(true)); // 下次打开 App 可以直接回到这里
     try {
       _info = await widget.api.streamInfo();
     } catch (_) {
@@ -110,6 +111,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     DeviceShell.setPreferredOrientations([]);
     _screenScale.dispose();
     WakelockPlus.disable();
+    unawaited(LivePrefs.markLive(false)); // 自己退出实时画面：下次打开 App 回主页
     _disconnect();
     _renderer.dispose();
     super.dispose();
@@ -244,6 +246,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         mainSize: !_useVirtual && want.w > 0 ? (want.w, want.h) : null,
         scale: want.scale,
         solo: want.solo,
+        cursor: want.cursor,
       );
       if (pc != _pc) return;
       await pc.setRemoteDescription(RTCSessionDescription(answer, 'answer'));
@@ -311,10 +314,10 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   _Display get _wantedDisplay {
     if (_useVirtual) {
       final (w, h) = _targetSize;
-      return (w: w, h: h, scale: _prefs.virtualScale, solo: _prefs.virtualOnly);
+      return (w: w, h: h, scale: _prefs.virtualScale, solo: _prefs.virtualOnly, cursor: _prefs.showRemoteCursor);
     }
     final size = _prefs.mainSize ?? (0, 0);
-    return (w: size.$1, h: size.$2, scale: _prefs.mainScale, solo: false);
+    return (w: size.$1, h: size.$2, scale: _prefs.mainScale, solo: false, cursor: _prefs.showRemoteCursor);
   }
 
   /// 把现在要的分辨率和缩放告诉电脑（和上次一样就不发）
@@ -324,11 +327,11 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     if (want == _requested) return;
     final old = _requested;
     _requested = want;
-    _send({'t': 'res', 'w': want.w, 'h': want.h, 'scale': want.scale, 'solo': want.solo});
+    _send({'t': 'res', 'w': want.w, 'h': want.h, 'scale': want.scale, 'solo': want.solo, 'cursor': want.cursor});
     if (old == null || want.w != old.w || want.h != old.h) {
       setState(() => _serverStatus = want.w > 0 ? '正在切换到 ${want.w}×${want.h}…' : '正在恢复原来的分辨率…');
     } else if (want.solo != old.solo) {
-      setState(() => _serverStatus = want.solo ? '正在关掉电脑的其他显示器…' : '正在恢复电脑的其他显示器…');
+      setState(() => _serverStatus = want.solo ? '正在把窗口挪到虚拟屏幕…' : '正在把窗口放回原处…');
     }
   }
 
@@ -361,7 +364,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   void _changeQuality(String q) {
     if (q == _prefs.quality) return;
     setState(() => _prefs.quality = q);
-    _prefs.save();
+    _prefs.save(api: widget.api);
     _connect();
   }
 
@@ -376,7 +379,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       info: _info,
       screenScale: _screenScale,
       onChanged: ({bool reconnect = false}) {
-        _prefs.save();
+        _prefs.save(api: widget.api);
         _applyOrientationLock();
         setState(() {
           if (_prefs.inputMode == InputMode.touch) _resetZoom();
@@ -396,7 +399,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       _prefs.inputMode = _prefs.inputMode == InputMode.touch ? InputMode.mouse : InputMode.touch;
       if (_prefs.inputMode == InputMode.touch) _resetZoom();
     });
-    _prefs.save();
+    _prefs.save(api: widget.api);
+    _sendDisplay(); // 模拟指针时电脑画面里不画鼠标，换模式要告诉电脑
     _showMessage(_prefs.inputMode == InputMode.touch
         ? '直接触控：点哪里就是哪里'
         : _prefs.localPointer
@@ -472,6 +476,9 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                               zoom: _zoom,
                               pan: _pan,
                               localPointer: _prefs.localPointer,
+                              pointerSpeed: _prefs.pointerSpeed,
+                              scrollSpeed: _prefs.scrollSpeed,
+                              scrollStrip: _prefs.scrollStrip,
                               send: _send,
                               onPinch: _onPinch,
                             ),

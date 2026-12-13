@@ -271,6 +271,35 @@ api.MapDelete("/layout", () =>
     return Ok("已恢复默认布局");
 });
 
+// 存在电脑上的一组设置（比如 live = 实时画面设置），各设备共用：data\prefs-名字.json
+static bool PrefsName(string name) => name.Length is > 0 and <= 20 && name.All(c => c is >= 'a' and <= 'z');
+api.MapGet("/prefs/{name}", (string name) =>
+{
+    if (!PrefsName(name)) return Results.NotFound(new { error = "没有这组设置" });
+    string path = Path.Combine(dataDir, $"prefs-{name}.json");
+    return File.Exists(path) ? Results.Text(File.ReadAllText(path), "application/json") : Results.NoContent();
+});
+api.MapPut("/prefs/{name}", async (string name, HttpRequest req) =>
+{
+    if (!PrefsName(name)) return Results.NotFound(new { error = "没有这组设置" });
+    using var buffer = new MemoryStream();
+    await req.Body.CopyToAsync(buffer);
+    if (buffer.Length > 64 * 1024) return Results.BadRequest(new { error = "设置太大了" });
+    try
+    {
+        using var doc = JsonDocument.Parse(buffer.ToArray());
+        if (doc.RootElement.ValueKind != JsonValueKind.Object) return Results.BadRequest(new { error = "设置格式不对" });
+    }
+    catch (JsonException)
+    {
+        return Results.BadRequest(new { error = "设置格式不对" });
+    }
+    string path = Path.Combine(dataDir, $"prefs-{name}.json");
+    await File.WriteAllBytesAsync(path + ".tmp", buffer.ToArray());
+    File.Move(path + ".tmp", path, overwrite: true);
+    return Ok("设置已保存");
+});
+
 // 手机 App 有没有新版：build = 电脑上备好的最新版本号（0 = 还没有），
 // url = 给 AltStore 的下载地址（不用令牌，用下载密钥；地址按手机连进来的方式拼，保证手机能访问）
 api.MapGet("/update", (HttpRequest req) =>
@@ -305,8 +334,9 @@ api.MapGet("/ipa", () =>
 // /api/stream/offer?fps=60&mbps=12                       看电脑主屏（分辨率、缩放保持原样）
 // /api/stream/offer?fps=60&mbps=12&w=1920&h=1080&scale=150 看电脑主屏，临时换成 1920×1080、缩放 150%（停止后自动改回）
 // /api/stream/offer?fps=60&mbps=12&virtual=1&w=1179&h=2556 看虚拟屏幕（分辨率由手机定；scale 不填 = 自动）
-//   加 &solo=1：只用虚拟屏（看的时候暂时关掉其他显示器，所有窗口挪到虚拟屏幕上，停止后恢复）
-api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @virtual, int? w, int? h, int? scale, int? solo) =>
+//   加 &solo=1：看虚拟屏幕时把电脑上的窗口都挪过去（显示器都不动），停止后放回原处
+//   加 &cursor=0：画面里不画电脑的鼠标指针（手机用"模拟指针"时）
+api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @virtual, int? w, int? h, int? scale, int? solo, int? cursor) =>
 {
     var body = await JsonSerializer.DeserializeAsync<Dictionary<string, string>>(req.Body);
     if (body == null || !body.TryGetValue("sdp", out var offer) || string.IsNullOrWhiteSpace(offer))
@@ -323,7 +353,8 @@ api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @
         Width: width,
         Height: height,
         Scale: Math.Clamp(scale ?? 0, 0, 500),
-        Solo: isVirtual && solo == 1);
+        Solo: isVirtual && solo == 1,
+        Cursor: cursor != 0);
     try
     {
         var answer = await ScreenStream.StartAsync(offer, tailscaleIp, options, Log);
@@ -365,6 +396,7 @@ void CleanUp()
     ScreenStream.StopAll();
     MainDisplay.RestoreNow(Log);
     DisplayTopology.RestoreNow(Log);
+    WindowMover.RestoreNow(Log);
     VirtualDisplay.TurnOffNow(Log);
 }
 app.Lifetime.ApplicationStopping.Register(CleanUp);

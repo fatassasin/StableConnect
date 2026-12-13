@@ -6,7 +6,13 @@ import 'home_layout.dart';
 /// （按钮拖过分组标题，就换到那个分组里）。
 /// 点按钮改名字、换图标；眼睛 = 隐藏/显示；右上角保存。
 class LayoutEditorScreen extends StatefulWidget {
-  const LayoutEditorScreen({super.key, required this.initial, required this.apps, required this.onSave});
+  const LayoutEditorScreen({
+    super.key,
+    required this.initial,
+    required this.apps,
+    required this.onSave,
+    this.onLiveSettings,
+  });
 
   final HomeLayout initial;
 
@@ -15,6 +21,9 @@ class LayoutEditorScreen extends StatefulWidget {
 
   /// 保存到电脑。layout 为 null = 恢复默认。出错时抛异常，留在编辑页
   final Future<void> Function(HomeLayout? layout) onSave;
+
+  /// 打开实时画面的设置（不用先连上画面；改了马上保存，和主页布局一样存在电脑上）
+  final VoidCallback? onLiveSettings;
 
   @override
   State<LayoutEditorScreen> createState() => LayoutEditorScreenState();
@@ -290,6 +299,17 @@ class LayoutEditorScreenState extends State<LayoutEditorScreen> {
         ),
         body: Column(
           children: [
+            if (widget.onLiveSettings != null)
+              Card(
+                margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                child: ListTile(
+                  leading: const Icon(Icons.cast),
+                  title: const Text('实时画面设置'),
+                  subtitle: const Text('看哪块屏幕、分辨率、操作方式、指针和滚动速度…（改了马上保存）'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: widget.onLiveSettings,
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
               child: Text(

@@ -1,0 +1,269 @@
+﻿using System.Runtime.InteropServices;
+using System.Text;
+
+namespace StableConnect.Remote;
+
+/// <summary>
+/// "窗口都挪到虚拟屏幕"：看虚拟屏幕时，把电脑上的窗口都挪到虚拟屏幕上（主屏、副屏都不动、不关），
+/// 停止看之后把这些窗口放回原来的位置。
+///
+/// 为什么不再"关掉其他显示器"：关掉后 Windows 有时会自己把显示器开回来，
+/// 显示器布局一变，抓屏就断了（手机上表现为时不时断线）。只挪窗口不动显示器，就没有这个问题。
+///
+/// 看的期间每秒检查一次：新打开的窗口、自己跑回主屏的窗口，也挪过去（同一个窗口最多挪 3 次，免得和程序"打架"）。
+/// 以管理员身份运行的程序（比如任务管理器）普通程序挪不动，会跳过。
+/// </summary>
+public static class WindowMover
+{
+    sealed class Moved
+    {
+        public required WINDOWPLACEMENT Original; // 挪之前的位置（还原用）
+        public int Count;                         // 挪过几次
+    }
+
+    static readonly object Lock = new();
+    static readonly Dictionary<IntPtr, Moved> moved = new();
+    static IntPtr target;          // 虚拟屏幕（HMONITOR）
+    static CancellationTokenSource? loop, restoreTimer;
+    static readonly int ownPid = Environment.ProcessId;
+
+    public static bool Active { get { lock (Lock) return loop != null; } }
+
+    /// <summary>开始（或换一块目标屏幕）：现有窗口马上挪过去，之后每秒检查新窗口</summary>
+    public static void Start(IntPtr monitor, Action<string> log)
+    {
+        CancelRestore();
+        int n;
+        lock (Lock)
+        {
+            target = monitor;
+            n = SweepLocked();
+            if (loop == null)
+            {
+                var cts = new CancellationTokenSource();
+                loop = cts;
+                _ = Task.Run(async () =>
+                {
+                    while (!cts.IsCancellationRequested)
+                    {
+                        try { await Task.Delay(1000, cts.Token); } catch { return; }
+                        lock (Lock)
+                        {
+                            if (cts.IsCancellationRequested) return;
+                            try { SweepLocked(); } catch { }
+                        }
+                    }
+                });
+            }
+        }
+        log($"窗口：挪了 {n} 个到虚拟屏幕（显示器都不动）");
+    }
+
+    /// <summary>过一会儿再放回去（这几秒内重连就接着用，窗口不用来回挪）</summary>
+    public static void ScheduleRestore(TimeSpan delay, Action<string> log)
+    {
+        lock (Lock) if (loop == null && moved.Count == 0) return;
+        var cts = new CancellationTokenSource();
+        Interlocked.Exchange(ref restoreTimer, cts)?.Cancel();
+        _ = Task.Run(async () =>
+        {
+            try { await Task.Delay(delay, cts.Token); } catch { return; }
+            if (!cts.IsCancellationRequested) RestoreNow(log);
+        });
+    }
+
+    /// <summary>停止检查，把挪过的窗口放回原处</summary>
+    public static void RestoreNow(Action<string> log)
+    {
+        CancelRestore();
+        int n = 0;
+        lock (Lock)
+        {
+            loop?.Cancel();
+            loop = null;
+            if (moved.Count == 0) return;
+            // 从下往上放，最后放的是最上面的窗口，前后顺序和原来一样
+            var order = ZOrder().Where(moved.ContainsKey).Reverse().ToList();
+            foreach (var h in order)
+            {
+                var m = moved[h];
+                if (!IsWindow(h)) continue;
+                // 位置用原来的；最小化/最大化用现在的（看的时候最小化了的，放回去还是最小化）
+                var off = WorkspaceOffset(h);
+                if (Place(h, m.Original, m.Original.rcNormalPosition.Offset(off.X, off.Y))) n++;
+            }
+            moved.Clear();
+        }
+        log($"窗口：放回原处 {n} 个");
+    }
+
+    static void CancelRestore() => Interlocked.Exchange(ref restoreTimer, null)?.Cancel();
+
+    /// <summary>把不在虚拟屏幕上的窗口挪过去，返回这次挪了几个</summary>
+    static int SweepLocked()
+    {
+        if (target == IntPtr.Zero) return 0;
+        var dst = WorkArea(target);
+        if (dst.Width <= 0) return 0;
+        int n = 0;
+        // 从下往上挪，最后挪的是最上面的窗口，挪完前后顺序不变
+        foreach (var h in ZOrder().Reverse())
+        {
+            if (!IsCandidate(h)) continue;
+            if (MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) == target) continue;
+            if (moved.TryGetValue(h, out var m) && m.Count >= 3) continue;
+            var wp = Placement(h);
+            if (wp == null) continue;
+            if (m == null) moved[h] = m = new Moved { Original = wp.Value };
+            m.Count++;
+            if (MoveTo(h, wp.Value, dst)) n++;
+        }
+        // 已经关掉的窗口不用记了
+        foreach (var dead in moved.Keys.Where(k => !IsWindow(k)).ToList()) moved.Remove(dead);
+        return n;
+    }
+
+    static bool MoveTo(IntPtr h, WINDOWPLACEMENT wp, RECT dst)
+    {
+        // WINDOWPLACEMENT 里的坐标是"工作区坐标"（以主屏去掉任务栏后的左上角为原点），先换成屏幕坐标
+        var off = WorkspaceOffset(h);
+        var normal = wp.rcNormalPosition.Offset(off.X, off.Y);
+        var src = WorkArea(MonitorFromRect(ref normal, MONITOR_DEFAULTTONEAREST));
+
+        // 大小不超过虚拟屏幕；位置按在原屏幕上的相对位置放
+        int w = Math.Min(normal.Width, dst.Width), hgt = Math.Min(normal.Height, dst.Height);
+        static double Frac(int pos, int lo, int span, int size) =>
+            span > size ? Math.Clamp((pos - lo) / (double)(span - size), 0, 1) : 0.5;
+        int x = dst.Left + (int)Math.Round(Frac(normal.Left, src.Left, src.Width, normal.Width) * (dst.Width - w));
+        int y = dst.Top + (int)Math.Round(Frac(normal.Top, src.Top, src.Height, normal.Height) * (dst.Height - hgt));
+        return Place(h, wp, new RECT { Left = x, Top = y, Right = x + w, Bottom = y + hgt });
+    }
+
+    /// <summary>
+    /// 把窗口的"普通大小时的位置"设成 normal（屏幕坐标），保持它现在是最小化 / 最大化 / 普通的状态，
+    /// 而且不抢焦点、不改变前后顺序
+    /// </summary>
+    static bool Place(IntPtr h, WINDOWPLACEMENT wp, RECT normal)
+    {
+        var off = WorkspaceOffset(h);
+        wp.length = Marshal.SizeOf<WINDOWPLACEMENT>();
+        wp.rcNormalPosition = normal.Offset(-off.X, -off.Y);
+        if (IsIconic(h))
+        {
+            // 最小化的：只改"还原后在哪"，不弹出来
+            wp.showCmd = SW_SHOWMINNOACTIVE;
+            return SetWindowPlacement(h, ref wp);
+        }
+        if (IsZoomed(h))
+        {
+            // 最大化的：先改还原位置（SW_SHOWNA = 保持现在的状态、不激活），再把它摆满 normal 所在的那块屏
+            wp.showCmd = SW_SHOWNA;
+            SetWindowPlacement(h, ref wp);
+            var mon = MonitorFromRect(ref normal, MONITOR_DEFAULTTONEAREST);
+            if (MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) == mon) return true;
+            var work = WorkArea(mon);
+            return SetWindowPos(h, IntPtr.Zero, work.Left, work.Top, work.Width, work.Height, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        return SetWindowPos(h, IntPtr.Zero, normal.Left, normal.Top, normal.Width, normal.Height, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    /// <summary>只给测试用：只挪这些窗口</summary>
+    internal static Func<IntPtr, bool>? OnlyForTest { get; set; }
+
+    /// <summary>要不要挪：用户能看到的普通程序窗口（不挪桌面、任务栏、弹出菜单、隐藏窗口、其他虚拟桌面上的窗口）</summary>
+    static bool IsCandidate(IntPtr h)
+    {
+        if (OnlyForTest != null && !OnlyForTest(h)) return false;
+        if (!IsWindowVisible(h)) return false;
+        if (GetWindow(h, GW_OWNER) != IntPtr.Zero) return false;
+        long ex = GetWindowLongPtr(h, GWL_EXSTYLE).ToInt64();
+        if ((ex & WS_EX_TOOLWINDOW) != 0 && (ex & WS_EX_APPWINDOW) == 0) return false;
+        if ((ex & WS_EX_NOACTIVATE) != 0) return false;
+        if (GetWindowTextLength(h) == 0) return false;
+        if (DwmGetWindowAttribute(h, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0) return false;
+        GetWindowThreadProcessId(h, out uint pid);
+        if (pid == ownPid && OnlyForTest == null) return false;
+        var cls = new StringBuilder(64);
+        GetClassName(h, cls, cls.Capacity);
+        return cls.ToString() is not ("Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd");
+    }
+
+    /// <summary>所有顶层窗口，从最上面到最下面</summary>
+    static IEnumerable<IntPtr> ZOrder()
+    {
+        var list = new List<IntPtr>();
+        EnumWindows((h, _) => { list.Add(h); return true; }, IntPtr.Zero);
+        return list;
+    }
+
+    static WINDOWPLACEMENT? Placement(IntPtr h)
+    {
+        var wp = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
+        return GetWindowPlacement(h, ref wp) ? wp : null;
+    }
+
+    static (int X, int Y) WorkspaceOffset(IntPtr h)
+    {
+        long ex = GetWindowLongPtr(h, GWL_EXSTYLE).ToInt64();
+        if ((ex & WS_EX_TOOLWINDOW) != 0) return (0, 0); // 工具窗口用的就是屏幕坐标
+        var primary = WorkArea(MonitorFromPoint(default, MONITOR_DEFAULTTOPRIMARY));
+        return (primary.Left, primary.Top);
+    }
+
+    static RECT WorkArea(IntPtr monitor)
+    {
+        var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        return GetMonitorInfo(monitor, ref mi) ? mi.rcWork : default;
+    }
+
+    // ── Windows 接口 ──────────────────────────────────────────────
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT
+    {
+        public int Left, Top, Right, Bottom;
+        public readonly int Width => Right - Left;
+        public readonly int Height => Bottom - Top;
+        public readonly RECT Offset(int dx, int dy) => new() { Left = Left + dx, Top = Top + dy, Right = Right + dx, Bottom = Bottom + dy };
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT { public int X, Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct WINDOWPLACEMENT
+    {
+        public int length, flags, showCmd;
+        public POINT ptMinPosition, ptMaxPosition;
+        public RECT rcNormalPosition;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
+
+    delegate bool EnumWindowsProc(IntPtr h, IntPtr lParam);
+
+    const int SW_SHOWMINNOACTIVE = 7, SW_SHOWNA = 8;
+    const uint GW_OWNER = 4, MONITOR_DEFAULTTOPRIMARY = 1, MONITOR_DEFAULTTONEAREST = 2;
+    const uint SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10;
+    const int GWL_EXSTYLE = -20, DWMWA_CLOAKED = 14;
+    const long WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000, WS_EX_NOACTIVATE = 0x8000000;
+
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+    [DllImport("user32.dll")] static extern IntPtr GetWindowLongPtr(IntPtr h, int index);
+    [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int max);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] static extern bool GetWindowPlacement(IntPtr h, ref WINDOWPLACEMENT wp);
+    [DllImport("user32.dll")] static extern bool SetWindowPlacement(IntPtr h, ref WINDOWPLACEMENT wp);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hgt, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromRect(ref RECT r, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT p, uint flags);
+    [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFO mi);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int value, int size);
+}

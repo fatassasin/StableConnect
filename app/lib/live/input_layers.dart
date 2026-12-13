@@ -92,6 +92,9 @@ class MouseInputLayer extends StatefulWidget {
     required this.zoom,
     this.pan = Offset.zero,
     this.localPointer = false,
+    this.pointerSpeed = 1.0,
+    this.scrollSpeed = 1.0,
+    this.scrollStrip = false,
     required this.send,
     required this.onPinch,
   });
@@ -105,6 +108,13 @@ class MouseInputLayer extends StatefulWidget {
   final double zoom;
   final Offset pan;
   final bool localPointer;
+
+  /// 灵敏度倍数（设置里调，1 = 默认）
+  final double pointerSpeed;
+  final double scrollSpeed;
+
+  /// 右边显示一个滚动条：按住上下拖就能滚动
+  final bool scrollStrip;
   final SendInput send;
 
   /// 两指缩放：焦点、这一下的缩放倍数、焦点移动了多少
@@ -117,9 +127,12 @@ class MouseInputLayer extends StatefulWidget {
 enum _TwoFinger { undecided, scroll, pinch }
 
 class _MouseInputLayerState extends State<MouseInputLayer> {
-  static const _speed = 1.6; // 光标比手指快一点，少划几下就能横跨屏幕
+  static const _baseSpeed = 1.15; // 光标比手指稍快一点
   static const _tapSlop = 10.0;
-  static const _wheelPerPixel = 2.5; // 手指滑 1 像素 ≈ 滚动 2.5 个滚轮单位（120 = 一格）
+  static const _baseWheel = 6.0; // 手指滑 1 像素 ≈ 滚动 6 个滚轮单位（120 = 一格）
+
+  double get _speed => _baseSpeed * widget.pointerSpeed;
+  double get _wheelPerPixel => _baseWheel * widget.scrollSpeed;
 
   final _points = <int, Offset>{};
   final _starts = <int, Offset>{};
@@ -188,9 +201,14 @@ class _MouseInputLayerState extends State<MouseInputLayer> {
     return (list[0] - list[1]).distance;
   }
 
+  /// 右边滚动条被拖了 dy（手指往下 = 内容往下走，和两指滑动一样）
+  void _stripScroll(double dy) {
+    widget.send({'t': 'wheel', 'dx': 0, 'dy': _round(dy * _wheelPerPixel * 1.5)});
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Listener(
+    final pad = Listener(
       behavior: HitTestBehavior.opaque,
       onPointerDown: _down,
       onPointerMove: _move,
@@ -205,6 +223,22 @@ class _MouseInputLayerState extends State<MouseInputLayer> {
               ),
             )
           : null,
+    );
+    if (!widget.scrollStrip) return pad;
+    return Stack(
+      children: [
+        Positioned.fill(child: pad),
+        Align(
+          alignment: Alignment.centerRight,
+          child: SafeArea(
+            left: false,
+            child: Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: ScrollStrip(onStart: _syncPointer, onDrag: _stripScroll),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -312,6 +346,47 @@ class _MouseInputLayerState extends State<MouseInputLayer> {
 }
 
 double _round(double v) => (v * 10000).roundToDouble() / 10000;
+
+/// 鼠标模式右边的小滚动条：按住上下拖就是滚轮
+class ScrollStrip extends StatefulWidget {
+  const ScrollStrip({super.key, required this.onStart, required this.onDrag});
+
+  final VoidCallback onStart;
+  final void Function(double dy) onDrag;
+
+  @override
+  State<ScrollStrip> createState() => _ScrollStripState();
+}
+
+class _ScrollStripState extends State<ScrollStrip> {
+  bool _active = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      key: const ValueKey('scroll-strip'),
+      behavior: HitTestBehavior.opaque,
+      onVerticalDragStart: (_) {
+        setState(() => _active = true);
+        widget.onStart();
+      },
+      onVerticalDragUpdate: (d) => widget.onDrag(d.delta.dy),
+      onVerticalDragEnd: (_) => setState(() => _active = false),
+      onVerticalDragCancel: () => setState(() => _active = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        width: 36,
+        height: 160,
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: _active ? 0.55 : 0.3),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: Colors.white.withValues(alpha: _active ? 0.7 : 0.35)),
+        ),
+        child: Icon(Icons.unfold_more, color: Colors.white.withValues(alpha: _active ? 1 : 0.7)),
+      ),
+    );
+  }
+}
 
 /// 模拟指针：白色箭头、黑边，尖端在 tip（和 Windows 默认指针差不多）
 class _PointerPainter extends CustomPainter {

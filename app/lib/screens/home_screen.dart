@@ -8,6 +8,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../api.dart';
 import '../layout/home_layout.dart';
 import '../layout/layout_editor_screen.dart';
+import '../live/live_prefs.dart';
+import '../live/live_settings_sheet.dart';
 import '../settings.dart';
 import '../update.dart';
 import 'live_screen.dart';
@@ -34,6 +36,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   UpdateInfo? _update;
   int _laterBuild = 0; // 点了"以后再说"的那一版，这次打开 App 期间不再提示
   DateTime _lastUpdateCheck = DateTime(2000);
+  bool _resumeChecked = false;
 
   @override
   void initState() {
@@ -85,6 +88,43 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _loadApps();
     _loadLayout();
     _checkUpdate(force: true);
+    _maybeResumeLive();
+  }
+
+  /// 上次关 App 时停在实时画面（而且设置里开着"记住实时画面"）：直接进去
+  Future<void> _maybeResumeLive() async {
+    if (_resumeChecked) return;
+    _resumeChecked = true;
+    final api = _api;
+    if (api == null || !await LivePrefs.wasLive()) return;
+    final prefs = await LivePrefs.load();
+    if (!prefs.resumeLive || !mounted || api != _api) return;
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => LiveScreen(api: api)));
+  }
+
+  /// 不连画面，直接改实时画面的设置（编辑主页里进来）
+  Future<void> _editLiveSettings(BuildContext context) async {
+    final api = _api;
+    if (api == null) return;
+    final prefs = await LivePrefs.load(api: api);
+    StreamInfo? info;
+    try {
+      info = await api.streamInfo();
+    } catch (_) {
+      info = null;
+    }
+    if (!context.mounted) return;
+    final mq = MediaQuery.of(context);
+    final physical = mq.size * mq.devicePixelRatio;
+    await showLiveSettings(
+      context,
+      prefs: prefs,
+      phone: Resolution(physical.width.round(), physical.height.round()),
+      phoneIsPortrait: mq.size.height >= mq.size.width,
+      virtualAvailable: info?.virtualDisplay ?? true,
+      info: info,
+      onChanged: ({bool reconnect = false}) => prefs.save(api: api),
+    );
   }
 
   /// 问电脑有没有备好新版本（自己编译的开发版不问）
@@ -186,6 +226,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       builder: (_) => LayoutEditorScreen(
         initial: _layout,
         apps: _apps,
+        onLiveSettings: () => _editLiveSettings(context),
         onSave: (layout) async {
           final msg = await api.saveLayout(layout?.toJson());
           if (!mounted) return;

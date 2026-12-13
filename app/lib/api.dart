@@ -117,6 +117,23 @@ class RemoteApi {
     return _decode(res);
   }
 
+  /// 存在电脑上的一组设置（比如 'live' = 实时画面设置）。没存过 = null
+  Future<Map<String, dynamic>?> prefs(String name) async {
+    final res = await _send(() => _client.get(_uri(['prefs', name]), headers: _headers),
+        timeout: const Duration(seconds: 4));
+    if (res.statusCode == 204 || res.bodyBytes.isEmpty) return null;
+    return _decode(res) as Map<String, dynamic>;
+  }
+
+  Future<String> savePrefs(String name, Map<String, dynamic> value) async {
+    final res = await _send(() => _client.put(
+          _uri(['prefs', name]),
+          headers: {..._headers, 'Content-Type': 'application/json'},
+          body: jsonEncode(value),
+        ));
+    return (_decode(res)['message'] as String?) ?? '好';
+  }
+
   /// 电脑上备好的最新手机 App 安装包
   Future<UpdateInfo> update() async {
     final res = await _send(() => _client.get(_uri(['update']), headers: _headers),
@@ -140,7 +157,8 @@ class RemoteApi {
   /// virtualSize 不为空时看虚拟屏幕（电脑把它调成这个分辨率），否则看电脑主屏。
   /// mainSize：看主屏时临时换成的分辨率（null = 保持原样）。
   /// scale：Windows 缩放百分比（虚拟屏幕 0 = 自动；主屏 0 = 保持原样）。
-  /// solo：只用虚拟屏（看的时候暂时关掉电脑的其他显示器）。
+  /// solo：看虚拟屏幕时把电脑上的窗口都挪过去（显示器都不动）。
+  /// cursor：画面里画不画电脑的鼠标指针（用模拟指针时不画）。
   Future<String> streamOffer(
     String sdp, {
     int fps = 60,
@@ -149,6 +167,7 @@ class RemoteApi {
     (int, int)? mainSize,
     int scale = 0,
     bool solo = false,
+    bool cursor = true,
   }) async {
     final query = {'fps': '$fps', 'mbps': '$mbps'};
     if (virtualSize != null) {
@@ -158,6 +177,7 @@ class RemoteApi {
     }
     if (scale > 0) query['scale'] = '$scale';
     if (solo && virtualSize != null) query['solo'] = '1';
+    if (!cursor) query['cursor'] = '0';
     final res = await _send(
       () => _client.post(
         _uri(['stream', 'offer'], query),
