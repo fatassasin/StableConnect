@@ -11,13 +11,21 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stableconnect/api.dart';
 
 class SendToPhonePanel extends StatefulWidget {
-  const SendToPhonePanel({super.key, required this.loadApi, this.pickFiles = _pick});
+  const SendToPhonePanel({super.key, required this.loadApi, this.pickFiles = _pick, this.pickFolder = _pickFolder});
 
   /// 连本机遥控器（还没令牌 = null）
   final Future<RemoteApi?> Function() loadApi;
 
   /// "选择文件"按钮（测试时换掉）
   final Future<List<String>> Function() pickFiles;
+
+  /// "更改…"按钮选文件夹（测试时换掉）。null = 没选
+  final Future<String?> Function(String initial) pickFolder;
+
+  static Future<String?> _pickFolder(String initial) => getDirectoryPath(
+    initialDirectory: initial.isEmpty || !Directory(initial).existsSync() ? null : initial,
+    confirmButtonText: '用这个文件夹',
+  );
 
   static Future<List<String>> _pick() async => [for (final f in await openFiles(confirmButtonText: '发到手机')) f.path];
 
@@ -28,6 +36,7 @@ class SendToPhonePanel extends StatefulWidget {
 class _SendToPhonePanelState extends State<SendToPhonePanel> {
   RemoteApi? _api;
   List<RemoteFile>? _files;
+  PhoneFolders? _folders;
   String? _error;
   bool _dragging = false;
 
@@ -66,6 +75,11 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
         return;
       }
       final files = await api.outbox();
+      try {
+        _folders ??= await api.folders();
+      } on ApiException {
+        // 老版本遥控器没有这个接口：不显示文件夹
+      }
       if (mounted) {
         setState(() {
           _files = files;
@@ -131,6 +145,76 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
       if (mounted) setState(() => _error = e.message);
     }
     await _load();
+  }
+
+  Widget _folderRow({
+    required String key,
+    required String label,
+    required String? path,
+    required VoidCallback onOpen,
+    required VoidCallback onChange,
+  }) {
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: text.labelMedium),
+                Tooltip(
+                  message: path ?? '',
+                  child: Text(
+                    path ?? '…',
+                    key: ValueKey('$key-path'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: text.bodySmall,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(tooltip: '在电脑上打开', icon: const Icon(Icons.folder_open), onPressed: _api == null ? null : onOpen),
+          TextButton(
+            key: ValueKey('$key-change'),
+            onPressed: _folders == null ? null : onChange,
+            child: const Text('更改…'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _changeFolder({required bool inbox}) async {
+    final current = inbox ? _folders?.inbox : _folders?.outbox;
+    final picked = await widget.pickFolder(current ?? '');
+    if (picked == null || picked == current) return;
+    await _setFolders(inbox: inbox ? picked : null, outbox: inbox ? null : picked);
+  }
+
+  Future<void> _setFolders({String? inbox, String? outbox}) async {
+    final api = _api;
+    if (api == null) return;
+    try {
+      final saved = await api.setFolders(inbox: inbox, outbox: outbox);
+      final defaults = _folders;
+      if (!mounted) return;
+      setState(() {
+        _folders = PhoneFolders(
+          inbox: saved.inbox,
+          outbox: saved.outbox,
+          inboxDefault: defaults?.inboxDefault ?? '',
+          outboxDefault: defaults?.outboxDefault ?? '',
+        );
+        _error = null;
+      });
+      await _load(); // "发到手机"换了地方，列表跟着换
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    }
   }
 
   Future<void> _open({required bool outbox}) async {
@@ -264,16 +348,30 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
               ),
             ),
             const Divider(),
-            TextButton.icon(
-              onPressed: _api == null ? null : () => _open(outbox: true),
-              icon: const Icon(Icons.outbox),
-              label: const Text('打开“发到手机”文件夹'),
+            Text('电脑上的文件夹', style: text.titleSmall),
+            _folderRow(
+              key: 'folder-inbox',
+              label: '手机传来的存到',
+              path: _folders?.inbox,
+              onOpen: () => _open(outbox: false),
+              onChange: () => _changeFolder(inbox: true),
             ),
-            TextButton.icon(
-              onPressed: _api == null ? null : () => _open(outbox: false),
-              icon: const Icon(Icons.photo_library_outlined),
-              label: const Text('打开手机传来的照片'),
+            _folderRow(
+              key: 'folder-outbox',
+              label: '发到手机的放在',
+              path: _folders?.outbox,
+              onOpen: () => _open(outbox: true),
+              onChange: () => _changeFolder(inbox: false),
             ),
+            if (_folders case final f? when f.inbox != f.inboxDefault || f.outbox != f.outboxDefault)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  key: const ValueKey('folders-default'),
+                  onPressed: () => _setFolders(inbox: '', outbox: ''),
+                  child: const Text('恢复默认位置（图片\\StableConnect）'),
+                ),
+              ),
           ],
         ),
       ),

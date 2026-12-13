@@ -205,8 +205,8 @@ class RemoteApi {
   // ── 照片和文件 ────────────────────────────────────────────────────────
 
   /// 把一个文件传到电脑。toOutbox = false：手机传来的（存进"来自手机"）；true：界面编辑器放进"发到手机"。
-  /// onProgress(已传, 总共)；cancel 完成 = 取消。返回电脑上存成的文件名
-  Future<String> uploadFile(
+  /// onProgress(已传, 总共)；cancel 完成 = 取消。返回电脑上存成的文件名和所在文件夹
+  Future<({String name, String folder})> uploadFile(
     File file, {
     required String name,
     bool toOutbox = false,
@@ -236,7 +236,27 @@ class RemoteApi {
         .then((_) => req.sink.close(), onError: (Object _) => req.sink.close());
     final res = await _sendStreamed(req);
     await feeding;
-    return (_decode(res)['name'] as String?) ?? name;
+    final j = _decode(res) as Map<String, dynamic>;
+    return (name: (j['name'] as String?) ?? name, folder: (j['folder'] as String?) ?? '');
+  }
+
+  /// 电脑上两个文件夹在哪
+  Future<PhoneFolders> folders() async {
+    final res = await _send(() => _client.get(_uri(['files', 'folders']), headers: _headers));
+    return PhoneFolders.fromJson(_decode(res) as Map<String, dynamic>);
+  }
+
+  /// 改文件夹（null = 不改，'' = 恢复默认）。返回改好后的样子
+  Future<PhoneFolders> setFolders({String? inbox, String? outbox}) async {
+    final res = await _send(
+      () => _client.put(
+        _uri(['files', 'folders']),
+        headers: {..._headers, 'Content-Type': 'application/json'},
+        body: jsonEncode({'inbox': ?inbox, 'outbox': ?outbox}),
+      ),
+    );
+    final j = _decode(res) as Map<String, dynamic>;
+    return PhoneFolders(inbox: j['inbox'] as String? ?? '', outbox: j['outbox'] as String? ?? '');
   }
 
   /// 电脑上"发到手机"文件夹里的文件
@@ -324,6 +344,19 @@ class RemoteApi {
     );
     return StreamInfo.fromJson(_decode(res) as Map<String, dynamic>);
   }
+}
+
+/// 电脑上放照片的两个文件夹：手机传来的存到 inbox，outbox 里的文件手机能收
+class PhoneFolders {
+  const PhoneFolders({required this.inbox, required this.outbox, this.inboxDefault = '', this.outboxDefault = ''});
+  final String inbox, outbox, inboxDefault, outboxDefault;
+
+  factory PhoneFolders.fromJson(Map<String, dynamic> j) => PhoneFolders(
+    inbox: j['inbox'] as String? ?? '',
+    outbox: j['outbox'] as String? ?? '',
+    inboxDefault: j['inboxDefault'] as String? ?? '',
+    outboxDefault: j['outboxDefault'] as String? ?? '',
+  );
 }
 
 /// 电脑上"发到手机"文件夹里的一个文件

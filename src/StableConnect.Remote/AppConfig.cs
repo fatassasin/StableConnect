@@ -25,8 +25,11 @@ public sealed class AppConfig
     /// <summary>iOS 安装包在哪个 GitHub 仓库打包（"用户名/仓库名"）。留空 = 自动用项目文件夹对应的仓库</summary>
     public string UpdateRepo { get; set; } = "";
 
-    /// <summary>手机传照片的文件夹（里面分"来自手机"、"发到手机"）。留空 = 图片\StableConnect</summary>
-    public string PhotoFolder { get; set; } = "";
+    /// <summary>手机传来的照片、视频存到哪。留空 = 图片\StableConnect\来自手机（界面编辑器左上角 ≡ 里可以改）</summary>
+    public string InboxFolder { get; set; } = "";
+
+    /// <summary>"发到手机"的文件夹：放进去的文件手机能收。留空 = 图片\StableConnect\发到手机</summary>
+    public string OutboxFolder { get; set; } = "";
 
     /// <summary>允许从手机一键打开的程序。名字 → 命令。只有这里列出的才能打开</summary>
     public Dictionary<string, string> Apps { get; set; } = new()
@@ -75,6 +78,17 @@ public sealed class AppConfig
             chars[i] = alphabet[RandomNumberGenerator.GetInt32(alphabet.Length)];
         var s = new string(chars);
         return $"{s[..4]}-{s[4..8]}-{s[8..12]}-{s[12..]}";
+    }
+
+    /// <summary>
+    /// 只改配置文件里的几项：先读文件再改（文件可能被手动改过，其他内容保持原样）
+    /// </summary>
+    public static void SaveValues(string path, IReadOnlyDictionary<string, string> values)
+    {
+        var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))?.AsObject() ?? new System.Text.Json.Nodes.JsonObject();
+        foreach (var (key, value) in values) root[key] = value;
+        File.WriteAllText(path + ".tmp", root.ToJsonString(JsonOptions));
+        File.Move(path + ".tmp", path, overwrite: true);
     }
 
     public bool DownloadKeyMatches(string? given) =>

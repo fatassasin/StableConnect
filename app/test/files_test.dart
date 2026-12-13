@@ -16,6 +16,7 @@ class FakePc {
   final inbox = <String, Uint8List>{};
   final outbox = <String, Uint8List>{};
   final deleted = <String>[];
+  var folders = {'inbox': r'E:\图片\SC\来自手机', 'outbox': r'E:\图片\SC\发到手机'};
 
   Future<RemoteApi> start() async {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -36,11 +37,20 @@ class FakePc {
       res.statusCode = 401;
       return json({'error': '令牌错误'});
     }
+    if (seg.length == 3 && seg[2] == 'folders') {
+      if (req.method == 'PUT') {
+        final body = jsonDecode(await utf8.decodeStream(req)) as Map<String, dynamic>;
+        for (final e in body.entries) {
+          folders[e.key] = (e.value as String).isEmpty ? r'E:\默认\' + e.key : e.value as String;
+        }
+      }
+      return json({...folders, 'inboxDefault': r'E:\默认\inbox', 'outboxDefault': r'E:\默认\outbox'});
+    }
     if (seg.length == 3 && req.method == 'POST') {
       final name = req.uri.queryParameters['name']!;
       final bytes = await req.fold<BytesBuilder>(BytesBuilder(), (b, c) => b..add(c)).then((b) => b.takeBytes());
       (seg[2] == 'inbox' ? inbox : outbox)[name] = bytes;
-      return json({'ok': true, 'name': name});
+      return json({'ok': true, 'name': name, 'folder': folders[seg[2]]});
     }
     if (seg.length == 3 && req.method == 'GET') {
       return json({
@@ -120,8 +130,9 @@ void main() {
   test('传到电脑：内容一字不差，进度到 100%', () async {
     final f = File('${temp.path}/a.jpg')..writeAsBytesSync(data(3 * 1024 * 1024 + 17));
     var last = 0, total = 0;
-    final name = await api.uploadFile(f, name: 'a.jpg', onProgress: (s, t) => (last, total) = (s, t));
-    expect(name, 'a.jpg');
+    final r = await api.uploadFile(f, name: 'a.jpg', onProgress: (s, t) => (last, total) = (s, t));
+    expect(r.name, 'a.jpg');
+    expect(r.folder, r'E:\图片\SC\来自手机');
     expect(pc.inbox['a.jpg'], data(3 * 1024 * 1024 + 17));
     expect((last, total), (3 * 1024 * 1024 + 17, 3 * 1024 * 1024 + 17));
   });
@@ -184,6 +195,37 @@ void main() {
     await t.pump(const Duration(seconds: 20)); // 网络连接的空闲计时器
   });
 
+  testWidgets('进度框在界面编辑器里（App 外面还套一层）也能自己关掉', (t) async {
+    final done = Completer<void>();
+    late BuildContext inner;
+    await t.pumpWidget(
+      MaterialApp(
+        home: MaterialApp(
+          home: Builder(
+            builder: (c) {
+              inner = c;
+              return const SizedBox();
+            },
+          ),
+        ),
+      ),
+    );
+    final result = runWithProgress<int>(
+      inner,
+      title: '正在传到电脑',
+      work: (p, cancel) async {
+        await done.future;
+        return 7;
+      },
+    );
+    await t.pump(const Duration(milliseconds: 500));
+    expect(find.text('正在传到电脑'), findsOneWidget);
+    done.complete();
+    await t.pump(const Duration(milliseconds: 500));
+    expect(await result, 7);
+    expect(find.text('正在传到电脑'), findsNothing);
+  });
+
   testWidgets('界面编辑器 ≡ 面板：选文件就放进"发到手机"，能删', (t) async {
     final f = File('${temp.path}/照片.jpg')..writeAsBytesSync(data(4000));
     t.view.physicalSize = const Size(400, 900);
@@ -210,5 +252,27 @@ void main() {
     expect(find.byKey(const ValueKey('outbox-照片.jpg')), findsNothing);
     await t.pumpWidget(const SizedBox()); // 停掉 5 秒刷新
     await t.pump(const Duration(seconds: 20)); // 网络连接的空闲计时器
+  });
+
+  testWidgets('界面编辑器 ≡ 面板：能改电脑上的文件夹，也能恢复默认', (t) async {
+    t.view.physicalSize = const Size(400, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SendToPhonePanel(loadApi: () async => api, pickFolder: (initial) async => r'D:\手机照片'),
+      ),
+    ));
+    await settle(t, () => find.text(r'E:\图片\SC\来自手机').evaluate().isNotEmpty);
+    expect(find.text(r'E:\图片\SC\发到手机'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('folder-inbox-change')));
+    await settle(t, () => find.text(r'D:\手机照片').evaluate().isNotEmpty);
+    expect(pc.folders['inbox'], r'D:\手机照片');
+    expect(pc.folders['outbox'], r'E:\图片\SC\发到手机'); // 另一个没动
+    await t.tap(find.byKey(const ValueKey('folders-default')));
+    await settle(t, () => find.byKey(const ValueKey('folders-default')).evaluate().isEmpty);
+    expect(pc.folders['inbox'], r'E:\默认\inbox');
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 20));
   });
 }

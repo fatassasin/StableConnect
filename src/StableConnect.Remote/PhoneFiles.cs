@@ -7,25 +7,55 @@ namespace StableConnect.Remote;
 /// 手机 ↔ 电脑传照片、视频（也可以是别的文件）。
 ///   手机传来的 → 图片\StableConnect\来自手机
 ///   要发到手机的 → 图片\StableConnect\发到手机（界面编辑器里拖进去或选文件；手机上"从电脑收照片"能看到）
-/// 两个文件夹都可以直接在资源管理器里往里放、往外拿。
+/// 两个文件夹都可以直接在资源管理器里往里放、往外拿；位置可以在界面编辑器里改（存进 config.json）。
 /// </summary>
 static class PhoneFiles
 {
-    static string root = "";
-    public static string Inbox => Path.Combine(root, "来自手机");
-    public static string Outbox => Path.Combine(root, "发到手机");
+    static AppConfig config = new();
+    static string configPath = "";
+
+    static string DefaultRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "StableConnect");
+    public static string DefaultInbox => Path.Combine(DefaultRoot, "来自手机");
+    public static string DefaultOutbox => Path.Combine(DefaultRoot, "发到手机");
+    public static string Inbox => Resolve(config.InboxFolder, DefaultInbox);
+    public static string Outbox => Resolve(config.OutboxFolder, DefaultOutbox);
+
+    static string Resolve(string folder, string fallback) =>
+        string.IsNullOrWhiteSpace(folder) ? fallback : Path.GetFullPath(Environment.ExpandEnvironmentVariables(folder));
 
     static readonly HashSet<string> ImageExt = new(StringComparer.OrdinalIgnoreCase)
         { ".jpg", ".jpeg", ".png", ".gif", ".heic", ".heif", ".webp", ".bmp", ".tif", ".tiff", ".dng" };
     static readonly HashSet<string> VideoExt = new(StringComparer.OrdinalIgnoreCase)
         { ".mp4", ".mov", ".m4v", ".3gp", ".avi", ".mkv", ".hevc" };
 
-    /// <param name="folder">配置里的 PhotoFolder；空 = 图片\StableConnect</param>
-    public static void Init(string folder)
+    public static void Init(AppConfig appConfig, string appConfigPath)
     {
-        root = string.IsNullOrWhiteSpace(folder)
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "StableConnect")
-            : Environment.ExpandEnvironmentVariables(folder);
+        config = appConfig;
+        configPath = appConfigPath;
+    }
+
+    /// <summary>检查一个要用来放照片的文件夹，不行返回原因</summary>
+    static string? CheckFolder(string folder)
+    {
+        if (!Path.IsPathFullyQualified(folder)) return "要填完整的路径，比如 D:\\照片\\手机";
+        string full = Path.GetFullPath(folder).TrimEnd('\\');
+        string program = Path.GetFullPath(AppContext.BaseDirectory).TrimEnd('\\');
+        // 不能放在遥控器自己的文件夹里（"发到手机"会把里面的文件交给手机，配置文件里有令牌）
+        if (full.Equals(program, StringComparison.OrdinalIgnoreCase) || full.StartsWith(program + "\\", StringComparison.OrdinalIgnoreCase))
+            return "不能用遥控器程序所在的文件夹";
+        if (File.Exists(full)) return "这是一个文件，不是文件夹";
+        try
+        {
+            Directory.CreateDirectory(full);
+            string probe = Path.Combine(full, $".sc-probe-{Guid.NewGuid():N}");
+            File.WriteAllText(probe, "");
+            File.Delete(probe);
+        }
+        catch (Exception e)
+        {
+            return $"这个文件夹用不了：{e.Message}";
+        }
+        return null;
     }
 
     public static void Map(RouteGroupBuilder api, Action<string> log)
@@ -69,6 +99,37 @@ static class PhoneFiles
             if (file == null) return Results.Ok(new { ok = true, message = "已经没有了" });
             file.Delete();
             return Results.Ok(new { ok = true, message = $"已从电脑上删掉 {file.Name}" });
+        });
+
+        // 两个文件夹在哪（界面编辑器里显示和修改）
+        api.MapGet("/files/folders", () => Results.Ok(new
+        {
+            inbox = Inbox,
+            outbox = Outbox,
+            inboxDefault = DefaultInbox,
+            outboxDefault = DefaultOutbox,
+        }));
+
+        // 改文件夹：JSON {"inbox":"D:\\...", "outbox":"..."}，哪个不改就不写；写空字符串 = 恢复默认
+        api.MapPut("/files/folders", async (HttpRequest req) =>
+        {
+            FolderChange? change;
+            try { change = await req.ReadFromJsonAsync<FolderChange>(); }
+            catch (Exception) { return Results.BadRequest(new { error = "格式不对" }); }
+            if (change == null) return Results.BadRequest(new { error = "格式不对" });
+            var values = new Dictionary<string, string>();
+            foreach (var (key, value, label) in new[] { ("InboxFolder", change.Inbox, "手机传来的"), ("OutboxFolder", change.Outbox, "发到手机的") })
+            {
+                if (value == null) continue;
+                string v = value.Trim().Trim('"');
+                if (v.Length > 0 && CheckFolder(v) is { } problem) return Results.BadRequest(new { error = $"{label}文件夹：{problem}" });
+                values[key] = v.Length > 0 ? Path.GetFullPath(v) : "";
+            }
+            if (values.TryGetValue("InboxFolder", out var inbox)) config.InboxFolder = inbox;
+            if (values.TryGetValue("OutboxFolder", out var outbox)) config.OutboxFolder = outbox;
+            AppConfig.SaveValues(configPath, values);
+            log($"照片文件夹：手机传来的存到 {Inbox}；发到手机的放在 {Outbox}");
+            return Results.Ok(new { ok = true, message = "已保存", inbox = Inbox, outbox = Outbox });
         });
 
         // 在电脑上打开文件夹（界面编辑器用）。which = inbox / outbox
@@ -126,7 +187,8 @@ static class PhoneFiles
         if (string.IsNullOrWhiteSpace(name) || name != Path.GetFileName(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             return null;
         var file = new FileInfo(Path.Combine(Outbox, name));
-        return file.Exists && string.Equals(file.DirectoryName, Path.GetFullPath(Outbox).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)
+        return file.Exists && string.Equals(Path.TrimEndingDirectorySeparator(file.DirectoryName ?? ""),
+                   Path.TrimEndingDirectorySeparator(Path.GetFullPath(Outbox)), StringComparison.OrdinalIgnoreCase)
             ? file
             : null;
     }
@@ -175,4 +237,6 @@ static class PhoneFiles
     {
         try { File.Delete(path); } catch (Exception) { }
     }
+
+    sealed record FolderChange(string? Inbox, string? Outbox);
 }

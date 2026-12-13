@@ -36,6 +36,8 @@ Future<T> runWithProgress<T>(
   unawaited(
     showDialog<void>(
       context: context,
+      // 和下面 pop 用同一个导航：界面编辑器里 App 外面还套着一层，开在最外层的话关不掉
+      useRootNavigator: false,
       barrierDismissible: false,
       builder: (context) => PopScope(
         canPop: false,
@@ -102,6 +104,7 @@ Future<String?> sendPhotosToPc(BuildContext context, RemoteApi api, {ImagePicker
   if (!context.mounted) return null;
 
   var sentCount = 0;
+  var folder = '';
   try {
     await runWithProgress<void>(
       context,
@@ -110,12 +113,13 @@ Future<String?> sendPhotosToPc(BuildContext context, RemoteApi api, {ImagePicker
         var before = 0;
         for (var i = 0; i < files.length; i++) {
           final (file, name) = files[i];
-          await api.uploadFile(
+          final r = await api.uploadFile(
             file,
             name: name,
             cancel: cancel,
             onProgress: (sent, _) => progress.value = TransferProgress(i, files.length, before + sent, total, name),
           );
+          folder = r.folder;
           before += sizes[i];
           sentCount++;
         }
@@ -129,7 +133,7 @@ Future<String?> sendPhotosToPc(BuildContext context, RemoteApi api, {ImagePicker
       if (file.path.startsWith(Directory.systemTemp.path)) unawaited(file.delete().then((_) {}, onError: (_) {}));
     }
   }
-  return '已传 $sentCount 个到电脑（图片\\StableConnect\\来自手机）';
+  return '已传 $sentCount 个到电脑${folder.isEmpty ? '' : '：$folder'}';
 }
 
 /// 选择器给的临时文件名（image_picker_xxx、一长串编号）没意义，换成 IMG_日期_时间

@@ -33,6 +33,24 @@ jobs:
         # 版本号 = 第几次打包（GitHub 自动递增）。App 拿它和电脑上备好的新版比较，决定要不要提示更新
         run: flutter build ios --release --no-codesign --build-number=${{ github.run_number }} --dart-define=SC_BUILD=${{ github.run_number }}
 
+      - name: 写入 App Group 权限（共享菜单里的 StableConnect 要用）
+        # 不签名编译出来的 App 里没有权限信息；AltStore 是照着 App 里写的权限去申请 App Group 的，
+        # 所以这里用"临时签名"（-）把权限写进去，AltStore 安装时会换成你自己的签名
+        run: |
+          APP=build/ios/iphoneos/Runner.app
+          EXT=$APP/PlugIns/ShareExtension.appex
+          test -d "$EXT"
+          # 扩展的版本号必须和 App 一样
+          for key in CFBundleShortVersionString CFBundleVersion; do
+            value=$(/usr/libexec/PlistBuddy -c "Print :$key" "$APP/Info.plist")
+            /usr/libexec/PlistBuddy -c "Set :$key $value" "$EXT/Info.plist"
+          done
+          find "$APP/Frameworks" -maxdepth 1 \( -name '*.framework' -o -name '*.dylib' \) -exec codesign --force --sign - {} \;
+          codesign --force --sign - --entitlements ios/ShareExtension/ShareExtension.entitlements "$EXT"
+          codesign --force --sign - --entitlements ios/Runner/Runner.entitlements "$APP"
+          codesign -d --entitlements - "$APP"
+          codesign -d --entitlements - "$EXT"
+
       - name: 打包成 ipa
         run: |
           mkdir -p Payload

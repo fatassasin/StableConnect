@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- App 和共享扩展共用的文件夹（放连接设置）。AltStore 签名时会自动申请 -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.io.github.fatassasin.stableconnect</string>
+	</array>
+</dict>
+</plist>

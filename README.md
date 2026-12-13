@@ -91,10 +91,16 @@ New-NetFirewallRule -DisplayName "StableConnect 实时画面 (UDP，安装版)" 
 
 ### 照片和视频
 
-- 电脑这边的文件夹默认在 Windows 的“图片”文件夹里（`图片\StableConnect`），想换地方就改 `config.json` 的 `PhotoFolder`。同名文件自动加 (2)、(3)。
+- 电脑这边的文件夹默认在 Windows 的“图片”文件夹里（`图片\StableConnect\来自手机`、`发到手机`）。
+  **换地方**：界面编辑器左上角 ≡ → 最下面“电脑上的文件夹”，点“更改…”选一个文件夹（存在 `config.json` 的 `InboxFolder` / `OutboxFolder`），“恢复默认位置”改回来。同名文件自动加 (2)、(3)。
 - **发到手机**：界面编辑器左上角 ≡ → 把照片、视频拖进去，或点“选择文件…”；也可以直接在资源管理器里往 `发到手机` 文件夹放。面板里能看到还没被手机取走的文件，× 是不发了。
 - 大视频也可以传（不限大小，会先检查电脑硬盘够不够）；传到一半断了不会留下半个文件。
-- 从 iPhone 系统“共享”菜单直接发给 StableConnect 还不支持（需要另做一个“共享扩展”，用免费 Apple ID 签名时有额外限制）。
+- **共享菜单**：在照片、文件等 App 里选好照片 / 视频 / 文件 → 共享 → StableConnect，直接传到电脑，传完自动关掉。
+  第一次要在共享菜单那排 App 图标最右边点“更多”，把 StableConnect 打开（可以拖到前面）。
+  它用主 App 存下的电脑地址和令牌，所以要先打开过一次 StableConnect App 并连上电脑。
+  照片按原样传（iPhone 拍的一般是 HEIC，Windows 的“照片”App 要装 HEIF 扩展才能看）。
+  它是 App 里的“共享扩展”（`ios/ShareExtension`），和 App 共用一个 App Group 文件夹放连接设置。用免费 Apple ID 时它要多占一个 App ID（每 7 天最多 10 个，只在第一次装时占）；
+  AltStore 如果提示超过 3 个 App 的上限，可以选“去掉扩展”（App 照常能用，只是共享菜单里没有 StableConnect）。
 
 ### 编辑主页（按钮的顺序、名字、图标、分组）
 
@@ -173,6 +179,7 @@ App 主页右上角的 ⊞ 按钮（或者长按任意一个按钮）进入"编�
 | DELETE | `/api/layout` | 恢复默认布局 |
 | GET | `/api/update` | 电脑上备好的最新手机 App：`build`（第几版，0 = 还没有）、`title`、`size`、`url`（给 AltStore 的下载地址） |
 | POST | `/api/files/inbox?name=文件名` | 手机传文件到电脑（请求体就是文件内容，不限大小） |
+| GET / PUT | `/api/files/folders` | 两个文件夹在哪 / 修改：JSON `{"inbox":"D:\\...","outbox":"..."}`，空字符串 = 恢复默认 |
 | GET | `/api/files/outbox` | “发到手机”里的文件：`name`、`size`、`time`、`kind`（image / video / other） |
 | GET | `/api/files/outbox/{文件名}` | 下载一个（支持断点 Range） |
 | DELETE | `/api/files/outbox/{文件名}` | 从“发到手机”里删掉 |
@@ -278,6 +285,8 @@ app/                Flutter 手机 App
   lib/screens/        主界面、设置页、看屏幕、传照片（photos_screen.dart）
   lib/layout/         主页布局（数据 + 编辑页）
   tool/simulator.dart 电脑上的手机模拟器 = 界面编辑器
+  lib/share_bridge.dart 把连接设置交给共享扩展
+  ios/ShareExtension/ 系统“共享”菜单里的 StableConnect（Swift）
   tool/send_panel.dart 界面编辑器左上角 ≡ 的“发文件到手机”
   tool/smoke_test.dart  只读冒烟测试：dart run tool/smoke_test.dart <config.json 路径>
 .github/workflows/ios.yml  云端编译 iOS 安装包

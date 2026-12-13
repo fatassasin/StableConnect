@@ -12,6 +12,7 @@ import '../layout/layout_editor_screen.dart';
 import '../live/live_prefs.dart';
 import '../live/live_settings_sheet.dart';
 import '../settings.dart';
+import '../share_bridge.dart';
 import '../update.dart';
 import 'live_screen.dart';
 import 'photos_screen.dart';
@@ -69,9 +70,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final s = await SettingsStore.load();
     if (!mounted) return;
     if (!s.isComplete) {
-      final saved = await Navigator.of(context).push<ConnectionSettings>(
-        MaterialPageRoute(builder: (_) => SettingsScreen(initial: s, firstRun: true)),
-      );
+      final saved = await Navigator.of(context)
+          .push<ConnectionSettings>(MaterialPageRoute(builder: (_) => SettingsScreen(initial: s, firstRun: true)));
       _apply(saved ?? s);
     } else {
       _apply(s);
@@ -86,6 +86,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _statusError = null;
       _apps = const [];
     });
+    unawaited(ShareBridge.saveConnection(s)); // 共享菜单里的 StableConnect 也用这份连接设置
     _startPolling();
     _loadApps();
     _loadLayout();
@@ -240,20 +241,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (api == null) return;
     await _loadApps();
     if (!mounted) return;
-    await Navigator.of(context).push<bool>(MaterialPageRoute(
-      builder: (_) => LayoutEditorScreen(
-        initial: _layout,
-        apps: _apps,
-        onLiveSettings: () => _editLiveSettings(context),
-        onSave: (layout) async {
-          final msg = await api.saveLayout(layout?.toJson());
-          if (!mounted) return;
-          setState(() => _layout = layout ?? HomeLayout.defaults);
-          await _cacheLayout(layout);
-          _toast(msg);
-        },
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => LayoutEditorScreen(
+          initial: _layout,
+          apps: _apps,
+          onLiveSettings: () => _editLiveSettings(context),
+          onSave: (layout) async {
+            final msg = await api.saveLayout(layout?.toJson());
+            if (!mounted) return;
+            setState(() => _layout = layout ?? HomeLayout.defaults);
+            await _cacheLayout(layout);
+            _toast(msg);
+          },
+        ),
       ),
-    ));
+    );
   }
 
   /// 按下一个按钮
@@ -312,26 +315,29 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final api = _api;
     if (api == null) return;
     await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => LiveScreen(api: api, preview: AppMode.onServerPc)),
+      MaterialPageRoute(
+        builder: (_) => LiveScreen(api: api, preview: AppMode.onServerPc),
+      ),
     );
   }
 
   Future<void> _openSettings() async {
     final current = _settings ?? ConnectionSettings.defaults;
-    final saved = await Navigator.of(context).push<ConnectionSettings>(
-      MaterialPageRoute(builder: (_) => SettingsScreen(initial: current)),
-    );
+    final saved = await Navigator.of(context)
+        .push<ConnectionSettings>(MaterialPageRoute(builder: (_) => SettingsScreen(initial: current)));
     if (saved != null) _apply(saved);
   }
 
   void _toast(String text, {bool error = false}) {
     final messenger = ScaffoldMessenger.of(context);
     messenger.hideCurrentSnackBar();
-    messenger.showSnackBar(SnackBar(
-      content: Text(text),
-      backgroundColor: error ? Theme.of(context).colorScheme.error : null,
-      duration: const Duration(seconds: 2),
-    ));
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(text),
+        backgroundColor: error ? Theme.of(context).colorScheme.error : null,
+        duration: const Duration(seconds: 2),
+      ),
+    );
   }
 
   /// 执行一个操作：轻震动 → 调接口 → 弹出结果
@@ -426,15 +432,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   _LiveCard(status: _status, error: _statusError, onTap: _openLive),
                   for (final (title, buttons) in resolveLayout(_layout, _apps)) ...[
                     const SizedBox(height: 16),
-                    _Section(title: title, children: [
-                      for (final b in buttons)
-                        _ActionTile(
-                          icon: b.icon,
-                          label: b.label,
-                          onTap: () => _perform(b.def),
-                          onLongPress: _editLayout,
-                        ),
-                    ]),
+                    _Section(
+                      title: title,
+                      children: [
+                        for (final b in buttons)
+                          _ActionTile(
+                            icon: b.icon,
+                            label: b.label,
+                            onTap: () => _perform(b.def),
+                            onLongPress: _editLayout,
+                          ),
+                      ],
+                    ),
                   ],
                 ],
               ),

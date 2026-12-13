@@ -81,7 +81,7 @@ DisplayTopology.Init(dataDir, Log);
 // 手机 App 的新版：自动从 GitHub 下载打包好的安装包
 AppUpdates.Init(dataDir, config.UpdateRepo, Log);
 TailscaleHttps.Init(config.Port, Log);
-PhoneFiles.Init(config.PhotoFolder);
+PhoneFiles.Init(config, configPath);
 
 Tray.SetStatus("正在等待 Tailscale 连接……");
 IPAddress? tailscaleIp = await TailscaleNet.WaitForIpAsync(TimeSpan.FromSeconds(120));
