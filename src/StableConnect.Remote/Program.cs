@@ -80,6 +80,7 @@ MainDisplay.Init(dataDir, Log);
 DisplayTopology.Init(dataDir, Log);
 // 手机 App 的新版：自动从 GitHub 下载打包好的安装包
 AppUpdates.Init(dataDir, config.UpdateRepo, Log);
+TailscaleHttps.Init(config.Port, Log);
 
 Tray.SetStatus("正在等待 Tailscale 连接……");
 IPAddress? tailscaleIp = await TailscaleNet.WaitForIpAsync(TimeSpan.FromSeconds(120));
@@ -305,6 +306,7 @@ api.MapPut("/prefs/{name}", async (string name, HttpRequest req) =>
 api.MapGet("/update", (HttpRequest req) =>
 {
     AppUpdates.Poke();
+    TailscaleHttps.Poke();
     var b = AppUpdates.Current;
     var file = AppUpdates.CurrentFile();
     if (b == null || file == null) return Results.Ok(new { build = 0, problem = AppUpdates.Problem });
@@ -314,8 +316,12 @@ api.MapGet("/update", (HttpRequest req) =>
         title = b.Title,
         time = b.Time,
         size = file.Length,
-        url = $"http://{req.Host}/dl/{config.DownloadKey}/{b.File}",
-        problem = AppUpdates.Problem,
+        // AltStore 只肯从 https 下载：Tailscale 的 https 能用就给 https 地址，不然给 http（AltStore 会报错，App 会提示原因）
+        url = TailscaleHttps.BaseUrl is { } https
+            ? $"{https}/dl/{config.DownloadKey}/{b.File}"
+            : $"http://{req.Host}/dl/{config.DownloadKey}/{b.File}",
+        secure = TailscaleHttps.BaseUrl != null,
+        problem = AppUpdates.Problem ?? TailscaleHttps.Problem,
     });
 });
 

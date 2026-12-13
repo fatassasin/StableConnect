@@ -151,6 +151,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _installUpdate(UpdateInfo info) async {
+    // AltStore 只肯从 https 下载（iOS 的规定）；电脑还没准备好 https 时，打开 AltStore 也只会报错
+    if (info.url != null && !info.url!.startsWith('https://')) {
+      _toast(info.problem ?? '电脑上的 https 下载还没准备好，AltStore 没法下载', error: true);
+      return;
+    }
     bool opened = false;
     try {
       opened = await launchUrl(info.altStoreUri, mode: LaunchMode.externalApplication);

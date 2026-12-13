@@ -194,7 +194,7 @@ public static class AppUpdates
         return names.FirstOrDefault(File.Exists);
     }
 
-    static async Task<(int Code, string Output)> RunAsync(string exe, string[] args, TimeSpan timeout)
+    internal static async Task<(int Code, string Output)> RunAsync(string exe, string[] args, TimeSpan timeout)
     {
         var psi = new ProcessStartInfo(exe)
         {
@@ -223,7 +223,7 @@ public static class AppUpdates
         return (p.ExitCode, p.ExitCode == 0 ? output : (await stderr) + output);
     }
 
-    static string FirstLine(string s)
+    internal static string FirstLine(string s)
     {
         var line = s.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? "";
         return line.Length > 120 ? line[..120] : line;
