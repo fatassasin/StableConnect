@@ -18,7 +18,7 @@ public static class AppUpdates
 {
     const string Workflow = "ios.yml";
     const string Artifact = "StableConnect-ipa";
-    static readonly TimeSpan Every = TimeSpan.FromMinutes(20);
+    static readonly TimeSpan Every = TimeSpan.FromMinutes(5); // 查一次只是问一下 GitHub，很便宜
     static readonly TimeSpan MinGap = TimeSpan.FromMinutes(2);
 
     public sealed record Build(int Number, string Title, DateTimeOffset Time, string Sha, string File, long Size);

@@ -240,7 +240,7 @@ iPhone 16 Pro / iPad Pro 11" / 另一台电脑的窗口里（屏幕大小、像�
   更省事：在项目文件夹运行 `powershell -ExecutionPolicy Bypass -File .\tools\ios-build.ps1`，会显示编译进度条，成功后自动把 ipa 下载到 `publish\ios\StableConnect.ipa`（加 `-Start` 是手动开始一次新编译）。
 - **安装和续签**：用 AltStore。电脑上运行 AltServer（管理员身份），iPhone 里的 AltStore 安装 ipa。免费 Apple ID 签的 App 7 天过期，手机和电脑在同一个 Wi-Fi 时 AltStore 会在后台自动续签。
   这台电脑自带的 Bonjour（3.0.0.10）一启动就崩溃，AltStore 因此找不到 AltServer。解决办法是 `tools/AltServerLauncher`：它先启动 iTunes 安装包里的新版 Bonjour（`mDNSResponderDLL.dll`），在 127.0.0.1:5354 上把旧版连接转过去，再重启 Apple Mobile Device Service（让它也用上新版 Bonjour，才能在 Wi-Fi 上找到 iPhone），最后启动 AltServer。注意要装苹果官网版 iTunes，商店版 iTunes 会卸掉电脑上的 Apple Mobile Device Support。部署在 `H:\H-Program\AltServer\StableConnect\`，由计划任务“StableConnect AltServer”在登录时以管理员身份运行，日志是旁边的 `launcher.log`。
-- **自动更新（平时用这个）**：遥控器每 20 分钟用 GitHub 命令行（`gh`，这台电脑已登录）查一次有没有新打包好的安装包，有就自动下载到 `publish\remote\data\updates\`（只留最新一个，运行记录里会写“App 更新：第 N 版已备好”）。手机打开 App 时问电脑（接口 `/api/update`），发现比自己新，主页顶上就出现“有新版本”，点“更新”会打开 AltStore 自动下载安装（要连着家里的 Wi-Fi，AltStore 才连得上 AltServer）。
+- **自动更新（平时用这个）**：遥控器每 5 分钟用 GitHub 命令行（`gh`，这台电脑已登录）查一次有没有新打包好的安装包，有就自动下载到 `publish\remote\data\updates\`（打包完到电脑备好大约要几分钟，下载一次要 3 分钟左右；只留最新一个，运行记录里会写“App 更新：第 N 版已备好”）。手机打开 App 时问电脑（接口 `/api/update`），发现比自己新，主页顶上就出现“有新版本”，点“更新”会打开 AltStore 自动下载安装（要连着家里的 Wi-Fi，AltStore 才连得上 AltServer）。
   AltStore 下载时带不了令牌，所以下载地址 `/dl/下载密钥/文件名` 用配置文件里单独的 `DownloadKey`（自动生成），它只能下载安装包，不能遥控电脑。版本号就是 GitHub 打包的次数，App 的设置页最下面能看到自己是第几版；自己电脑上编译的开发版（包括界面编辑器）不提示更新。
   配置文件里的 `UpdateRepo` 留空即可（自动用项目文件夹对应的 GitHub 仓库）。
 - **电脑端也能下载安装包**：网页遥控器里有“下载 iPhone 安装包”按钮（接口 `/api/ipa`），把电脑上备好的最新安装包（没有就用 `publish\ios\StableConnect.ipa`）发到手机，再到 AltStore 里安装。
