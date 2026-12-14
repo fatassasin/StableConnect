@@ -49,6 +49,8 @@ public sealed class StreamRate
     public double Loss { get; private set; } = -1;
     /// <summary>最近的来回延迟（毫秒），0 = 还不知道</summary>
     public int RttMs { get; private set; }
+    /// <summary>上一次说"该降档"的原因（写进运行记录）</summary>
+    public string Why { get; private set; } = "";
 
     public StreamRate(int topMbps, int topFps)
     {
@@ -141,6 +143,12 @@ public sealed class StreamRate
 
         if (Index < Levels.Count - 1 && (severe || badStreak >= 2) && sinceChange >= 3000)
         {
+            var why = new List<string>();
+            if (Loss >= 0) why.Add($"丢包 {Loss * 100:0}%");
+            if (silentSeconds >= 4) why.Add($"{silentSeconds} 秒没收到手机的接收报告");
+            if (queueing) why.Add($"延迟 {RttMs} ms，比最好时高 {RttMs - minRtt:0} ms（路上在排队）");
+            else if (RttMs > 0) why.Add($"延迟 {RttMs} ms");
+            Why = string.Join("，", why);
             // 刚升上来不到 15 秒就扛不住：记下这一档失败过，下次等更久再试
             if (now - lastUp < 15000) failures[Index] = Math.Min(failures[Index] + 1, 4);
             return severe ? -2 : -1;

@@ -84,6 +84,7 @@ class LivePrefs {
     this.scrollSpeed = 1.0,
     this.scrollStrip = true,
     this.resumeLive = true,
+    this.showNet = true,
     this.stripInvert = false,
     this.stripLeft = false,
     this.stripPos = 0.5,
@@ -132,6 +133,9 @@ class LivePrefs {
 
   /// 记住实时画面：上次关 App 时停在实时画面，下次打开直接进去
   bool resumeLive;
+
+  /// 实时画面上显示连接情况（工具栏第二行、收起后左上角的小标签）
+  bool showNet;
 
   /// 滚动滑块：反过来滚；放在左边；上下位置（0 = 最上，1 = 最下）；大小倍数
   bool stripInvert;
@@ -233,6 +237,7 @@ class LivePrefs {
         scrollSpeed: _speed(m['sspd']),
         scrollStrip: m['strip'] as bool? ?? true,
         resumeLive: m['resume'] as bool? ?? true,
+        showNet: m['net'] as bool? ?? true,
         stripInvert: m['sinv'] as bool? ?? false,
         stripLeft: m['sleft'] as bool? ?? false,
         stripPos: range(m['spos'], 0, 1, 0.5),
@@ -288,6 +293,7 @@ class LivePrefs {
     'sspd': scrollSpeed,
     'strip': scrollStrip,
     'resume': resumeLive,
+    'net': showNet,
     'sinv': stripInvert,
     'sleft': stripLeft,
     'spos': stripPos,

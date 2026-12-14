@@ -29,4 +29,30 @@ void main() {
     expect(find.byKey(const ValueKey('net-badge-floating')), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
+
+  testWidgets('实时画面设置里勾上"隐藏网络信息"：工具栏和收起后都不显示连接情况', (t) async {
+    t.view.physicalSize = const Size(1179, 2556);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    final api = RemoteApi(host: '127.0.0.1', port: 1, token: 'x');
+    await t.runAsync(() async {
+      await t.pumpWidget(MaterialApp(home: LiveScreen(api: api, preview: true)));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await t.pump();
+    expect(find.byKey(const ValueKey('net-badge')), findsOneWidget);
+    await t.tap(find.byIcon(Icons.settings));
+    await t.pumpAndSettle();
+    final hide = find.byKey(const ValueKey('hide-net'));
+    await t.scrollUntilVisible(hide, 300, scrollable: find.byType(Scrollable).last);
+    await t.tap(hide);
+    await t.pump();
+    Navigator.of(t.element(hide)).pop();
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('net-badge')), findsNothing);
+    await t.tap(find.byTooltip('收起工具栏'));
+    await t.pump();
+    expect(find.byKey(const ValueKey('net-badge-floating')), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
 }

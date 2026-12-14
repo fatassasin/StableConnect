@@ -51,15 +51,26 @@ Write-Host ""
 
 # ── 第一段：GitHub 上打包 ──
 $conclusion = ""
+$buildStart = $null
 while ($true) {
     $run = gh run view $RunId --json status,conclusion,jobs | ConvertFrom-Json
     $steps = @($run.jobs | ForEach-Object { $_.steps } | Where-Object { $_.name -notlike "Post *" -and $_.name -ne "Complete job" })
     $doneSteps = @($steps | Where-Object { $_.status -eq "completed" }).Count
     $current = ($steps | Where-Object { $_.status -eq "in_progress" } | Select-Object -First 1).name
     if (-not $current) { $current = if ($run.status -eq "completed") { "完成" } elseif ($doneSteps -gt 0) { "收尾中" } else { "排队中" } }
-    $elapsed = [DateTime]::UtcNow - $started
-
     if ($run.status -eq "completed") { $conclusion = $run.conclusion; break }
+
+    # 还在排队（GitHub 还没分到 Mac 电脑，一步都没开始）：不算进度，单独显示等了多久
+    if ($run.status -in @("queued", "waiting", "pending", "requested") -or ($doneSteps -eq 0 -and -not ($steps | Where-Object { $_.status -eq "in_progress" }))) {
+        $queued = [DateTime]::UtcNow - $started
+        Bar 0 ("排队中，等 GitHub 分一台 Mac 电脑  已等 " + (Fmt $queued)) "Yellow"
+        $buildStart = $null
+        Start-Sleep -Seconds 5
+        continue
+    }
+    if (-not $buildStart) { $buildStart = [DateTime]::UtcNow }
+    # 从真正开始打包算时间（排队的时间不算）
+    $elapsed = [DateTime]::UtcNow - $buildStart
 
     # 进度：按时间估算，但不低于已完成的步骤数，没完成前最多显示 99%
     $byTime = $elapsed.TotalSeconds / [Math]::Max(1, $expected.TotalSeconds)
@@ -69,7 +80,7 @@ while ($true) {
     Start-Sleep -Seconds 3
 }
 
-$elapsed = [DateTime]::UtcNow - $started
+$elapsed = if ($buildStart) { [DateTime]::UtcNow - $buildStart } else { [DateTime]::UtcNow - $started }
 if ($conclusion -ne "success") {
     Bar 1 ("失败（$conclusion）  " + (Fmt $elapsed)) "Red"
     Write-Host ""

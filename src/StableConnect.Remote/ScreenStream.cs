@@ -113,6 +113,8 @@ public static class ScreenStream
         int keyframeRequests;   // 手机说"画面坏了，要一张完整画面"的次数（只记下来看）
         int levelChanges;
         int changing;           // 正在换画质
+        readonly SendPacer pacer; // 视频包匀速发（不一口气倒出去，经过 Clash 时不会被挤掉）
+        bool paced;
 
         public Session(IPAddress? bindIp, IPAddress? phoneIp, Options options, string ffmpegPath, Action<string> log)
         {
@@ -122,6 +124,7 @@ public static class ScreenStream
             this.phoneIp = phoneIp;
             wanted = (options.Width, options.Height, options.Scale, options.Solo, options.Cursor);
             rate = new StreamRate(options.Mbps, options.Fps);
+            pacer = new SendPacer(rate.Current.Kbps);
             firstPath = NetPath.LookupAsync(phoneIp);
 
             pc = new RTCPeerConnection(new RTCConfiguration
@@ -148,6 +151,12 @@ public static class ScreenStream
                 log($"看屏幕：连接状态 {state}");
                 if (state == RTCPeerConnectionState.connected)
                 {
+                    // 加密协商完了才装得上匀速发包
+                    if (!paced && pc.VideoStream != null)
+                    {
+                        paced = pacer.Attach(pc.VideoStream);
+                        if (!paced) log("看屏幕：没法让视频包匀速发（视频库变了？），照旧一次发出去");
+                    }
                     if (Interlocked.Exchange(ref started, 1) == 0) _ = Task.Run(() => RestartCaptureAsync(first: true));
                 }
                 else if (state is RTCPeerConnectionState.failed or RTCPeerConnectionState.closed or RTCPeerConnectionState.disconnected)
@@ -248,9 +257,7 @@ public static class ScreenStream
                 var after = rate.Current;
                 if (after == before) return;
                 levelChanges++;
-                string why = step < 0
-                    ? $"网不好（丢包 {(rate.Loss < 0 ? "?" : $"{rate.Loss * 100:0}%")}，延迟 {rate.RttMs} ms）"
-                    : "网络顺畅";
+                string why = step < 0 ? $"网不好（{rate.Why}）" : "网络顺畅";
                 log($"看屏幕：{why}，{(step < 0 ? "降" : "升")}到 {after.Text}");
                 await StopFfmpegAsync();
                 if (closed != 0) return;
@@ -434,6 +441,7 @@ public static class ScreenStream
             var o = options;
             var level = rate.Current; // 自动调画质选的这一档（网络好时就是手机选的画质）
             int kbps = level.Kbps, fps = level.Fps;
+            pacer.SetRate(kbps);
             int cursor = cursorApplied ? 1 : 0;
             // 抓屏：
             //   gfxcapture  Windows 新的抓屏接口，按显示器句柄抓指定的那块屏（用于虚拟屏幕）；
@@ -551,6 +559,7 @@ public static class ScreenStream
                     parts.Add($"手机说丢了 {m.RetransmissionsRequested} 个包，补发 {m.PacketsRetransmitted} 个" +
                               (m.PacketsNotKept > 0 ? $"，{m.PacketsNotKept} 个太旧补不了" : ""));
                 if (keyframeRequests > 0) parts.Add($"手机要了 {keyframeRequests} 次完整画面");
+                if (paced) parts.Add($"匀速发出 {pacer.Packets} 个包（{pacer.Waited} 个排过队）");
                 log("看屏幕：网络 " + string.Join("，", parts));
             }
             catch { }
@@ -568,6 +577,7 @@ public static class ScreenStream
             try { if (p is { HasExited: false }) p.Kill(); } catch { }
             try { input?.Dispose(); } catch { }
             try { pc.close(); } catch { }
+            pacer.Dispose();
             lock (Gate) { if (current == this) current = null; }
             // 虚拟屏幕过半分钟再关：手机切到后台再回来、或者换画质重连时，不用重新开屏
             if (options.Virtual)

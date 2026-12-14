@@ -587,7 +587,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
             ),
           if (_showBar) _topBar(context, health) else _barHandle(),
           // 工具栏收起时，左上角一直留一个小小的连接情况（点得穿，不挡操作）
-          if (!_showBar && _net != null)
+          if (!_showBar && _net != null && _prefs.showNet)
             Positioned(
               top: 0,
               left: 0,
@@ -657,7 +657,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
 
   /// 工具栏第二行：连接情况（线路、画质、收到几帧、丢包、延迟）。独占一行，竖着拿手机也看得全
   Widget _netLine(NetHealth health) {
-    if (_net == null && _stats.isEmpty) return const SizedBox.shrink();
+    if (!_prefs.showNet || (_net == null && _stats.isEmpty)) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
       child: Align(

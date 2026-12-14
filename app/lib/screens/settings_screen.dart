@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
 import '../app_settings_sync.dart';
+import '../live/live_prefs.dart';
 import '../photo_sync.dart';
 import '../settings.dart';
 import '../ui/mascot.dart';
@@ -50,6 +51,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   /// 连接那一块展开着（第一次、还没填好、或者点了标题）
   late bool _open = widget.firstRun || !widget.initial.isComplete;
+
+  /// 记住实时画面（存在实时画面的设置里，手机和电脑共用）。null = 还在读
+  bool? _resumeLive;
+
+  RemoteApi? get _api => widget.initial.isComplete ? widget.initial.toApi() : null;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.firstRun) _loadLive();
+  }
+
+  Future<void> _loadLive() async {
+    final p = await LivePrefs.load(api: _api);
+    if (mounted) setState(() => _resumeLive = p.resumeLive);
+  }
+
+  Future<void> _setResumeLive(bool v) async {
+    setState(() => _resumeLive = v);
+    final api = _api;
+    final p = await LivePrefs.load(api: api);
+    p.resumeLive = v;
+    await p.save(api: api);
+  }
 
   @override
   void dispose() {
@@ -339,6 +364,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(6, 8, 6, 0),
               child: Text('外观、声音和震动在手机和电脑上的界面编辑器之间共用', style: TextStyle(color: Neu.faint, fontSize: 12)),
+            ),
+            _heading('打开 App 时'),
+            NeuGroup(
+              children: [
+                _toggle(
+                  '记住实时画面',
+                  '上次关 App 时停在实时画面，下次打开就直接进去',
+                  _resumeLive ?? true,
+                  _setResumeLive,
+                  key: const ValueKey('resume-live-toggle'),
+                ),
+              ],
             ),
             if (PhotoSync.supported) ...[
               _heading('照片'),
