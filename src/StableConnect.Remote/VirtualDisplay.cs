@@ -49,6 +49,7 @@ public static class VirtualDisplay
         await Gate.WaitAsync();
         try
         {
+            CancelOff(); // 排队时可能有人（提前准备那边）又定了"过一会儿关"，这里有人要用，取消掉
             bool tableChanged = UpdateModeTable(width, height);
             var screen = Find();
             if (screen == null || tableChanged)

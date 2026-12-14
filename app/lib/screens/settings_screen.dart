@@ -54,6 +54,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   /// 记住实时画面（存在实时画面的设置里，手机和电脑共用）。null = 还在读
   bool? _resumeLive;
+  String? _codec;
 
   RemoteApi? get _api => widget.initial.isComplete ? widget.initial.toApi() : null;
 
@@ -65,15 +66,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _loadLive() async {
     final p = await LivePrefs.load(api: _api);
-    if (mounted) setState(() => _resumeLive = p.resumeLive);
+    if (mounted) {
+      setState(() {
+        _resumeLive = p.resumeLive;
+        _codec = p.codec;
+      });
+    }
+  }
+
+  /// 改一项实时画面的设置（和实时画面里的设置存在一起，电脑上也存一份）
+  Future<void> _setLive(void Function(LivePrefs p) edit) async {
+    final api = _api;
+    final p = await LivePrefs.load(api: api);
+    edit(p);
+    await p.save(api: api);
   }
 
   Future<void> _setResumeLive(bool v) async {
     setState(() => _resumeLive = v);
-    final api = _api;
-    final p = await LivePrefs.load(api: api);
-    p.resumeLive = v;
-    await p.save(api: api);
+    await _setLive((p) => p.resumeLive = v);
+  }
+
+  Future<void> _setCodec(String v) async {
+    setState(() => _codec = v);
+    await _setLive((p) => p.codec = v);
   }
 
   @override
@@ -374,6 +390,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   _resumeLive ?? true,
                   _setResumeLive,
                   key: const ValueKey('resume-live-toggle'),
+                ),
+              ],
+            ),
+            _heading('实时画面'),
+            NeuGroup(
+              children: [
+                const NeuRow(title: '视频格式', subtitle: 'H.265 同样清晰省 30–40% 流量，用流量或网不好时更稳；H.264 兼容最好。下次连接时生效'),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: NeuSegmented<String>(
+                    key: const ValueKey('codec-choice'),
+                    items: const [('h264', 'H.264 兼容最好'), ('h265', 'H.265 省流量')],
+                    value: _codec ?? 'h264',
+                    onChanged: _setCodec,
+                  ),
                 ),
               ],
             ),

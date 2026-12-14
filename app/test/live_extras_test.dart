@@ -229,4 +229,23 @@ void main() {
     expect(back.stripSize, LivePrefs.stripSizeMax);
     expect(back.pointerSize, LivePrefs.pointerSizeMin);
   });
+
+  test('按线路记住画质默认开；视频格式默认 H.264，只认 h264/h265', () {
+    final d = LivePrefs.fromJson({});
+    expect(d.rememberRate, isTrue);
+    expect(d.codec, 'h264');
+    final back = LivePrefs.fromJson(LivePrefs.fromJson({'rmem': false, 'codec': 'h265'}).toJson());
+    expect(back.rememberRate, isFalse);
+    expect(back.codec, 'h265');
+    expect(LivePrefs.fromJson({'codec': 'vp9'}).codec, 'h264');
+  });
+
+  testWidgets('实时画面设置：可以关掉"按线路记住画质"', (t) async {
+    final prefs = await openSheet(t);
+    final sw = find.byKey(const ValueKey('remember-rate'));
+    await t.scrollUntilVisible(sw, 300, scrollable: find.byType(Scrollable).last);
+    await t.tap(sw);
+    await t.pump();
+    expect(prefs.rememberRate, isFalse);
+  });
 }

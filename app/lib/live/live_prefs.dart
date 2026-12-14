@@ -85,6 +85,8 @@ class LivePrefs {
     this.scrollStrip = true,
     this.resumeLive = true,
     this.showNet = true,
+    this.rememberRate = true,
+    this.codec = 'h264',
     this.stripInvert = false,
     this.stripLeft = false,
     this.stripPos = 0.5,
@@ -136,6 +138,13 @@ class LivePrefs {
 
   /// 实时画面上显示连接情况（工具栏第二行、收起后左上角的小标签）
   bool showNet;
+
+  /// 按线路记住画质：电脑记下每条线路（局域网、直连、中转）上次稳定在哪一档，下次从那一档开始，
+  /// 不用每次从最高画质往下试（差网络下开头那几秒不卡）
+  bool rememberRate;
+
+  /// 视频格式：'h264'（兼容最好）或 'h265'（同样清晰省 30–40% 流量）
+  String codec;
 
   /// 滚动滑块：反过来滚；放在左边；上下位置（0 = 最上，1 = 最下）；大小倍数
   bool stripInvert;
@@ -238,6 +247,8 @@ class LivePrefs {
         scrollStrip: m['strip'] as bool? ?? true,
         resumeLive: m['resume'] as bool? ?? true,
         showNet: m['net'] as bool? ?? true,
+        rememberRate: m['rmem'] as bool? ?? true,
+        codec: m['codec'] == 'h265' ? 'h265' : 'h264',
         stripInvert: m['sinv'] as bool? ?? false,
         stripLeft: m['sleft'] as bool? ?? false,
         stripPos: range(m['spos'], 0, 1, 0.5),
@@ -294,6 +305,8 @@ class LivePrefs {
     'strip': scrollStrip,
     'resume': resumeLive,
     'net': showNet,
+    'rmem': rememberRate,
+    'codec': codec,
     'sinv': stripInvert,
     'sleft': stripLeft,
     'spos': stripPos,

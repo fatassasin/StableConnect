@@ -374,7 +374,9 @@ api.MapGet("/ipa", () =>
 // /api/stream/offer?fps=60&mbps=12&virtual=1&w=1179&h=2556 看虚拟屏幕（分辨率由手机定；scale 不填 = 自动）
 //   加 &solo=1：看虚拟屏幕时把电脑上的窗口都挪过去（显示器都不动），停止后放回原处
 //   加 &cursor=0：画面里不画电脑的鼠标指针（手机用"模拟指针"时）
-api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @virtual, int? w, int? h, int? scale, int? solo, int? cursor) =>
+//   加 &remember=0：不按线路记住画质（每次从手机选的画质开始）
+//   加 &codec=h265：用 H.265（手机不支持时自动退回 H.264）
+api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @virtual, int? w, int? h, int? scale, int? solo, int? cursor, int? remember, string? codec) =>
 {
     var body = await JsonSerializer.DeserializeAsync<Dictionary<string, string>>(req.Body);
     if (body == null || !body.TryGetValue("sdp", out var offer) || string.IsNullOrWhiteSpace(offer))
@@ -392,7 +394,9 @@ api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @
         Height: height,
         Scale: Math.Clamp(scale ?? 0, 0, 500),
         Solo: isVirtual && solo == 1,
-        Cursor: cursor != 0);
+        Cursor: cursor != 0,
+        Remember: remember != 0,
+        Codec: codec == "h265" ? "h265" : "h264");
     try
     {
         var answer = await ScreenStream.StartAsync(offer, tailscaleIp, req.HttpContext.Connection.RemoteIpAddress, options, Log);
@@ -411,6 +415,14 @@ api.MapGet("/stream/info", () => Results.Ok(new
     virtualScales = new[] { 100, 125, 150, 175, 200, 225, 250, 300 },
     main = MainDisplay.Info(),
 }));
+
+// 手机刚点进实时画面：先把虚拟屏幕开好（和建连接同时做）。/api/stream/warm?w=1179&h=2556
+api.MapPost("/stream/warm", (int? w, int? h) =>
+{
+    var (width, height) = VirtualDisplay.Normalize(w ?? 1920, h ?? 1080);
+    ScreenStream.Warm(width, height, Log);
+    return Ok("好");
+});
 
 // now=1：手机退出实时画面，窗口马上放回原处、虚拟屏幕马上关；不带 = 过几秒再收拾（方便重连）
 api.MapPost("/stream/stop", (int? now) => { ScreenStream.StopAll(now == 1); return Ok("已停止"); });

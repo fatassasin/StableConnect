@@ -10,6 +10,7 @@ class NetStatus {
     required this.top,
     required this.loss,
     required this.rtt,
+    this.codec,
   });
 
   /// lan 局域网直连 / direct 直连 / relay 中转 / unknown 查不到
@@ -23,6 +24,9 @@ class NetStatus {
 
   /// 最近一秒的丢包百分比（-1 = 还不知道）、来回延迟毫秒（0 = 还不知道）
   final int loss, rtt;
+
+  /// 视频格式："H.264" / "H.265"（老版本电脑端不发）
+  final String? codec;
 
   bool get isRelay => kind == 'relay';
 
@@ -39,6 +43,7 @@ class NetStatus {
       top: i('top'),
       loss: i('loss', -1),
       rtt: i('rtt'),
+      codec: m['codec'] as String?,
     );
   }
 
@@ -69,7 +74,8 @@ Color netColor(NetHealth h) => switch (h) {
 String netSummary(NetStatus n, {double? receivedFps, bool compact = false}) {
   final parts = <String>[compact ? _shortPath(n) : n.path];
   if (!compact) {
-    parts.add(n.lowered ? '自动降到 ${NetStatus.mbps(n.kbps)}' : NetStatus.mbps(n.kbps));
+    final rate = n.lowered ? '自动降到 ${NetStatus.mbps(n.kbps)}' : NetStatus.mbps(n.kbps);
+    parts.add(n.codec == 'H.265' ? '$rate H.265' : rate);
     if (receivedFps != null) parts.add('收到 ${receivedFps.round()}/${n.fps} 帧');
   } else if (n.lowered) {
     parts.add('已降画质');

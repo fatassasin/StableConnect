@@ -36,4 +36,17 @@ void main() {
     expect(netSummary(n, compact: true), '中转 · 已降画质 · 丢包 3%');
     expect(netSummary(net(loss: -1, rtt: 0)), '直连（IPv6） · 12 Mbps');
   });
+
+  test('用 H.265 时完整的一行里写出来', () {
+    final n = NetStatus.fromJson({
+      'kind': 'direct',
+      'path': '直连（IPv6）',
+      'kbps': 4000,
+      'fps': 60,
+      'top': 4000,
+      'codec': 'H.265',
+    })!;
+    expect(netSummary(n), '直连（IPv6） · 4 Mbps H.265');
+    expect(netSummary(n, compact: true), '直连');
+  });
 }

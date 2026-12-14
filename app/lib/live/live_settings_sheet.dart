@@ -414,6 +414,17 @@ Future<void> showLiveSettings(
                       onChanged: (v) => setSheet(() => prefs.scrollSpeed = v),
                     ),
                   ],
+                  section('网络'),
+                  SwitchListTile(
+                    key: const ValueKey('remember-rate'),
+                    title: const Text('按线路记住画质'),
+                    subtitle: const Text(
+                      '电脑记下局域网、直连、中转各自上次稳定在哪一档，下次直接从那一档开始，'
+                      '差网络下开头不用先卡几秒（网络变好会自动往上加；下次连接时生效）',
+                    ),
+                    value: prefs.rememberRate,
+                    onChanged: (v) => change(() => prefs.rememberRate = v),
+                  ),
                   section('画面上显示'),
                   SwitchListTile(
                     key: const ValueKey('hide-net'),

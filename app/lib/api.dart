@@ -193,6 +193,8 @@ class RemoteApi {
   /// scale：Windows 缩放百分比（虚拟屏幕 0 = 自动；主屏 0 = 保持原样）。
   /// solo：看虚拟屏幕时把电脑上的窗口都挪过去（显示器都不动）。
   /// cursor：画面里画不画电脑的鼠标指针（用模拟指针时不画）。
+  /// remember：按线路记住画质（电脑从这条线路上次稳定的那一档开始）。
+  /// codec：'h264' 或 'h265'（手机不支持 H.265 时电脑自动用 H.264）。
   Future<String> streamOffer(
     String sdp, {
     int fps = 60,
@@ -202,6 +204,8 @@ class RemoteApi {
     int scale = 0,
     bool solo = false,
     bool cursor = true,
+    bool remember = true,
+    String codec = 'h264',
   }) async {
     final query = {'fps': '$fps', 'mbps': '$mbps'};
     if (virtualSize != null) {
@@ -212,6 +216,8 @@ class RemoteApi {
     if (scale > 0) query['scale'] = '$scale';
     if (solo && virtualSize != null) query['solo'] = '1';
     if (!cursor) query['cursor'] = '0';
+    if (!remember) query['remember'] = '0';
+    if (codec == 'h265') query['codec'] = 'h265';
     final res = await _send(
       () => _client.post(
         _uri(['stream', 'offer'], query),
@@ -222,6 +228,9 @@ class RemoteApi {
     );
     return _decode(res)['sdp'] as String;
   }
+
+  /// 刚点进实时画面：让电脑先把虚拟屏幕开好（和建连接同时做，画面早出来几秒）。不等结果
+  Future<void> streamWarm(int w, int h) => _postAction(['stream', 'warm'], {'w': '$w', 'h': '$h'});
 
   /// now = 马上把窗口放回原处、关掉虚拟屏幕（退出实时画面时）；不填 = 过几秒再收拾（方便马上重连）
   Future<void> streamStop({bool now = false}) => _postAction(['stream', 'stop'], now ? {'now': '1'} : null);

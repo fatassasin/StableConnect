@@ -3,6 +3,7 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using SIPSorcery.Net;
 using SIPSorceryMedia.Abstractions;
 
@@ -35,7 +36,10 @@ public static class ScreenStream
     /// Solo = 看虚拟屏幕时把电脑上的窗口都挪过去（显示器都不动），停止后放回原处。
     /// Cursor = 画面里要不要带电脑的鼠标指针（手机用"模拟指针"时不带，免得看到两个指针）。
     /// </summary>
-    public sealed record Options(int Fps, int Mbps, bool Virtual, int Width, int Height, int Scale, bool Solo, bool Cursor = true);
+    /// Remember = 按线路记住画质（从这条线路上次稳定的那一档开始）。
+    /// Codec = "h264" 或 "h265"（手机不支持 H.265 时自动用 H.264）。
+    public sealed record Options(int Fps, int Mbps, bool Virtual, int Width, int Height, int Scale, bool Solo, bool Cursor = true,
+        bool Remember = true, string Codec = "h264");
 
     static readonly object Gate = new();
     static Session? current;
@@ -46,7 +50,7 @@ public static class ScreenStream
         var ffmpeg = FindFfmpeg() ?? throw new InvalidOperationException("找不到 tools\\ffmpeg\\ffmpeg.exe");
         if (options.Virtual && !VirtualDisplay.IsInstalled)
             throw new InvalidOperationException("电脑上没装虚拟屏幕驱动，请先运行 tools\\VirtualDisplay\\install.ps1");
-        var session = new Session(bindIp, phoneIp, options, ffmpeg, log);
+        var session = new Session(bindIp, phoneIp, options, ffmpeg, log, offerSdp);
         Session? old;
         lock (Gate) { old = current; current = session; }
         old?.Close("有新的连接");
@@ -59,6 +63,25 @@ public static class ScreenStream
             Stop(session);
             throw;
         }
+    }
+
+    /// <summary>
+    /// 手机快要看画面了（刚点进实时画面，还在准备连接）：先把虚拟屏幕开好、调好分辨率。
+    /// 开虚拟屏幕要 3–4 秒，和手机准备连接同时做，画面能早出来几秒。没人来看的话 1 分钟后关掉
+    /// </summary>
+    public static void Warm(int width, int height, Action<string> log)
+    {
+        lock (Gate) { if (current != null) return; } // 已经在看了
+        if (!VirtualDisplay.IsInstalled) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await VirtualDisplay.EnsureAsync(width, height, log);
+                lock (Gate) { if (current == null) VirtualDisplay.ScheduleOff(TimeSpan.FromMinutes(1), log); }
+            }
+            catch (Exception e) { log("虚拟屏幕：提前准备失败 " + e.Message); }
+        });
     }
 
     /// <param name="now">true = 窗口马上放回原处、虚拟屏幕马上关（手机退出实时画面）</param>
@@ -115,8 +138,10 @@ public static class ScreenStream
         int changing;           // 正在换画质
         readonly SendPacer pacer; // 视频包匀速发（不一口气倒出去，经过 Clash 时不会被挤掉）
         bool paced;
+        readonly bool hevc;       // 这次用 H.265
+        readonly Task<VirtualDisplay.Screen>? prepared; // 一收到请求就开始准备的虚拟屏幕（和建连接同时做）
 
-        public Session(IPAddress? bindIp, IPAddress? phoneIp, Options options, string ffmpegPath, Action<string> log)
+        public Session(IPAddress? bindIp, IPAddress? phoneIp, Options options, string ffmpegPath, Action<string> log, string offerSdp)
         {
             this.options = options;
             this.ffmpegPath = ffmpegPath;
@@ -126,6 +151,12 @@ public static class ScreenStream
             rate = new StreamRate(options.Mbps, options.Fps);
             pacer = new SendPacer(rate.Current.Kbps);
             firstPath = NetPath.LookupAsync(phoneIp);
+            // 虚拟屏幕现在就开始准备，不等连接建好（建连接时手机和电脑来回几趟，这段时间正好用来开屏）
+            if (options.Virtual)
+            {
+                prepared = VirtualDisplay.EnsureAsync(options.Width, options.Height, log);
+                prepared.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            }
 
             pc = new RTCPeerConnection(new RTCConfiguration
             {
@@ -134,10 +165,17 @@ public static class ScreenStream
                 X_UseRtpFeedbackProfile = true,
             });
 
-            // H.264 Constrained Baseline：iPhone 和各种浏览器都能用硬件解码
-            var h264 = new VideoFormat(VideoCodecsEnum.H264, 96, 90000,
+            // 视频格式：
+            //   H.264 Constrained Baseline：iPhone 和各种浏览器都能用硬件解码，兼容最好；
+            //   H.265：同样清晰省 30–40% 流量，iPhone 也是硬件解码。手机的请求里没有 H.265 就退回 H.264
+            var offered = OfferedCodecs(offerSdp);
+            var h265 = options.Codec == "h265" ? H265Format(offerSdp) : null;
+            hevc = h265 != null;
+            log($"看屏幕：手机支持 {string.Join("、", offered)}，用 {(hevc ? "H.265" : "H.264")}" +
+                (options.Codec == "h265" && !hevc ? "（手机没提供 H.265）" : ""));
+            var format = h265 ?? new VideoFormat(VideoCodecsEnum.H264, 96, 90000,
                 "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f");
-            pc.addTrack(new MediaStreamTrack(h264, MediaStreamStatusEnum.SendOnly));
+            pc.addTrack(new MediaStreamTrack(format, MediaStreamStatusEnum.SendOnly));
 
             pc.ondatachannel += dc =>
             {
@@ -241,6 +279,7 @@ public static class ScreenStream
                 top = rate.Levels[0].Kbps,
                 loss = rate.Loss < 0 ? -1 : (int)Math.Round(rate.Loss * 100),
                 rtt = rate.RttMs,
+                codec = hevc ? "H.265" : "H.264",
             });
         }
 
@@ -269,6 +308,24 @@ public static class ScreenStream
                 log("看屏幕：换画质失败 " + e.Message);
             }
             finally { captureGate.Release(); }
+        }
+
+        /// <summary>手机的请求里列出的视频格式（H264、H265、VP8……）</summary>
+        static List<string> OfferedCodecs(string sdp) =>
+            Regex.Matches(sdp, @"a=rtpmap:\d+ ([A-Za-z0-9-]+)/90000")
+                .Select(m => m.Groups[1].Value.ToUpperInvariant())
+                .Where(c => c is not ("RTX" or "RED" or "ULPFEC" or "FLEXFEC-03"))
+                .Distinct()
+                .ToList();
+
+        /// <summary>手机请求里的 H.265 格式（编号和参数照抄手机的，保证对得上）；没有就是 null</summary>
+        static VideoFormat? H265Format(string sdp)
+        {
+            var m = Regex.Match(sdp, @"a=rtpmap:(\d+) H265/90000", RegexOptions.IgnoreCase);
+            if (!m.Success) return null;
+            int pt = int.Parse(m.Groups[1].Value);
+            var f = Regex.Match(sdp, $@"a=fmtp:{pt} ([^\r\n]+)");
+            return new VideoFormat(VideoCodecsEnum.H265, pt, 90000, f.Success ? f.Groups[1].Value : "");
         }
 
         public async Task<string> AnswerAsync(string offerSdp)
@@ -348,7 +405,13 @@ public static class ScreenStream
 
                 if (options.Virtual)
                 {
-                    screen = await VirtualDisplay.EnsureAsync(target.W, target.H, log,
+                    // 第一次：用一收到请求就开始准备的那块屏（大小没变的话）
+                    VirtualDisplay.Screen? ready = null;
+                    if (first && prepared != null && (target.W, target.H) == (options.Width, options.Height))
+                    {
+                        try { ready = await prepared; } catch { ready = null; }
+                    }
+                    screen = ready ?? await VirtualDisplay.EnsureAsync(target.W, target.H, log,
                         progress: msg => Send(new { t = "status", msg }));
                     ApplyWindows(screen, target.Solo);
                     SetVirtualScale(screen, target.Scale);
@@ -367,7 +430,14 @@ public static class ScreenStream
                 {
                     // 走中转：路上只过得去几 Mbps，先从低码率开始保证画面能动，网络顺再慢慢往上加
                     var p = await Task.WhenAny(firstPath, Task.Delay(3000)) == firstPath ? firstPath.Result : NetPath.Unknown;
-                    if (p.IsRelay && rate.Current.Kbps > StreamRate.RelayStartKbps)
+                    // 按线路记住画质：这条线路上次稳定在哪一档，就从那一档开始（网络顺的话之后照样往上试）
+                    int? remembered = options.Remember && p != NetPath.Unknown ? RateMemory.Get(p.Text) : null;
+                    if (remembered is { } k && k < rate.Current.Kbps)
+                    {
+                        rate.StartAtMost(k);
+                        log($"看屏幕：{p.Text}上次稳定在 {k / 1000.0:0.#} Mbps，这次从 {rate.Current.Text} 开始");
+                    }
+                    else if (remembered == null && p.IsRelay && rate.Current.Kbps > StreamRate.RelayStartKbps)
                     {
                         rate.StartAtMost(StreamRate.RelayStartKbps);
                         log($"看屏幕：走的是{p.Text}，先用 {rate.Current.Text}");
@@ -453,14 +523,17 @@ public static class ScreenStream
             //   baseline/bf 0  不用 B 帧，手机收到一帧就能马上显示
             //   cbr + bufsize  码率稳定，单帧不会突然变得特别大
             //   g              每 2 秒一个完整画面（关键帧），丢包后最多 2 秒自动恢复
-            //   flv            每帧前面写明长度，读完一帧马上发（见 FlvH264Reader）；flush_packets 每帧立刻写出来
+            //   hevc_nvenc     选了 H.265 时用它，参数一样（main 档次，同样不用 B 帧）
+            //   flv            每帧前面写明长度，读完一帧马上发（见 FlvVideoReader）；flush_packets 每帧立刻写出来
             string capture = o.Virtual
                 ? $"gfxcapture=hmonitor={s.HMonitor.ToInt64()}:max_framerate={fps}:capture_cursor={cursor}:width={s.Width}:height={s.Height}:resize_mode=scale"
                 : $"ddagrab=output_idx=0:framerate={fps}:draw_mouse={cursor}";
             var args = string.Join(' ',
                 "-hide_banner -loglevel error -nostats",
                 $"-filter_complex \"{capture}\"",
-                "-c:v h264_nvenc -preset p1 -tune ull -zerolatency 1 -profile:v baseline -bf 0",
+                hevc
+                    ? "-c:v hevc_nvenc -preset p1 -tune ull -zerolatency 1 -profile:v main -bf 0"
+                    : "-c:v h264_nvenc -preset p1 -tune ull -zerolatency 1 -profile:v baseline -bf 0",
                 $"-rc cbr -b:v {kbps}k -maxrate {kbps}k -bufsize {kbps / fps * 2}k",
                 $"-g {fps * 2} -forced-idr 1",
                 "-flush_packets 1 -f flv -flvflags no_duration_filesize -");
@@ -482,7 +555,7 @@ public static class ScreenStream
             ChildProcessGuard.Add(p);
             p.BeginErrorReadLine();
             ffmpeg = p;
-            log($"看屏幕：开始（{(o.Virtual ? "虚拟屏幕" : "主屏")} {s.Width}×{s.Height}，{level.Text}{(cursorApplied ? "" : "，画面不带鼠标")}{(!o.Virtual ? "" : soloApplied ? "，窗口都挪到虚拟屏幕" : "，窗口不挪")}）");
+            log($"看屏幕：开始（{(o.Virtual ? "虚拟屏幕" : "主屏")} {s.Width}×{s.Height}，{(hevc ? "H.265，" : "")}{level.Text}{(cursorApplied ? "" : "，画面不带鼠标")}{(!o.Virtual ? "" : soloApplied ? "，窗口都挪到虚拟屏幕" : "，窗口不挪")}）");
 
             var stdout = p.StandardOutput.BaseStream;
             pump = Task.Run(() => PumpFrames(stdout, fps));
@@ -527,7 +600,7 @@ public static class ScreenStream
         void PumpFrames(Stream stdout, int fps)
         {
             uint duration = (uint)(90000 / fps);
-            var reader = new FlvH264Reader(stdout);
+            var reader = new FlvVideoReader(stdout);
             long frames = 0;
             try
             {
@@ -560,6 +633,11 @@ public static class ScreenStream
                               (m.PacketsNotKept > 0 ? $"，{m.PacketsNotKept} 个太旧补不了" : ""));
                 if (keyframeRequests > 0) parts.Add($"手机要了 {keyframeRequests} 次完整画面");
                 if (paced) parts.Add($"匀速发出 {pacer.Packets} 个包（{pacer.Waited} 个排过队）");
+                if (rate.StableKbps > 0 && path != NetPath.Unknown)
+                {
+                    RateMemory.Set(path.Text, rate.StableKbps);
+                    parts.Add($"记下这条线路稳定在 {rate.StableKbps / 1000.0:0.#} Mbps");
+                }
                 log("看屏幕：网络 " + string.Join("，", parts));
             }
             catch { }

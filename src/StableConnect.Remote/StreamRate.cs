@@ -49,6 +49,8 @@ public sealed class StreamRate
     public double Loss { get; private set; } = -1;
     /// <summary>最近的来回延迟（毫秒），0 = 还不知道</summary>
     public int RttMs { get; private set; }
+    /// <summary>最近一次"稳住"（连续 20 秒没换档）的码率，0 = 还没稳过。看完时记下来，下次同一条线路从这里开始</summary>
+    public int StableKbps { get; private set; }
     /// <summary>上一次说"该降档"的原因（写进运行记录）</summary>
     public string Why { get; private set; } = "";
 
@@ -131,6 +133,7 @@ public sealed class StreamRate
 
         long now = Environment.TickCount64;
         long sinceChange = now - lastChange;
+        if (sinceChange >= 20000) StableKbps = Current.Kbps;
         if (sinceChange < waitAfterChangeMs) return 0; // 刚换完档，FFmpeg 在重启，先不看
 
         bool queueing = RttMs > 0 && minRtt < double.MaxValue && RttMs > minRtt + 400;

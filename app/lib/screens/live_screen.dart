@@ -83,6 +83,9 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   bool get _virtualAvailable => _info?.virtualDisplay ?? false;
   bool get _useVirtual => _prefs.virtualScreen && _virtualAvailable;
 
+  /// 手机 Tailscale 地址（100.64.0.0/10）的连接候选
+  static final _tailscaleCandidate = RegExp(r' 100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d+\.\d+ \d+ typ ');
+
   @override
   void initState() {
     super.initState();
@@ -97,14 +100,22 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _start() async {
-    if (!widget.preview) await _renderer.initialize();
-    _prefs = await LivePrefs.load(api: widget.api);
-    if (!widget.preview) unawaited(LivePrefs.markLive(true)); // 下次打开 App 可以直接回到这里
-    try {
-      _info = await widget.api.streamInfo();
-    } catch (_) {
-      _info = null; // 老版本的电脑端没有这个接口
+    final rendererReady = widget.preview ? Future<void>.value() : _renderer.initialize();
+    if (!widget.preview) {
+      // 先按手机上存的设置，让电脑马上开虚拟屏幕（要 3–4 秒），和下面读设置、建连接同时做
+      final local = await LivePrefs.load();
+      if (local.virtualScreen && mounted) {
+        final (w, h) = local.targetSize(phoneIsPortrait: _phoneIsPortraitNow);
+        unawaited(widget.api.streamWarm(w, h).catchError((_) {})); // 老版本电脑端没有这个接口，没关系
+      }
     }
+    // 读电脑上的设置和屏幕信息：两件事同时问
+    final prefs = LivePrefs.load(api: widget.api);
+    final info = widget.api.streamInfo().then<StreamInfo?>((i) => i).catchError((_) => null); // 老版本电脑端没有这个接口
+    _prefs = await prefs;
+    _info = await info;
+    await rendererReady;
+    if (!widget.preview) unawaited(LivePrefs.markLive(true)); // 下次打开 App 可以直接回到这里
     if (!mounted) return;
     setState(() => _ready = true);
     _applyOrientationLock();
@@ -151,6 +162,13 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   }
 
   bool get _phoneIsPortrait => _phonePhysical.height >= _phonePhysical.width;
+
+  /// 还没画过界面时（刚进来）直接问系统手机现在是竖是横
+  bool get _phoneIsPortraitNow {
+    if (_phonePhysical.width > 0) return _phoneIsPortrait;
+    final s = View.of(context).physicalSize;
+    return s.height >= s.width;
+  }
 
   Resolution get _phoneResolution {
     final s = _phonePhysical;
@@ -241,12 +259,19 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         init: RTCRtpTransceiverInit(direction: TransceiverDirection.RecvOnly),
       );
 
-      // 生成请求，并等手机的网络地址收集完（最多 2 秒），一次性发给电脑
+      // 生成请求，并等手机的网络地址收集完（最多 2 秒），一次性发给电脑。
+      // 电脑只认 Tailscale 的地址（100.x），收到它再稍等一下（同一批的其他地址）就不用干等了
       final gathered = Completer<void>();
       pc.onIceGatheringState = (state) {
         if (state == RTCIceGatheringState.RTCIceGatheringStateComplete && !gathered.isCompleted) {
           gathered.complete();
         }
+      };
+      pc.onIceCandidate = (c) {
+        if (gathered.isCompleted || !_tailscaleCandidate.hasMatch(c.candidate ?? '')) return;
+        Future.delayed(const Duration(milliseconds: 300), () {
+          if (!gathered.isCompleted) gathered.complete();
+        });
       };
       await pc.setLocalDescription(await pc.createOffer());
       await gathered.future.timeout(const Duration(seconds: 2), onTimeout: () {});
@@ -262,6 +287,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         scale: want.scale,
         solo: want.solo,
         cursor: want.cursor,
+        remember: _prefs.rememberRate,
+        codec: _prefs.codec,
       );
       if (pc != _pc) return;
       await pc.setRemoteDescription(RTCSessionDescription(answer, 'answer'));
