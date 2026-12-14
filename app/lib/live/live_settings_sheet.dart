@@ -414,27 +414,6 @@ Future<void> showLiveSettings(
                       onChanged: (v) => setSheet(() => prefs.scrollSpeed = v),
                     ),
                   ],
-                  section('网络'),
-                  SwitchListTile(
-                    key: const ValueKey('remember-rate'),
-                    title: const Text('按线路记住画质'),
-                    subtitle: const Text(
-                      '电脑记下局域网、直连、中转各自上次稳定在哪一档，下次直接从那一档开始，'
-                      '差网络下开头不用先卡几秒（网络变好会自动往上加；下次连接时生效）',
-                    ),
-                    value: prefs.rememberRate,
-                    onChanged: (v) => change(() => prefs.rememberRate = v),
-                  ),
-                  SwitchListTile(
-                    key: const ValueKey('fast-recover'),
-                    title: const Text('丢包后恢复更快'),
-                    subtitle: const Text(
-                      '电脑每 1 秒发一个完整画面（平时 2 秒）：网不好把画面弄花后，最多 1 秒就恢复。'
-                      '不多用流量，但同样流量下画面会稍微糊一点（下次连接时生效）',
-                    ),
-                    value: prefs.fastRecover,
-                    onChanged: (v) => change(() => prefs.fastRecover = v),
-                  ),
                   section('画面上显示'),
                   SwitchListTile(
                     key: const ValueKey('hide-net'),

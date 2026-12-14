@@ -240,26 +240,22 @@ void main() {
     expect(LivePrefs.fromJson({'codec': 'vp9'}).codec, 'h264');
   });
 
-  testWidgets('实时画面设置：可以关掉"按线路记住画质"', (t) async {
-    final prefs = await openSheet(t);
-    final sw = find.byKey(const ValueKey('remember-rate'));
-    await t.scrollUntilVisible(sw, 300, scrollable: find.byType(Scrollable).last);
-    await t.tap(sw);
-    await t.pump();
-    expect(prefs.rememberRate, isFalse);
-  });
-
   test('丢包后恢复更快默认关，存了能读回来', () {
     expect(LivePrefs.fromJson({}).fastRecover, isFalse);
     expect(LivePrefs.fromJson(LivePrefs.fromJson({'kf': true}).toJson()).fastRecover, isTrue);
   });
 
-  testWidgets('实时画面设置：可以打开"丢包后恢复更快"', (t) async {
-    final prefs = await openSheet(t);
-    final sw = find.byKey(const ValueKey('fast-recover'));
-    await t.scrollUntilVisible(sw, 300, scrollable: find.byType(Scrollable).last);
-    await t.tap(sw);
-    await t.pump();
-    expect(prefs.fastRecover, isTrue);
+  test('纠错包默认关，只认 0/15/30，存了能读回来', () {
+    expect(LivePrefs.fromJson({}).fec, 0);
+    expect(LivePrefs.fromJson(LivePrefs.fromJson({'fec': 30}).toJson()).fec, 30);
+    expect(LivePrefs.fromJson({'fec': 99}).fec, 0);
+    expect(LivePrefs.fromJson({'fec': 'x'}).fec, 0);
+  });
+
+  testWidgets('实时画面设置里不再有"按线路记住画质""丢包后恢复更快"（搬到了 App 设置页）', (t) async {
+    await openSheet(t);
+    expect(find.byKey(const ValueKey('remember-rate')), findsNothing);
+    expect(find.byKey(const ValueKey('fast-recover')), findsNothing);
+    expect(find.text('网络'), findsNothing);
   });
 }

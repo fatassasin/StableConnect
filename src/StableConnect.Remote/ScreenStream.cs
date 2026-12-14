@@ -38,9 +38,10 @@ public static class ScreenStream
     /// </summary>
     /// Remember = 按线路记住画质（从这条线路上次稳定的那一档开始）。
     /// FastRecover = 每秒一个完整画面（默认 2 秒）：丢包把画面弄坏后恢复得更快，同样码率下画面稍糊一点。
+    /// Fec = 纠错包多发百分之几的流量（0 = 不发；手机不支持 FlexFEC 时也不发）。
     /// Codec = "h264" 或 "h265"（手机不支持 H.265 时自动用 H.264）。
     public sealed record Options(int Fps, int Mbps, bool Virtual, int Width, int Height, int Scale, bool Solo, bool Cursor = true,
-        bool Remember = true, string Codec = "h264", bool FastRecover = false);
+        bool Remember = true, string Codec = "h264", bool FastRecover = false, int Fec = 0);
 
     static readonly object Gate = new();
     static Session? current;
@@ -141,6 +142,7 @@ public static class ScreenStream
         long lastSeen = Environment.TickCount64; // 最后一次收到手机消息的时间
         bool heartbeats;                        // 手机会发心跳（老版本 App 不发，就不按心跳判断）
         static readonly TimeSpan HeartbeatTimeout = TimeSpan.FromSeconds(4);
+        const int FecSpare = 148; // 纠错包后面给加密留的空位（和视频库自己留的一样）
 
         // 网络：走哪条路、自动调画质
         readonly IPAddress? phoneIp;
@@ -154,6 +156,8 @@ public static class ScreenStream
         bool paced;
         readonly bool hevc;       // 这次用 H.265
         readonly TwccEstimator? twcc; // 逐包到达时间（手机不支持时是 null）
+        FlexFecEncoder? fec;            // 纠错包（没选或手机不支持时是 null）
+        FlexFecEncoder.RawSender? fecSender;
         long framesSent, netInfoFrames, netInfoAt = Environment.TickCount64; // 实际发出的帧数（算每秒几帧报给手机）
         readonly Task<VirtualDisplay.Screen>? prepared; // 一收到请求就开始准备的虚拟屏幕（和建连接同时做）
 
@@ -219,6 +223,11 @@ public static class ScreenStream
                     {
                         paced = pacer.Attach(pc.VideoStream);
                         if (!paced) log("看屏幕：没法让视频包匀速发（视频库变了？），照旧一次发出去");
+                        if (fec != null)
+                        {
+                            fecSender = paced ? FlexFecEncoder.RawSender.Create(pc.VideoStream) : null;
+                            if (fecSender == null) log("看屏幕：纠错包发不出去（视频库变了？），这次不发");
+                        }
                     }
                     if (Interlocked.Exchange(ref started, 1) == 0) _ = Task.Run(() => RestartCaptureAsync(first: true));
                 }
@@ -313,6 +322,7 @@ public static class ScreenStream
                 codec = hevc ? "H.265" : "H.264",
                 queue = rate.Twcc.Valid ? rate.Twcc.QueueMs : -1, // 画面在路上排队多久（毫秒），-1 = 不知道
                 sent = sentFps,
+                fec = fec != null && fecSender != null ? (int)Math.Round(fec.Overhead * 100) : 0, // 纠错包多发百分之几
             });
         }
 
@@ -369,7 +379,19 @@ public static class ScreenStream
 
             var answer = pc.createAnswer(null);
             await pc.setLocalDescription(answer);
-            return pc.localDescription.sdp.ToString();
+            var sdp = pc.localDescription.sdp.ToString();
+            if (options.Fec > 0)
+            {
+                int pt = FlexFecEncoder.FindPayloadType(offerSdp);
+                if (pt > 0 && pc.VideoStream?.LocalTrack is { } local)
+                {
+                    fec = new FlexFecEncoder(pt, local.Ssrc, options.Fec / 100.0);
+                    pacer.BeforeProtect = fec.AddMedia;
+                    sdp = fec.AddToAnswer(sdp);
+                }
+                else log("看屏幕：手机不支持纠错包（FlexFEC），这次不发");
+            }
+            return sdp;
         }
 
         void OnMessage(string json)
@@ -640,6 +662,12 @@ public static class ScreenStream
                 while (closed == 0 && reader.ReadFrame() is { } frame)
                 {
                     pc.SendVideo(duration, frame);
+                    // 这一帧的纠错包紧跟着发（丢了包的话，手机收到它就能马上把那一帧补全）
+                    if (fec != null)
+                    {
+                        var repair = fec.Flush(FecSpare);
+                        if (fecSender != null) foreach (var r in repair) fecSender.Send(r, FecSpare);
+                    }
                     frames++;
                     Interlocked.Increment(ref framesSent);
                 }
@@ -668,6 +696,8 @@ public static class ScreenStream
                 if (keyframeRequests > 0) parts.Add($"手机要了 {keyframeRequests} 次完整画面");
                 if (paced) parts.Add($"匀速发出 {pacer.Packets} 个包（{pacer.Waited} 个排过队）");
                 parts.Add(twcc == null ? "手机不支持逐包到达时间" : $"手机报回逐包到达时间 {twcc.Reports} 次");
+                if (fec != null && fec.MediaBytes > 0)
+                    parts.Add($"纠错包 {fec.FecPackets} 个（多用 {fec.FecBytes * 100.0 / fec.MediaBytes:0}% 流量）");
                 if (rate.StableKbps > 0 && path != NetPath.Unknown)
                 {
                     RateMemory.Set(path.Text, rate.StableKbps);

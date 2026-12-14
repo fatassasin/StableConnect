@@ -295,6 +295,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         remember: _prefs.rememberRate,
         codec: _prefs.codec,
         fastRecover: _prefs.fastRecover,
+        fec: _prefs.fec,
       );
       if (pc != _pc) return;
       await pc.setRemoteDescription(RTCSessionDescription(answer, 'answer'));

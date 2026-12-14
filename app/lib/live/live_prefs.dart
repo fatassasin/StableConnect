@@ -88,6 +88,7 @@ class LivePrefs {
     this.rememberRate = true,
     this.codec = 'h264',
     this.fastRecover = false,
+    this.fec = 0,
     this.stripInvert = false,
     this.stripLeft = false,
     this.stripPos = 0.5,
@@ -150,6 +151,10 @@ class LivePrefs {
   /// 丢包后恢复更快：电脑每 1 秒发一个完整画面（默认 2 秒）。丢包把画面弄花后最多 1 秒就恢复；
   /// 流量不变，但同样流量下画面稍糊一点，所以默认关
   bool fastRecover;
+
+  /// 纠错包：电脑多发百分之几的流量当"备用零件"，丢了包手机自己拼回来，不用等电脑重发。0 = 关
+  int fec;
+  static const fecLevels = [0, 15, 30];
 
   /// 滚动滑块：反过来滚；放在左边；上下位置（0 = 最上，1 = 最下）；大小倍数
   bool stripInvert;
@@ -255,6 +260,7 @@ class LivePrefs {
         rememberRate: m['rmem'] as bool? ?? true,
         codec: m['codec'] == 'h265' ? 'h265' : 'h264',
         fastRecover: m['kf'] as bool? ?? false,
+        fec: fecLevels.contains(m['fec']) ? m['fec'] as int : 0,
         stripInvert: m['sinv'] as bool? ?? false,
         stripLeft: m['sleft'] as bool? ?? false,
         stripPos: range(m['spos'], 0, 1, 0.5),
@@ -314,6 +320,7 @@ class LivePrefs {
     'rmem': rememberRate,
     'codec': codec,
     'kf': fastRecover,
+    'fec': fec,
     'sinv': stripInvert,
     'sleft': stripLeft,
     'spos': stripPos,

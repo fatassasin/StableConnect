@@ -35,6 +35,9 @@ public sealed class SendPacer : IDisposable
     /// <summary>每个包真的放行之后调用（加密后的整包、长度），用来记发出时间（见 TwccEstimator）</summary>
     public Action<byte[], int>? Sent;
 
+    /// <summary>每个包加密之前调用（明文整包、长度），纠错包要用明文来算（见 FlexFecEncoder）</summary>
+    public Action<byte[], int>? BeforeProtect;
+
     public SendPacer(int kbps) => SetRate(kbps);
 
     /// <summary>放行速度 = 视频码率的 4 倍（10–50 Mbps 之间）：一帧几十毫秒内就能发完，又不会一下子倒出去</summary>
@@ -58,6 +61,7 @@ public sealed class SendPacer : IDisposable
             if (prop?.GetValue(ctx) is not ProtectRtpPacket protect || prop.SetMethod == null) return false;
             ProtectRtpPacket paced = (byte[] buf, int len, out int outLen) =>
             {
+                BeforeProtect?.Invoke(buf, len);
                 int r = protect(buf, len, out outLen);
                 Wait(outLen > 0 ? outLen : len);
                 if (r == 0) Sent?.Invoke(buf, outLen > 0 ? outLen : len);

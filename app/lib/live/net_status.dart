@@ -13,6 +13,7 @@ class NetStatus {
     this.codec,
     this.queue = -1,
     this.sent = -1,
+    this.fec = 0,
   });
 
   /// lan 局域网直连 / direct 直连 / relay 中转 / unknown 查不到
@@ -36,6 +37,9 @@ class NetStatus {
   /// 电脑实际每秒发出几帧（画面不动时可能是 0；-1 = 老版本电脑端不报）
   final int sent;
 
+  /// 纠错包多发了百分之几的流量（0 = 没开或手机不支持）
+  final int fec;
+
   bool get isRelay => kind == 'relay';
 
   /// 网不好，电脑自动把画质降下来了
@@ -54,6 +58,7 @@ class NetStatus {
       codec: m['codec'] as String?,
       queue: i('queue', -1),
       sent: i('sent', -1),
+      fec: i('fec'),
     );
   }
 
@@ -93,6 +98,7 @@ String netSummary(NetStatus n, {double? receivedFps, bool compact = false}) {
   if (n.loss >= 0) parts.add('丢包 ${n.loss}%');
   if (n.rtt > 0 && (!compact || n.rtt >= 300)) parts.add('延迟 ${n.rtt} ms');
   if (!compact && n.queue >= 30) parts.add('排队 ${n.queue} ms');
+  if (!compact && n.fec > 0) parts.add('纠错 +${n.fec}%');
   return parts.join(' · ');
 }
 

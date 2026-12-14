@@ -55,6 +55,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// 记住实时画面（存在实时画面的设置里，手机和电脑共用）。null = 还在读
   bool? _resumeLive;
   String? _codec;
+  bool? _rememberRate, _fastRecover;
+  int? _fec;
 
   RemoteApi? get _api => widget.initial.isComplete ? widget.initial.toApi() : null;
 
@@ -70,6 +72,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       setState(() {
         _resumeLive = p.resumeLive;
         _codec = p.codec;
+        _rememberRate = p.rememberRate;
+        _fastRecover = p.fastRecover;
+        _fec = p.fec;
       });
     }
   }
@@ -404,6 +409,46 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     items: const [('h264', 'H.264 兼容最好'), ('h265', 'H.265 省流量')],
                     value: _codec ?? 'h264',
                     onChanged: _setCodec,
+                  ),
+                ),
+                _toggle(
+                  '按线路记住画质',
+                  '电脑记下局域网、直连、中转各自上次稳定在哪一档，下次直接从那一档开始，差网络下开头不用先卡几秒'
+                      '（网络变好会自动往上加）。下次连接时生效',
+                  _rememberRate ?? true,
+                  (v) {
+                    setState(() => _rememberRate = v);
+                    _setLive((p) => p.rememberRate = v);
+                  },
+                  key: const ValueKey('remember-rate'),
+                ),
+                _toggle(
+                  '丢包后恢复更快',
+                  '电脑每 1 秒发一个完整画面（平时 2 秒）：网不好把画面弄花后，最多 1 秒就恢复。'
+                      '不多用流量，但同样流量下画面会稍微糊一点。下次连接时生效',
+                  _fastRecover ?? false,
+                  (v) {
+                    setState(() => _fastRecover = v);
+                    _setLive((p) => p.fastRecover = v);
+                  },
+                  key: const ValueKey('fast-recover'),
+                ),
+                const NeuRow(
+                  title: '纠错包',
+                  subtitle:
+                      '电脑多发一些"备用零件"，路上丢了包手机自己拼回来，不用等电脑重发：画面等待短一半，'
+                      '连着丢几个包时也少丢很多帧。代价是多用选的那么多流量。走中转或网常常不好时建议开"少"。下次连接时生效',
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: NeuSegmented<int>(
+                    key: const ValueKey('fec-choice'),
+                    items: const [(0, '关'), (15, '少 +15%'), (30, '多 +30%')],
+                    value: _fec ?? 0,
+                    onChanged: (v) {
+                      setState(() => _fec = v);
+                      _setLive((p) => p.fec = v);
+                    },
                   ),
                 ),
               ],

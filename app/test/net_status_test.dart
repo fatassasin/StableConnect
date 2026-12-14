@@ -71,4 +71,12 @@ void main() {
     expect(old.queue, -1);
     expect(old.sent, -1);
   });
+
+  test('纠错包：开了才在完整的一行里写"纠错 +N%"', () {
+    final m = {'kind': 'direct', 'path': '直连（IPv6）', 'kbps': 4000, 'fps': 60, 'top': 4000, 'loss': 2};
+    final on = NetStatus.fromJson({...m, 'fec': 15})!;
+    expect(netSummary(on), '直连（IPv6） · 4 Mbps · 丢包 2% · 纠错 +15%');
+    expect(netSummary(on, compact: true), '直连 · 丢包 2%');
+    expect(netSummary(NetStatus.fromJson(m)!), '直连（IPv6） · 4 Mbps · 丢包 2%');
+  });
 }
