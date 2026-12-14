@@ -376,7 +376,8 @@ api.MapGet("/ipa", () =>
 //   加 &cursor=0：画面里不画电脑的鼠标指针（手机用"模拟指针"时）
 //   加 &remember=0：不按线路记住画质（每次从手机选的画质开始）
 //   加 &codec=h265：用 H.265（手机不支持时自动退回 H.264）
-api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @virtual, int? w, int? h, int? scale, int? solo, int? cursor, int? remember, string? codec) =>
+//   加 &kf=1：每秒一个完整画面（丢包后恢复更快，画面稍糊）
+api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @virtual, int? w, int? h, int? scale, int? solo, int? cursor, int? remember, string? codec, int? kf) =>
 {
     var body = await JsonSerializer.DeserializeAsync<Dictionary<string, string>>(req.Body);
     if (body == null || !body.TryGetValue("sdp", out var offer) || string.IsNullOrWhiteSpace(offer))
@@ -396,7 +397,8 @@ api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @
         Solo: isVirtual && solo == 1,
         Cursor: cursor != 0,
         Remember: remember != 0,
-        Codec: codec == "h265" ? "h265" : "h264");
+        Codec: codec == "h265" ? "h265" : "h264",
+        FastRecover: kf == 1);
     try
     {
         var answer = await ScreenStream.StartAsync(offer, tailscaleIp, req.HttpContext.Connection.RemoteIpAddress, options, Log);
@@ -422,6 +424,20 @@ api.MapPost("/stream/warm", (int? w, int? h) =>
     var (width, height) = VirtualDisplay.Normalize(w ?? 1920, h ?? 1080);
     ScreenStream.Warm(width, height, Log);
     return Ok("好");
+});
+
+// 视频卡死时手机拿截图保底：/api/stream/snapshot?max=1280&quality=55（截正在看的那块屏幕）
+api.MapGet("/stream/snapshot", (int? max, long? quality) =>
+{
+    try
+    {
+        var jpg = ScreenStream.Snapshot(Math.Clamp(max ?? 1280, 320, 3840), quality ?? 55);
+        return jpg == null ? Results.NotFound(new { error = "现在没有在看实时画面" }) : Results.File(jpg, "image/jpeg");
+    }
+    catch (Win32Exception)
+    {
+        return Results.Conflict(new { error = "电脑处于锁屏状态，Windows 不允许截图" });
+    }
 });
 
 // now=1：手机退出实时画面，窗口马上放回原处、虚拟屏幕马上关；不带 = 过几秒再收拾（方便重连）

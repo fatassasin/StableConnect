@@ -11,6 +11,8 @@ namespace StableConnect.Remote;
 ///   - 手机大约每秒报一次"收到了多少、丢了多少"（RTCP 接收报告），也能算出来回延迟；
 ///   - 丢包多（≥8%）或者延迟比最好的时候高出一大截（路上在排队），连续 2 秒 → 降一档；
 ///     丢得特别多（≥25%）或者好几秒收不到报告 → 直接降两档；
+///   - 手机支持逐包到达时间（TWCC）时：包在路上排队超过 80 毫秒（网速快不够了，还没开始丢）也算网不好；
+///     降的时候按手机实际每秒收到多少，直接降到装得下的那一档（不用一档一档试）；
 ///   - 一直很顺 → 隔一阵升一档；某一档升上去很快又掉下来，下次再试这一档就等更久（最多 2 分钟）。
 /// 换档 = 用新码率重启 FFmpeg，画面会顿一下（不到 1 秒），所以不频繁换。
 /// </summary>
@@ -51,6 +53,8 @@ public sealed class StreamRate
     public int RttMs { get; private set; }
     /// <summary>最近一次"稳住"（连续 20 秒没换档）的码率，0 = 还没稳过。看完时记下来，下次同一条线路从这里开始</summary>
     public int StableKbps { get; private set; }
+    /// <summary>最近一次逐包到达时间的读数（没有 = Valid false）</summary>
+    public TwccEstimator.Reading Twcc { get; private set; }
     /// <summary>上一次说"该降档"的原因（写进运行记录）</summary>
     public string Why { get; private set; } = "";
 
@@ -95,11 +99,12 @@ public sealed class StreamRate
     }
 
     /// <summary>
-    /// 每秒调用一次。返回 -1/-2 = 该降一/两档，+1 = 该升一档，0 = 不动。
-    /// rtt = 现在的来回延迟（0 = 不知道）
+    /// 每秒调用一次。返回负数 = 该降几档，+1 = 该升一档，0 = 不动。
+    /// rtt = 现在的来回延迟（0 = 不知道）；twcc = 逐包到达时间的读数（手机不支持时 Valid = false）
     /// </summary>
-    public int Tick(TimeSpan rtt)
+    public int Tick(TimeSpan rtt, TwccEstimator.Reading twcc = default)
     {
+        Twcc = twcc;
         long lost, seq;
         bool fresh;
         lock (gate)
@@ -137,9 +142,11 @@ public sealed class StreamRate
         if (sinceChange < waitAfterChangeMs) return 0; // 刚换完档，FFmpeg 在重启，先不看
 
         bool queueing = RttMs > 0 && minRtt < double.MaxValue && RttMs > minRtt + 400;
+        bool pathQueue = twcc.Valid && twcc.QueueMs >= QueueBadMs; // 路上开始排队了（还没丢包）
         bool severe = (fresh && Loss >= 0.25) || silentSeconds >= 6;
-        bool bad = severe || (fresh && Loss >= 0.08) || queueing || silentSeconds >= 4;
-        bool good = fresh && Loss >= 0 && Loss < 0.02 && !(RttMs > 0 && RttMs > minRtt + 150);
+        bool bad = severe || (fresh && Loss >= 0.08) || queueing || pathQueue || silentSeconds >= 4;
+        bool good = fresh && Loss >= 0 && Loss < 0.02 && !(RttMs > 0 && RttMs > minRtt + 150)
+                    && !(twcc.Valid && twcc.QueueMs > QueueGoodMs);
 
         badStreak = bad ? badStreak + 1 : 0;
         goodSeconds = good ? goodSeconds + 1 : (bad ? 0 : goodSeconds);
@@ -151,13 +158,34 @@ public sealed class StreamRate
             if (silentSeconds >= 4) why.Add($"{silentSeconds} 秒没收到手机的接收报告");
             if (queueing) why.Add($"延迟 {RttMs} ms，比最好时高 {RttMs - minRtt:0} ms（路上在排队）");
             else if (RttMs > 0) why.Add($"延迟 {RttMs} ms");
+            if (pathQueue) why.Add($"画面在路上排队 {twcc.QueueMs} ms");
+            if (pathQueue && twcc.ReceiveKbps > 0) why.Add($"手机实际每秒收到 {twcc.ReceiveKbps / 1000.0:0.#} Mbps");
             Why = string.Join("，", why);
             // 刚升上来不到 15 秒就扛不住：记下这一档失败过，下次等更久再试
             if (now - lastUp < 15000) failures[Index] = Math.Min(failures[Index] + 1, 4);
-            return severe ? -2 : -1;
+            return -StepsDown(severe ? 2 : 1, twcc);
         }
         if (Index > 0 && goodSeconds >= UpWaitSeconds(Index - 1)) return +1;
         return 0;
+    }
+
+    /// <summary>排队超过这么多毫秒算网不好；不超过 QueueGoodMs 才算顺</summary>
+    const int QueueBadMs = 80, QueueGoodMs = 25;
+
+    /// <summary>
+    /// 降几档：路上在排队时，手机实际每秒收到多少就是这条路的上限，直接降到"码率不超过它的 85%"的那一档
+    /// （至少降 least 档）。不排队时收到的少可能只是画面没怎么动（发得本来就少），不能当上限，就只降 least 档
+    /// </summary>
+    int StepsDown(int least, TwccEstimator.Reading twcc)
+    {
+        int target = Math.Min(Index + least, Levels.Count - 1);
+        if (twcc.Valid && twcc.QueueMs >= QueueBadMs && twcc.ReceiveKbps > 0)
+        {
+            int fit = Index;
+            while (fit < Levels.Count - 1 && Levels[fit].Kbps > twcc.ReceiveKbps * 0.85) fit++;
+            target = Math.Max(target, fit);
+        }
+        return Math.Max(1, target - Index);
     }
 
     /// <summary>升到第 i 档前要连续顺多少秒：第一次 6 秒，这一档每失败一次翻一倍（最多 2 分钟）</summary>

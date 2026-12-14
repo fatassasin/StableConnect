@@ -49,4 +49,26 @@ void main() {
     expect(netSummary(n), '直连（IPv6） · 4 Mbps H.265');
     expect(netSummary(n, compact: true), '直连');
   });
+
+  test('路上排队时间：完整的一行里超过 30 ms 才写，超过 80 ms 变黄；电脑发了几帧也读得到', () {
+    NetStatus at(int queue) => NetStatus.fromJson({
+      'kind': 'direct',
+      'path': '直连（IPv6）',
+      'kbps': 4000,
+      'fps': 60,
+      'top': 4000,
+      'loss': 0,
+      'queue': queue,
+      'sent': 42,
+    })!;
+    expect(netSummary(at(10)), '直连（IPv6） · 4 Mbps · 丢包 0%');
+    expect(netSummary(at(120)), '直连（IPv6） · 4 Mbps · 丢包 0% · 排队 120 ms');
+    expect(netSummary(at(120), compact: true), '直连 · 丢包 0%');
+    expect(netHealth(at(10)), NetHealth.good);
+    expect(netHealth(at(120)), NetHealth.fair);
+    expect(at(10).sent, 42);
+    final old = NetStatus.fromJson({'kind': 'direct', 'kbps': 4000, 'fps': 60, 'top': 4000})!;
+    expect(old.queue, -1);
+    expect(old.sent, -1);
+  });
 }

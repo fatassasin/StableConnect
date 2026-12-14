@@ -195,6 +195,7 @@ class RemoteApi {
   /// cursor：画面里画不画电脑的鼠标指针（用模拟指针时不画）。
   /// remember：按线路记住画质（电脑从这条线路上次稳定的那一档开始）。
   /// codec：'h264' 或 'h265'（手机不支持 H.265 时电脑自动用 H.264）。
+  /// fastRecover：每 1 秒一个完整画面（默认 2 秒），丢包后恢复更快。
   Future<String> streamOffer(
     String sdp, {
     int fps = 60,
@@ -206,6 +207,7 @@ class RemoteApi {
     bool cursor = true,
     bool remember = true,
     String codec = 'h264',
+    bool fastRecover = false,
   }) async {
     final query = {'fps': '$fps', 'mbps': '$mbps'};
     if (virtualSize != null) {
@@ -218,6 +220,7 @@ class RemoteApi {
     if (!cursor) query['cursor'] = '0';
     if (!remember) query['remember'] = '0';
     if (codec == 'h265') query['codec'] = 'h265';
+    if (fastRecover) query['kf'] = '1';
     final res = await _send(
       () => _client.post(
         _uri(['stream', 'offer'], query),
@@ -227,6 +230,16 @@ class RemoteApi {
       timeout: const Duration(seconds: 20),
     );
     return _decode(res)['sdp'] as String;
+  }
+
+  /// 视频卡住时的备用：电脑上正在看的那块屏幕的一张截图（JPEG，长边不超过 max）。
+  /// 没在看实时画面时返回 null
+  Future<Uint8List?> streamSnapshot({int max = 1280, int quality = 55}) async {
+    final res = await _client
+        .get(_uri(['stream', 'snapshot'], {'max': '$max', 'quality': '$quality'}), headers: _headers)
+        .timeout(const Duration(seconds: 6));
+    if (res.statusCode != 200 || res.bodyBytes.isEmpty) return null;
+    return res.bodyBytes;
   }
 
   /// 刚点进实时画面：让电脑先把虚拟屏幕开好（和建连接同时做，画面早出来几秒）。不等结果

@@ -37,9 +37,10 @@ public static class ScreenStream
     /// Cursor = 画面里要不要带电脑的鼠标指针（手机用"模拟指针"时不带，免得看到两个指针）。
     /// </summary>
     /// Remember = 按线路记住画质（从这条线路上次稳定的那一档开始）。
+    /// FastRecover = 每秒一个完整画面（默认 2 秒）：丢包把画面弄坏后恢复得更快，同样码率下画面稍糊一点。
     /// Codec = "h264" 或 "h265"（手机不支持 H.265 时自动用 H.264）。
     public sealed record Options(int Fps, int Mbps, bool Virtual, int Width, int Height, int Scale, bool Solo, bool Cursor = true,
-        bool Remember = true, string Codec = "h264");
+        bool Remember = true, string Codec = "h264", bool FastRecover = false);
 
     static readonly object Gate = new();
     static Session? current;
@@ -63,6 +64,18 @@ public static class ScreenStream
             Stop(session);
             throw;
         }
+    }
+
+    /// <summary>
+    /// 正在看的那块屏幕截一张图（JPEG，长边不超过 maxLong）。视频卡死时手机用它保底：
+    /// 截图走普通网络连接（丢了会自动重传），再差的网也能一张张过来。没人在看返回 null
+    /// </summary>
+    public static byte[]? Snapshot(int maxLong, long quality)
+    {
+        VirtualDisplay.Screen? s;
+        lock (Gate) s = current?.Screen;
+        if (s == null) return null;
+        return PcActions.ScreenshotJpeg(new System.Drawing.Rectangle(s.X, s.Y, s.Width, s.Height), maxLong, quality);
     }
 
     /// <summary>
@@ -123,6 +136,7 @@ public static class ScreenStream
         bool soloApplied, cursorApplied = true;
         readonly Queue<DateTime> crashes = new(); // FFmpeg 意外退出的时间（短时间内太多次就不再重启）
         VirtualDisplay.Screen? screen;    // 正在看的屏幕
+        public VirtualDisplay.Screen? Screen => screen;
         int started, closed;
         long lastSeen = Environment.TickCount64; // 最后一次收到手机消息的时间
         bool heartbeats;                        // 手机会发心跳（老版本 App 不发，就不按心跳判断）
@@ -139,6 +153,8 @@ public static class ScreenStream
         readonly SendPacer pacer; // 视频包匀速发（不一口气倒出去，经过 Clash 时不会被挤掉）
         bool paced;
         readonly bool hevc;       // 这次用 H.265
+        readonly TwccEstimator? twcc; // 逐包到达时间（手机不支持时是 null）
+        long framesSent, netInfoFrames, netInfoAt = Environment.TickCount64; // 实际发出的帧数（算每秒几帧报给手机）
         readonly Task<VirtualDisplay.Screen>? prepared; // 一收到请求就开始准备的虚拟屏幕（和建连接同时做）
 
         public Session(IPAddress? bindIp, IPAddress? phoneIp, Options options, string ffmpegPath, Action<string> log, string offerSdp)
@@ -175,7 +191,16 @@ public static class ScreenStream
                 (options.Codec == "h265" && !hevc ? "（手机没提供 H.265）" : ""));
             var format = h265 ?? new VideoFormat(VideoCodecsEnum.H264, 96, 90000,
                 "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f");
-            pc.addTrack(new MediaStreamTrack(format, MediaStreamStatusEnum.SendOnly));
+            var track = new MediaStreamTrack(format, MediaStreamStatusEnum.SendOnly);
+            // 逐包到达时间（TWCC）：每个视频包带一个 2 字节的编号，手机回报每个包几点收到，电脑据此提前发现网络在堵
+            int twccId = TwccEstimator.FindExtId(offerSdp);
+            if (twccId > 0)
+            {
+                track.HeaderExtensions[twccId] = new TransportWideCCExtension(twccId);
+                twcc = new TwccEstimator(twccId);
+                pacer.Sent = twcc.OnSent;
+            }
+            pc.addTrack(track);
 
             pc.ondatachannel += dc =>
             {
@@ -205,6 +230,7 @@ public static class ScreenStream
             pc.OnReceiveReport += (_, media, report) =>
             {
                 if (media != SDPMediaTypesEnum.video) return;
+                if (report.TWCCFeedback is { } tf) twcc?.OnFeedback(tf);
                 var samples = report.ReceiverReport?.ReceptionReports ?? report.SenderReport?.ReceptionReports;
                 if (samples is { Count: > 0 })
                 {
@@ -235,7 +261,7 @@ public static class ScreenStream
                     return;
                 }
                 if (ffmpeg == null || changing != 0) continue; // 还没开始发 / 正在换分辨率或画质
-                int step = rate.Tick(pc.VideoRtcpSession?.RoundTripTime ?? TimeSpan.Zero);
+                int step = rate.Tick(pc.VideoRtcpSession?.RoundTripTime ?? TimeSpan.Zero, twcc?.Read() ?? default);
                 if (step != 0 && Interlocked.Exchange(ref changing, 1) == 0)
                     _ = Task.Run(async () =>
                     {
@@ -269,6 +295,11 @@ public static class ScreenStream
         void SendNetInfo()
         {
             var level = rate.Current;
+            // 电脑实际每秒发出几帧：画面不动时虚拟屏幕不出新帧（0 帧是正常的），手机靠它分辨"没东西发"和"发了没收到"
+            long nowMs = Environment.TickCount64, total = Interlocked.Read(ref framesSent);
+            int sentFps = nowMs > netInfoAt ? (int)Math.Round((total - netInfoFrames) * 1000.0 / (nowMs - netInfoAt)) : 0;
+            netInfoAt = nowMs;
+            netInfoFrames = total;
             Send(new
             {
                 t = "net",
@@ -280,6 +311,8 @@ public static class ScreenStream
                 loss = rate.Loss < 0 ? -1 : (int)Math.Round(rate.Loss * 100),
                 rtt = rate.RttMs,
                 codec = hevc ? "H.265" : "H.264",
+                queue = rate.Twcc.Valid ? rate.Twcc.QueueMs : -1, // 画面在路上排队多久（毫秒），-1 = 不知道
+                sent = sentFps,
             });
         }
 
@@ -522,7 +555,7 @@ public static class ScreenStream
             //   h264_nvenc     NVIDIA 显卡硬件编码；p1 + ull + zerolatency = 最低延迟
             //   baseline/bf 0  不用 B 帧，手机收到一帧就能马上显示
             //   cbr + bufsize  码率稳定，单帧不会突然变得特别大
-            //   g              每 2 秒一个完整画面（关键帧），丢包后最多 2 秒自动恢复
+            //   g              每 2 秒一个完整画面（关键帧），丢包后最多 2 秒自动恢复（选了"丢包后恢复更快"是 1 秒）
             //   hevc_nvenc     选了 H.265 时用它，参数一样（main 档次，同样不用 B 帧）
             //   flv            每帧前面写明长度，读完一帧马上发（见 FlvVideoReader）；flush_packets 每帧立刻写出来
             string capture = o.Virtual
@@ -535,7 +568,7 @@ public static class ScreenStream
                     ? "-c:v hevc_nvenc -preset p1 -tune ull -zerolatency 1 -profile:v main -bf 0"
                     : "-c:v h264_nvenc -preset p1 -tune ull -zerolatency 1 -profile:v baseline -bf 0",
                 $"-rc cbr -b:v {kbps}k -maxrate {kbps}k -bufsize {kbps / fps * 2}k",
-                $"-g {fps * 2} -forced-idr 1",
+                $"-g {fps * (o.FastRecover ? 1 : 2)} -forced-idr 1",
                 "-flush_packets 1 -f flv -flvflags no_duration_filesize -");
 
             var p = new Process
@@ -608,6 +641,7 @@ public static class ScreenStream
                 {
                     pc.SendVideo(duration, frame);
                     frames++;
+                    Interlocked.Increment(ref framesSent);
                 }
             }
             catch (Exception e) when (closed != 0 || e is ObjectDisposedException or IOException)
@@ -633,6 +667,7 @@ public static class ScreenStream
                               (m.PacketsNotKept > 0 ? $"，{m.PacketsNotKept} 个太旧补不了" : ""));
                 if (keyframeRequests > 0) parts.Add($"手机要了 {keyframeRequests} 次完整画面");
                 if (paced) parts.Add($"匀速发出 {pacer.Packets} 个包（{pacer.Waited} 个排过队）");
+                parts.Add(twcc == null ? "手机不支持逐包到达时间" : $"手机报回逐包到达时间 {twcc.Reports} 次");
                 if (rate.StableKbps > 0 && path != NetPath.Unknown)
                 {
                     RateMemory.Set(path.Text, rate.StableKbps);

@@ -425,6 +425,16 @@ Future<void> showLiveSettings(
                     value: prefs.rememberRate,
                     onChanged: (v) => change(() => prefs.rememberRate = v),
                   ),
+                  SwitchListTile(
+                    key: const ValueKey('fast-recover'),
+                    title: const Text('丢包后恢复更快'),
+                    subtitle: const Text(
+                      '电脑每 1 秒发一个完整画面（平时 2 秒）：网不好把画面弄花后，最多 1 秒就恢复。'
+                      '不多用流量，但同样流量下画面会稍微糊一点（下次连接时生效）',
+                    ),
+                    value: prefs.fastRecover,
+                    onChanged: (v) => change(() => prefs.fastRecover = v),
+                  ),
                   section('画面上显示'),
                   SwitchListTile(
                     key: const ValueKey('hide-net'),

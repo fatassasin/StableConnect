@@ -11,6 +11,8 @@ class NetStatus {
     required this.loss,
     required this.rtt,
     this.codec,
+    this.queue = -1,
+    this.sent = -1,
   });
 
   /// lan 局域网直连 / direct 直连 / relay 中转 / unknown 查不到
@@ -28,6 +30,12 @@ class NetStatus {
   /// 视频格式："H.264" / "H.265"（老版本电脑端不发）
   final String? codec;
 
+  /// 视频在路上排队多少毫秒（看每个包的到达时间算的，比丢包早发现网速不够；-1 = 手机没报或老版本电脑端）
+  final int queue;
+
+  /// 电脑实际每秒发出几帧（画面不动时可能是 0；-1 = 老版本电脑端不报）
+  final int sent;
+
   bool get isRelay => kind == 'relay';
 
   /// 网不好，电脑自动把画质降下来了
@@ -44,6 +52,8 @@ class NetStatus {
       loss: i('loss', -1),
       rtt: i('rtt'),
       codec: m['codec'] as String?,
+      queue: i('queue', -1),
+      sent: i('sent', -1),
     );
   }
 
@@ -59,7 +69,7 @@ enum NetHealth { unknown, good, fair, bad }
 NetHealth netHealth(NetStatus? n, {bool noPicture = false}) {
   if (n == null) return NetHealth.unknown;
   if (noPicture || n.loss >= 10) return NetHealth.bad;
-  if (n.isRelay || n.loss >= 3 || n.lowered || n.rtt >= 300) return NetHealth.fair;
+  if (n.isRelay || n.loss >= 3 || n.lowered || n.rtt >= 300 || n.queue >= 80) return NetHealth.fair;
   return NetHealth.good;
 }
 
@@ -82,6 +92,7 @@ String netSummary(NetStatus n, {double? receivedFps, bool compact = false}) {
   }
   if (n.loss >= 0) parts.add('丢包 ${n.loss}%');
   if (n.rtt > 0 && (!compact || n.rtt >= 300)) parts.add('延迟 ${n.rtt} ms');
+  if (!compact && n.queue >= 30) parts.add('排队 ${n.queue} ms');
   return parts.join(' · ');
 }
 

@@ -248,4 +248,18 @@ void main() {
     await t.pump();
     expect(prefs.rememberRate, isFalse);
   });
+
+  test('丢包后恢复更快默认关，存了能读回来', () {
+    expect(LivePrefs.fromJson({}).fastRecover, isFalse);
+    expect(LivePrefs.fromJson(LivePrefs.fromJson({'kf': true}).toJson()).fastRecover, isTrue);
+  });
+
+  testWidgets('实时画面设置：可以打开"丢包后恢复更快"', (t) async {
+    final prefs = await openSheet(t);
+    final sw = find.byKey(const ValueKey('fast-recover'));
+    await t.scrollUntilVisible(sw, 300, scrollable: find.byType(Scrollable).last);
+    await t.tap(sw);
+    await t.pump();
+    expect(prefs.fastRecover, isTrue);
+  });
 }

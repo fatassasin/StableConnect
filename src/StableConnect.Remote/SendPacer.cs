@@ -32,6 +32,9 @@ public sealed class SendPacer : IDisposable
     /// <summary>经过关卡的包数</summary>
     public long Packets;
 
+    /// <summary>每个包真的放行之后调用（加密后的整包、长度），用来记发出时间（见 TwccEstimator）</summary>
+    public Action<byte[], int>? Sent;
+
     public SendPacer(int kbps) => SetRate(kbps);
 
     /// <summary>放行速度 = 视频码率的 4 倍（10–50 Mbps 之间）：一帧几十毫秒内就能发完，又不会一下子倒出去</summary>
@@ -57,6 +60,7 @@ public sealed class SendPacer : IDisposable
             {
                 int r = protect(buf, len, out outLen);
                 Wait(outLen > 0 ? outLen : len);
+                if (r == 0) Sent?.Invoke(buf, outLen > 0 ? outLen : len);
                 return r;
             };
             prop.SetMethod.Invoke(ctx, [paced]);

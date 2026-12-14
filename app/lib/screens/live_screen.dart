@@ -51,6 +51,10 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   String _stats = '';
   NetStatus? _net; // 电脑发来的网络情况（线路、画质、丢包、延迟）
   double? _receivedFps; // 手机实际收到并显示的帧数
+  Uint8List? _snapshot; // 视频卡住时的备用画面（每秒从电脑要一张截图）
+  DateTime? _stalledSince;
+  int _snapshotGen = 0; // 每开 / 停一次备用画面加一，旧的那轮看到就退出
+  bool _snapshotOn = false;
   DateTime? _connectedAt;
   bool _showBar = true;
   bool _connected = false;
@@ -205,6 +209,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       _stats = '';
       _net = null;
       _receivedFps = null;
+      _stopSnapshots();
       _connectedAt = null;
       _connected = false;
       _screenW = _screenH = 0;
@@ -289,6 +294,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         cursor: want.cursor,
         remember: _prefs.rememberRate,
         codec: _prefs.codec,
+        fastRecover: _prefs.fastRecover,
       );
       if (pc != _pc) return;
       await pc.setRemoteDescription(RTCSessionDescription(answer, 'answer'));
@@ -298,7 +304,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       _statsTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         // 心跳：电脑 4 秒收不到就当 App 被关掉了，马上收拾（不用等连接超时的二十多秒）
         _send({'t': 'hb'});
-        _updateStats();
+        _updateStats().whenComplete(_checkStall);
       });
     } on ApiException catch (e) {
       await _disconnect();
@@ -535,7 +541,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     final waiting =
         _error ??
         (_status.isNotEmpty ? _status : _serverStatus) ??
-        (_connected && !widget.preview && _renderer.videoWidth == 0
+        (_connected && !widget.preview && _renderer.videoWidth == 0 && _snapshot == null
             ? (noPicture && _net != null ? _noPictureText(_net!) : '正在准备画面…')
             : null);
     final health = netHealth(_net, noPicture: noPicture);
@@ -558,7 +564,23 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                           transform: Matrix4.identity()
                             ..translateByDouble(_pan.dx, _pan.dy, 0, 1)
                             ..scaleByDouble(_zoom, _zoom, 1, 1),
-                          child: widget.preview ? _PreviewScreen(rect: rect) : RTCVideoView(_renderer),
+                          child: widget.preview
+                              ? _PreviewScreen(rect: rect)
+                              : Stack(
+                                  children: [
+                                    Positioned.fill(child: RTCVideoView(_renderer)),
+                                    if (_snapshot != null)
+                                      Positioned.fromRect(
+                                        rect: rect,
+                                        child: Image.memory(
+                                          _snapshot!,
+                                          key: const ValueKey('live-snapshot'),
+                                          fit: BoxFit.contain,
+                                          gaplessPlayback: true, // 换下一张时不闪黑
+                                        ),
+                                      ),
+                                  ],
+                                ),
                         ),
                       ),
                     ),
@@ -612,6 +634,28 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                 ),
               ),
             ),
+          if (_snapshot != null)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: SafeArea(
+                child: IgnorePointer(
+                  child: Center(
+                    child: Container(
+                      key: const ValueKey('snapshot-label'),
+                      margin: const EdgeInsets.all(12),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(10)),
+                      child: const Text(
+                        '网太差，视频卡住了：先每秒传一张截图，视频恢复后自动切回',
+                        style: TextStyle(color: Colors.white70, fontSize: 12),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           if (_showBar) _topBar(context, health) else _barHandle(),
           // 工具栏收起时，左上角一直留一个小小的连接情况（点得穿，不挡操作）
           if (!_showBar && _net != null && _prefs.showNet)
@@ -649,6 +693,49 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       _renderer.videoWidth == 0 &&
       _connectedAt != null &&
       DateTime.now().difference(_connectedAt!) > const Duration(seconds: 4);
+
+  /// 视频卡住了：一帧都没来过，或者电脑在发（每秒 3 帧以上）手机却一帧都没收到。
+  /// 画面不动时电脑本来就不发新帧，那不算卡（老版本电脑端不报发了几帧，就只看"一帧都没来过"）
+  bool get _videoStalled {
+    if (!_connected || widget.preview) return false;
+    if (_noPicture) return true;
+    return _renderer.videoWidth > 0 && (_receivedFps ?? 1) < 0.5 && (_net?.sent ?? -1) >= 3;
+  }
+
+  /// 每秒看一次：卡住 3 秒（一帧都没来过就不再多等）开始每秒要一张截图，视频恢复就停
+  void _checkStall() {
+    if (!mounted) return;
+    if (!_videoStalled) {
+      _stalledSince = null;
+      if (_snapshotOn || _snapshot != null) setState(_stopSnapshots);
+      return;
+    }
+    final since = _stalledSince ??= DateTime.now();
+    if (_snapshotOn || (!_noPicture && DateTime.now().difference(since) < const Duration(seconds: 3))) return;
+    _snapshotOn = true;
+    unawaited(_snapshotLoop(++_snapshotGen, _pc));
+  }
+
+  void _stopSnapshots() {
+    _snapshotGen++;
+    _snapshotOn = false;
+    _snapshot = null;
+    _stalledSince = null;
+  }
+
+  Future<void> _snapshotLoop(int gen, RTCPeerConnection? pc) async {
+    while (mounted && gen == _snapshotGen && pc != null && pc == _pc) {
+      final started = DateTime.now();
+      try {
+        final img = await widget.api.streamSnapshot();
+        if (img != null && mounted && gen == _snapshotGen) setState(() => _snapshot = img);
+      } catch (_) {
+        // 这一张没拿到（网太差超时），下一秒再试
+      }
+      final left = const Duration(seconds: 1) - DateTime.now().difference(started);
+      if (left > Duration.zero) await Future<void>.delayed(left);
+    }
+  }
 
   String _noPictureText(NetStatus n) {
     final lines = ['画面还没传过来', netSummary(n, receivedFps: _receivedFps)];

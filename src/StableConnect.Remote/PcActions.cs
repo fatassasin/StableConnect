@@ -100,9 +100,16 @@ static class PcActions
     // ── 截图：截下所有显示器拼成的整块区域，按比例缩小后压成 JPEG ────────
 
     /// <exception cref="Win32Exception">电脑锁屏时 Windows 不允许截屏</exception>
-    public static byte[] ScreenshotJpeg(double scale, long quality)
+    public static byte[] ScreenshotJpeg(double scale, long quality) =>
+        ScreenshotJpeg(SystemInformation.VirtualScreen, scale, quality);
+
+    /// <summary>截一块区域，缩到长边不超过 maxLong（不放大）</summary>
+    /// <exception cref="Win32Exception">电脑锁屏时 Windows 不允许截屏</exception>
+    public static byte[] ScreenshotJpeg(Rectangle area, int maxLong, long quality) =>
+        ScreenshotJpeg(area, Math.Min(1.0, maxLong / (double)Math.Max(area.Width, area.Height)), quality);
+
+    static byte[] ScreenshotJpeg(Rectangle area, double scale, long quality)
     {
-        Rectangle area = SystemInformation.VirtualScreen;
         using var full = new Bitmap(area.Width, area.Height);
         using (var g = Graphics.FromImage(full))
             g.CopyFromScreen(area.Left, area.Top, 0, 0, area.Size);

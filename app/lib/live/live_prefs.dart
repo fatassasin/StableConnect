@@ -87,6 +87,7 @@ class LivePrefs {
     this.showNet = true,
     this.rememberRate = true,
     this.codec = 'h264',
+    this.fastRecover = false,
     this.stripInvert = false,
     this.stripLeft = false,
     this.stripPos = 0.5,
@@ -145,6 +146,10 @@ class LivePrefs {
 
   /// 视频格式：'h264'（兼容最好）或 'h265'（同样清晰省 30–40% 流量）
   String codec;
+
+  /// 丢包后恢复更快：电脑每 1 秒发一个完整画面（默认 2 秒）。丢包把画面弄花后最多 1 秒就恢复；
+  /// 流量不变，但同样流量下画面稍糊一点，所以默认关
+  bool fastRecover;
 
   /// 滚动滑块：反过来滚；放在左边；上下位置（0 = 最上，1 = 最下）；大小倍数
   bool stripInvert;
@@ -249,6 +254,7 @@ class LivePrefs {
         showNet: m['net'] as bool? ?? true,
         rememberRate: m['rmem'] as bool? ?? true,
         codec: m['codec'] == 'h265' ? 'h265' : 'h264',
+        fastRecover: m['kf'] as bool? ?? false,
         stripInvert: m['sinv'] as bool? ?? false,
         stripLeft: m['sleft'] as bool? ?? false,
         stripPos: range(m['spos'], 0, 1, 0.5),
@@ -307,6 +313,7 @@ class LivePrefs {
     'net': showNet,
     'rmem': rememberRate,
     'codec': codec,
+    'kf': fastRecover,
     'sinv': stripInvert,
     'sleft': stripLeft,
     'spos': stripPos,
