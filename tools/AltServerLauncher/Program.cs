@@ -85,6 +85,7 @@ static class Program
         // AltServer 退出（比如从托盘菜单点了退出）时本程序也退出，Bonjour 随之停止
         using var child = Process.Start(new ProcessStartInfo(altServer) { UseShellExecute = false, WorkingDirectory = altServerDir })!;
         Log($"已启动 AltServer（{child.Id}）");
+        _ = Task.Run(() => CloseExtraAltServers(child.Id));
         child.WaitForExit();
         Log($"AltServer 已退出（{child.ExitCode}）");
         return 0;
@@ -112,6 +113,34 @@ static class Program
     }
 
     // 把旧版客户端的连接原样转给新版 Bonjour
+    /// 登录后 Windows 还会按"开机启动"列表再开一份 AltServer（那一份没有新版 Bonjour，
+    /// 两份同时开着托盘里就有两个图标，手机也可能连到不好用的那一份）。
+    /// 登录后 5 分钟里每 2 秒看一次：多出来的 AltServer 关掉，开机启动列表里的 AltServer 删掉。
+    static async Task CloseExtraAltServers(int mine)
+    {
+        var until = DateTime.Now.AddMinutes(5);
+        while (DateTime.Now < until)
+        {
+            try
+            {
+                using var run = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: true);
+                if (run?.GetValue("AltServer") != null)
+                {
+                    run.DeleteValue("AltServer", throwOnMissingValue: false);
+                    Log("从开机启动列表里删掉了 AltServer（由本启动器负责启动）");
+                }
+            }
+            catch (Exception e) { Log("删开机启动项失败：" + e.Message); }
+            foreach (var p in Process.GetProcessesByName("AltServer"))
+            {
+                if (p.Id == mine) continue;
+                try { p.Kill(); p.WaitForExit(5000); Log($"关闭了多出来的 AltServer（{p.Id}）"); }
+                catch (Exception e) { Log("关闭多出来的 AltServer 失败：" + e.Message); }
+            }
+            await Task.Delay(2000);
+        }
+    }
+
     static async Task Forward(TcpListener listener, int target)
     {
         while (true)
