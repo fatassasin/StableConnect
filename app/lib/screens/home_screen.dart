@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
 import '../app_mode.dart';
+import '../app_settings_sync.dart';
 import '../layout/home_layout.dart';
 import '../layout/layout_editor_screen.dart';
 import '../live/live_prefs.dart';
@@ -101,6 +102,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _startPolling();
       _syncNewPhotos();
       _checkUpdate();
+      _pullShared();
     } else if (state == AppLifecycleState.paused) {
       _timer?.cancel();
     }
@@ -135,6 +137,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _maybeResumeLive();
     _maybeOpenEditor();
     _syncNewPhotos();
+    _pullShared();
   }
 
   /// 打开 App（或切回来）时把新拍的照片传到电脑（设置里打开了才传）
@@ -420,6 +423,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   void _select(int tab) {
     if (tab != _tab) setState(() => _tab = tab);
+    // 打开设置页时取一次共用设置（可能刚在电脑上的界面编辑器里改过）
+    if (tab == 3) _pullShared();
+  }
+
+  /// 外观、声音和震动在手机和电脑上的界面编辑器之间共用（存在电脑上）
+  void _pullShared() {
+    final api = _api;
+    if (api != null) unawaited(AppSettingsSync.pull(api));
   }
 
   void _toast(String text, {bool error = false}) =>
@@ -510,7 +521,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               Expanded(
                 child: status == null
                     ? const SizedBox()
-                    : Align(alignment: Alignment.centerRight, child: NeuPill(text: status.host)),
+                    : Align(
+                        alignment: Alignment.centerRight,
+                        child: NeuPill(text: status.host),
+                      ),
               ),
             ],
           ),

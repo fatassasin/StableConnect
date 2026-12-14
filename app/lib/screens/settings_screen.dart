@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../app_settings_sync.dart';
 import '../photo_sync.dart';
 import '../settings.dart';
 import '../ui/mascot.dart';
@@ -289,6 +290,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     trailing: NeuToggle(key: key, value: value, onChanged: onChanged),
   );
 
+  /// 改一个共用设置：本机先改好，再存到电脑上（界面编辑器那边下次刷新就一样了）
+  Future<void> _shared(Future<void> Function() change) async {
+    final done = change();
+    setState(() {});
+    await done;
+    AppSettingsSync.push();
+  }
+
   @override
   Widget build(BuildContext context) {
     final list = Form(
@@ -305,18 +314,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 ValueListenableBuilder(
                   valueListenable: Mascot.enabled,
-                  builder: (context, on, _) =>
-                      _toggle('吉祥物', '打开 App、提示、空白页和连不上时出现', on, Mascot.set, key: const ValueKey('mascot-toggle')),
+                  builder: (context, on, _) => _toggle(
+                    '吉祥物',
+                    '打开 App、提示、空白页和连不上时出现',
+                    on,
+                    (v) => _shared(() => Mascot.set(v)),
+                    key: const ValueKey('mascot-toggle'),
+                  ),
                 ),
               ],
             ),
             _heading('声音和震动'),
-            NeuGroup(
-              children: [
-                _toggle('按键声音', '按按钮时"咔嗒"一声', Sfx.keys.value, (v) => setState(() => Sfx.keys.set(v))),
-                _toggle('滑条刻度声音', '拖动时一格一响', Sfx.ticks.value, (v) => setState(() => Sfx.ticks.set(v))),
-                _toggle('震动', null, Sfx.haptics.value, (v) => setState(() => Sfx.haptics.set(v))),
-              ],
+            // 电脑上的界面编辑器改了，这里跟着刷新
+            ValueListenableBuilder(
+              valueListenable: AppSettingsSync.revision,
+              builder: (context, _, _) => NeuGroup(
+                children: [
+                  _toggle('按键声音', '按按钮时"咔嗒"一声', Sfx.keys.value, (v) => _shared(() => Sfx.keys.set(v))),
+                  _toggle('滑条刻度声音', '拖动时一格一响', Sfx.ticks.value, (v) => _shared(() => Sfx.ticks.set(v))),
+                  _toggle('震动', null, Sfx.haptics.value, (v) => _shared(() => Sfx.haptics.set(v))),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(6, 8, 6, 0),
+              child: Text('外观、声音和震动在手机和电脑上的界面编辑器之间共用', style: TextStyle(color: Neu.faint, fontSize: 12)),
             ),
             if (PhotoSync.supported) ...[
               _heading('照片'),

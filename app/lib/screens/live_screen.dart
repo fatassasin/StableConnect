@@ -356,6 +356,9 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       _error = null;
       _serverStatus = null;
       _stats = '预览';
+      // 电脑上的界面编辑器不传画面，连接情况放一个样子，方便看位置
+      final kbps = (_qualities[_prefs.quality] ?? 12) * 1000;
+      _net = NetStatus(kind: 'lan', path: '预览（不传画面）', kbps: kbps, fps: 60, top: kbps, loss: -1, rtt: 0);
       _applyPreviewSize();
     });
     Future.delayed(const Duration(seconds: 3), () {
@@ -583,8 +586,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
               ),
             ),
           if (_showBar) _topBar(context, health) else _barHandle(),
-          // 工具栏收起时，网络不太好就在左上角留一个小提示（顺畅时不打扰）
-          if (!_showBar && _net != null && (health == NetHealth.fair || health == NetHealth.bad))
+          // 工具栏收起时，左上角一直留一个小小的连接情况（点得穿，不挡操作）
+          if (!_showBar && _net != null)
             Positioned(
               top: 0,
               left: 0,
@@ -594,7 +597,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                     key: const ValueKey('net-badge-floating'),
                     margin: const EdgeInsets.all(8),
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(10)),
+                    decoration: BoxDecoration(color: Colors.black45, borderRadius: BorderRadius.circular(10)),
                     child: NetBadge(text: netSummary(_net!, compact: true), health: health, fontSize: 11),
                   ),
                 ),
@@ -652,22 +655,33 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     );
   }
 
-  /// 工具栏左上角：现在的分辨率（点一下直接换方案）+ 网络情况
-  Widget _resolutionMenu(NetHealth health) {
-    final Widget stats = _net != null
-        ? NetBadge(
-            key: const ValueKey('net-badge'),
-            text: netSummary(_net!, receivedFps: _receivedFps),
-            health: health,
-          )
-        : Text(
-            _stats,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Colors.white70, fontSize: 12),
-          );
+  /// 工具栏第二行：连接情况（线路、画质、收到几帧、丢包、延迟）。独占一行，竖着拿手机也看得全
+  Widget _netLine(NetHealth health) {
+    if (_net == null && _stats.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: _net != null
+            ? NetBadge(
+                key: const ValueKey('net-badge'),
+                text: netSummary(_net!, receivedFps: _receivedFps),
+                health: health,
+              )
+            : Text(
+                _stats,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white70, fontSize: 12),
+              ),
+      ),
+    );
+  }
+
+  /// 工具栏左上角：现在的分辨率（点一下直接换方案）
+  Widget _resolutionMenu() {
     final main = _info?.main;
-    if (!_ready || (!_useVirtual && main == null)) return stats;
+    if (!_ready || (!_useVirtual && main == null)) return const SizedBox.shrink();
     final want = _wantedDisplay;
     final current = want.w > 0 ? '${want.w}×${want.h}' : '原样';
     // 看虚拟屏幕：本机 / 预设 / 自己保存的方案；看主屏：原样 / 显示器支持的分辨率
@@ -698,8 +712,6 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
             style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
           ),
           const Icon(Icons.arrow_drop_down, color: Colors.white),
-          const SizedBox(width: 4),
-          Flexible(child: stats),
         ],
       ),
     );
@@ -733,57 +745,66 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
           child: IconButtonTheme(
             // 按钮紧凑一点，竖着拿手机时一排也放得下
             data: IconButtonThemeData(style: IconButton.styleFrom(visualDensity: VisualDensity.compact)),
-            child: Row(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                IconButton(
-                  icon: const Icon(Icons.close, color: white),
-                  tooltip: '关闭',
-                  onPressed: () => Navigator.of(context).pop(),
-                ),
-                Expanded(child: _resolutionMenu(health)),
-                if (_zoom > 1.01)
-                  IconButton(
-                    icon: const Icon(Icons.zoom_out_map, color: white),
-                    tooltip: '还原画面大小',
-                    onPressed: () => setState(_resetZoom),
-                  ),
-                IconButton(
-                  icon: Icon(_prefs.inputMode == InputMode.touch ? Icons.touch_app : Icons.mouse, color: white),
-                  tooltip: _prefs.inputMode == InputMode.touch ? '现在：直接触控（点一下换成鼠标）' : '现在：鼠标（点一下换成直接触控）',
-                  onPressed: _toggleInputMode,
-                ),
-                IconButton(
-                  icon: const Icon(Icons.keyboard, color: white),
-                  tooltip: '键盘',
-                  onPressed: () => setState(() => _keyboard = !_keyboard),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.aspect_ratio, color: white),
-                  tooltip: '屏幕和分辨率',
-                  onPressed: _ready ? _openSettings : null,
-                ),
-                PopupMenuButton<String>(
-                  tooltip: '画质',
-                  initialValue: _prefs.quality,
-                  onSelected: _changeQuality,
-                  itemBuilder: (_) => [
-                    for (final q in _qualities.keys) PopupMenuItem(value: q, child: Text('$q（${_qualities[q]} Mbps）')),
+                Row(
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.close, color: white),
+                      tooltip: '关闭',
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                    Expanded(
+                      child: Align(alignment: Alignment.centerLeft, child: _resolutionMenu()),
+                    ),
+                    if (_zoom > 1.01)
+                      IconButton(
+                        icon: const Icon(Icons.zoom_out_map, color: white),
+                        tooltip: '还原画面大小',
+                        onPressed: () => setState(_resetZoom),
+                      ),
+                    IconButton(
+                      icon: Icon(_prefs.inputMode == InputMode.touch ? Icons.touch_app : Icons.mouse, color: white),
+                      tooltip: _prefs.inputMode == InputMode.touch ? '现在：直接触控（点一下换成鼠标）' : '现在：鼠标（点一下换成直接触控）',
+                      onPressed: _toggleInputMode,
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.keyboard, color: white),
+                      tooltip: '键盘',
+                      onPressed: () => setState(() => _keyboard = !_keyboard),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.settings, color: white),
+                      tooltip: '实时画面设置（屏幕、分辨率、操作方式）',
+                      onPressed: _ready ? _openSettings : null,
+                    ),
+                    PopupMenuButton<String>(
+                      tooltip: '画质',
+                      initialValue: _prefs.quality,
+                      onSelected: _changeQuality,
+                      itemBuilder: (_) => [
+                        for (final q in _qualities.keys)
+                          PopupMenuItem(value: q, child: Text('$q（${_qualities[q]} Mbps）')),
+                      ],
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
+                        child: Text(_prefs.quality, style: const TextStyle(color: white)),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.refresh, color: white),
+                      tooltip: '重新连接',
+                      onPressed: _connect,
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.expand_less, color: white),
+                      tooltip: '收起工具栏',
+                      onPressed: () => setState(() => _showBar = false),
+                    ),
                   ],
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
-                    child: Text(_prefs.quality, style: const TextStyle(color: white)),
-                  ),
                 ),
-                IconButton(
-                  icon: const Icon(Icons.refresh, color: white),
-                  tooltip: '重新连接',
-                  onPressed: _connect,
-                ),
-                IconButton(
-                  icon: const Icon(Icons.expand_less, color: white),
-                  tooltip: '收起工具栏',
-                  onPressed: () => setState(() => _showBar = false),
-                ),
+                _netLine(health),
               ],
             ),
           ),
