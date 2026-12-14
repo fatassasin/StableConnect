@@ -395,7 +395,7 @@ api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @
         Cursor: cursor != 0);
     try
     {
-        var answer = await ScreenStream.StartAsync(offer, tailscaleIp, options, Log);
+        var answer = await ScreenStream.StartAsync(offer, tailscaleIp, req.HttpContext.Connection.RemoteIpAddress, options, Log);
         return Results.Ok(new { type = "answer", sdp = answer });
     }
     catch (InvalidOperationException e)

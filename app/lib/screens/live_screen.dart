@@ -12,6 +12,7 @@ import '../api.dart';
 import '../live/input_layers.dart';
 import '../live/live_prefs.dart';
 import '../live/live_settings_sheet.dart';
+import '../live/net_status.dart';
 import '../platform/device_shell.dart';
 
 /// 实时看电脑屏幕并操作（WebRTC）。
@@ -36,8 +37,8 @@ class LiveScreen extends StatefulWidget {
 /// 要电脑把屏幕调成的样子
 typedef _Display = ({int w, int h, int scale, bool solo, bool cursor});
 
-/// 画质档位：名字 → 码率（Mbps）
-const _qualities = {'流畅': 6, '标准': 12, '清晰': 20};
+/// 画质档位：名字 → 最高码率（Mbps）。网不好时电脑会在这个基础上自动往下降
+const _qualities = {'省流': 2, '流畅': 6, '标准': 12, '清晰': 20};
 
 class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   final _renderer = RTCVideoRenderer();
@@ -48,10 +49,14 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   String? _error;
   String? _serverStatus; // 电脑发来的进度（比如"正在准备 1920×1080 的屏幕…"）
   String _stats = '';
+  NetStatus? _net; // 电脑发来的网络情况（线路、画质、丢包、延迟）
+  double? _receivedFps; // 手机实际收到并显示的帧数
+  DateTime? _connectedAt;
   bool _showBar = true;
   bool _connected = false;
   bool _keyboard = false;
   int? _lastBytes;
+  int? _lastFramesDecoded;
   double? _lastTimestamp;
 
   LivePrefs _prefs = LivePrefs();
@@ -180,6 +185,9 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       _error = null;
       _serverStatus = null;
       _stats = '';
+      _net = null;
+      _receivedFps = null;
+      _connectedAt = null;
       _connected = false;
       _screenW = _screenH = 0;
     });
@@ -204,6 +212,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
           switch (state) {
             case RTCPeerConnectionState.RTCPeerConnectionStateConnected:
               _connected = true;
+              _connectedAt = DateTime.now();
               _status = '';
               // 连上后几秒自动收起工具栏，画面更大
               Future.delayed(const Duration(seconds: 3), () {
@@ -258,6 +267,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       await pc.setRemoteDescription(RTCSessionDescription(answer, 'answer'));
 
       _lastBytes = null;
+      _lastFramesDecoded = null;
       _statsTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         // 心跳：电脑 4 秒收不到就当 App 被关掉了，马上收拾（不用等连接超时的二十多秒）
         _send({'t': 'hb'});
@@ -307,6 +317,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
             _serverStatus = null;
           case 'status':
             _serverStatus = m['msg'] as String?;
+          case 'net':
+            _net = NetStatus.fromJson(m);
           case 'error':
             _serverStatus = null;
             _showMessage(m['msg'] as String? ?? '电脑那边出错了');
@@ -394,6 +406,12 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         parts.add('${mbps.toStringAsFixed(1)} Mbps');
       }
       parts.add('丢包 ${v['packetsLost'] ?? 0}');
+      // 手机这一秒实际解出来几帧（画面卡住时是 0，比 framesPerSecond 可靠：没帧时它干脆不给）
+      final decoded = (v['framesDecoded'] as num?)?.toInt();
+      if (decoded != null && _lastFramesDecoded != null && _lastTimestamp != null && r.timestamp > _lastTimestamp!) {
+        _receivedFps = max(0, decoded - _lastFramesDecoded!) * 1000 / (r.timestamp - _lastTimestamp!);
+      }
+      _lastFramesDecoded = decoded;
       _lastBytes = bytes;
       _lastTimestamp = r.timestamp;
       if (kDebugMode) debugPrint('实时画面：${parts.join(' · ')}');
@@ -483,10 +501,14 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     _trackPhone(context);
+    final noPicture = _noPicture;
     final waiting =
         _error ??
         (_status.isNotEmpty ? _status : _serverStatus) ??
-        (_connected && !widget.preview && _renderer.videoWidth == 0 ? '正在准备画面…' : null);
+        (_connected && !widget.preview && _renderer.videoWidth == 0
+            ? (noPicture && _net != null ? _noPictureText(_net!) : '正在准备画面…')
+            : null);
+    final health = netHealth(_net, noPicture: noPicture);
     return Scaffold(
       backgroundColor: Colors.black,
       resizeToAvoidBottomInset: false,
@@ -560,7 +582,24 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                 ),
               ),
             ),
-          if (_showBar) _topBar(context) else _barHandle(),
+          if (_showBar) _topBar(context, health) else _barHandle(),
+          // 工具栏收起时，网络不太好就在左上角留一个小提示（顺畅时不打扰）
+          if (!_showBar && _net != null && (health == NetHealth.fair || health == NetHealth.bad))
+            Positioned(
+              top: 0,
+              left: 0,
+              child: SafeArea(
+                child: IgnorePointer(
+                  child: Container(
+                    key: const ValueKey('net-badge-floating'),
+                    margin: const EdgeInsets.all(8),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(10)),
+                    child: NetBadge(text: netSummary(_net!, compact: true), health: health, fontSize: 11),
+                  ),
+                ),
+              ),
+            ),
           if (_keyboard)
             Positioned(
               left: 0,
@@ -571,6 +610,24 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         ],
       ),
     );
+  }
+
+  /// 连上 4 秒了还一帧画面都没有
+  bool get _noPicture =>
+      _connected &&
+      !widget.preview &&
+      _renderer.videoWidth == 0 &&
+      _connectedAt != null &&
+      DateTime.now().difference(_connectedAt!) > const Duration(seconds: 4);
+
+  String _noPictureText(NetStatus n) {
+    final lines = ['画面还没传过来', netSummary(n, receivedFps: _receivedFps)];
+    if (n.isRelay) {
+      lines.add('现在绕道中转服务器，网速很慢，电脑已自动降低画质');
+    } else if (n.loss >= 10) {
+      lines.add('路上丢包很多，电脑正在自动降低画质');
+    }
+    return lines.join('\n');
   }
 
   /// 工具栏收起后，右上角留一个半透明小按钮，点它把工具栏叫回来
@@ -595,14 +652,20 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     );
   }
 
-  /// 工具栏左上角：现在的分辨率（点一下直接换方案）+ 帧率码率
-  Widget _resolutionMenu() {
-    final stats = Text(
-      _stats,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: const TextStyle(color: Colors.white70, fontSize: 12),
-    );
+  /// 工具栏左上角：现在的分辨率（点一下直接换方案）+ 网络情况
+  Widget _resolutionMenu(NetHealth health) {
+    final Widget stats = _net != null
+        ? NetBadge(
+            key: const ValueKey('net-badge'),
+            text: netSummary(_net!, receivedFps: _receivedFps),
+            health: health,
+          )
+        : Text(
+            _stats,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white70, fontSize: 12),
+          );
     final main = _info?.main;
     if (!_ready || (!_useVirtual && main == null)) return stats;
     final want = _wantedDisplay;
@@ -657,7 +720,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     _sendDisplay();
   }
 
-  Widget _topBar(BuildContext context) {
+  Widget _topBar(BuildContext context, NetHealth health) {
     const white = Colors.white;
     return Positioned(
       top: 0,
@@ -677,7 +740,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                   tooltip: '关闭',
                   onPressed: () => Navigator.of(context).pop(),
                 ),
-                Expanded(child: _resolutionMenu()),
+                Expanded(child: _resolutionMenu(health)),
                 if (_zoom > 1.01)
                   IconButton(
                     icon: const Icon(Icons.zoom_out_map, color: white),

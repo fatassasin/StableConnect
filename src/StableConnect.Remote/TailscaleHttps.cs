@@ -108,7 +108,7 @@ static class TailscaleHttps
         return ($"https://{name}:{Port}", null);
     }
 
-    static string? FindTailscale()
+    internal static string? FindTailscale()
     {
         foreach (var dir in new[]
                  {

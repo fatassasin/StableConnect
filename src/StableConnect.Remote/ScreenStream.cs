@@ -40,12 +40,13 @@ public static class ScreenStream
     static readonly object Gate = new();
     static Session? current;
 
-    public static async Task<string> StartAsync(string offerSdp, IPAddress? bindIp, Options options, Action<string> log)
+    /// <param name="phoneIp">手机的地址（用来问 Tailscale 现在走的是直连还是中转）</param>
+    public static async Task<string> StartAsync(string offerSdp, IPAddress? bindIp, IPAddress? phoneIp, Options options, Action<string> log)
     {
         var ffmpeg = FindFfmpeg() ?? throw new InvalidOperationException("找不到 tools\\ffmpeg\\ffmpeg.exe");
         if (options.Virtual && !VirtualDisplay.IsInstalled)
             throw new InvalidOperationException("电脑上没装虚拟屏幕驱动，请先运行 tools\\VirtualDisplay\\install.ps1");
-        var session = new Session(bindIp, options, ffmpeg, log);
+        var session = new Session(bindIp, phoneIp, options, ffmpeg, log);
         Session? old;
         lock (Gate) { old = current; current = session; }
         old?.Close("有新的连接");
@@ -104,12 +105,24 @@ public static class ScreenStream
         bool heartbeats;                        // 手机会发心跳（老版本 App 不发，就不按心跳判断）
         static readonly TimeSpan HeartbeatTimeout = TimeSpan.FromSeconds(4);
 
-        public Session(IPAddress? bindIp, Options options, string ffmpegPath, Action<string> log)
+        // 网络：走哪条路、自动调画质
+        readonly IPAddress? phoneIp;
+        readonly StreamRate rate;
+        readonly Task<NetPath.Info> firstPath;
+        NetPath.Info path = NetPath.Unknown;
+        int keyframeRequests;   // 手机说"画面坏了，要一张完整画面"的次数（只记下来看）
+        int levelChanges;
+        int changing;           // 正在换画质
+
+        public Session(IPAddress? bindIp, IPAddress? phoneIp, Options options, string ffmpegPath, Action<string> log)
         {
             this.options = options;
             this.ffmpegPath = ffmpegPath;
             this.log = log;
+            this.phoneIp = phoneIp;
             wanted = (options.Width, options.Height, options.Scale, options.Solo, options.Cursor);
+            rate = new StreamRate(options.Mbps, options.Fps);
+            firstPath = NetPath.LookupAsync(phoneIp);
 
             pc = new RTCPeerConnection(new RTCConfiguration
             {
@@ -141,12 +154,31 @@ public static class ScreenStream
                     Close("连接断开");
             };
 
+            // 手机大约每秒报一次收到了多少、丢了多少；丢的包库会自己补发（手机发 NACK 时）
+            pc.OnReceiveReport += (_, media, report) =>
+            {
+                if (media != SDPMediaTypesEnum.video) return;
+                var samples = report.ReceiverReport?.ReceptionReports ?? report.SenderReport?.ReceptionReports;
+                if (samples is { Count: > 0 })
+                {
+                    uint mine = pc.VideoRtcpSession?.Ssrc ?? 0;
+                    var s = samples.FirstOrDefault(r => r.SSRC == mine) ?? samples[0];
+                    rate.OnReport(s.PacketsLost, s.ExtendedHighestSequenceNumber);
+                }
+                foreach (var fb in report.FeedbackMessages ?? [])
+                    if (fb.Header.PayloadFeedbackMessageType is PSFBFeedbackTypesEnum.PLI or PSFBFeedbackTypesEnum.FIR)
+                        Interlocked.Increment(ref keyframeRequests);
+            };
+
             _ = WatchHeartbeatAsync();
+            _ = WatchPathAsync();
         }
 
-        /// 手机 4 秒没动静（App 被划掉、锁屏、断网）：马上结束，不等 WebRTC 自己发现（要二十多秒）
+        /// 手机 4 秒没动静（App 被划掉、锁屏、断网）：马上结束，不等 WebRTC 自己发现（要二十多秒）。
+        /// 同一个循环里每秒看一次网络、该换档就换，每 2 秒把网络情况告诉手机
         async Task WatchHeartbeatAsync()
         {
+            int tick = 0;
             while (closed == 0)
             {
                 await Task.Delay(1000);
@@ -155,7 +187,81 @@ public static class ScreenStream
                     Close("手机没有响应（App 可能被关掉了）", now: true);
                     return;
                 }
+                if (ffmpeg == null || changing != 0) continue; // 还没开始发 / 正在换分辨率或画质
+                int step = rate.Tick(pc.VideoRtcpSession?.RoundTripTime ?? TimeSpan.Zero);
+                if (step != 0 && Interlocked.Exchange(ref changing, 1) == 0)
+                    _ = Task.Run(async () =>
+                    {
+                        try { await ChangeLevelAsync(step); }
+                        finally { Interlocked.Exchange(ref changing, 0); }
+                    });
+                if (++tick % 2 == 0) SendNetInfo();
             }
+        }
+
+        /// 每 5 秒问一次 Tailscale 走的是哪条路（刚开始常常先走中转，过几秒才打通直连）
+        async Task WatchPathAsync()
+        {
+            var info = await firstPath;
+            while (closed == 0)
+            {
+                if (info.Kind != path.Kind || info.Text != path.Text)
+                {
+                    bool improved = path.IsRelay && !info.IsRelay && info.Kind != "unknown";
+                    path = info;
+                    log($"看屏幕：线路 {info.Text}");
+                    if (improved) rate.PathImproved();
+                    SendNetInfo();
+                }
+                await Task.Delay(5000);
+                if (closed != 0) return;
+                info = await NetPath.LookupAsync(phoneIp);
+            }
+        }
+
+        void SendNetInfo()
+        {
+            var level = rate.Current;
+            Send(new
+            {
+                t = "net",
+                kind = path.Kind,
+                path = path.Text,
+                kbps = level.Kbps,
+                fps = level.Fps,
+                top = rate.Levels[0].Kbps,
+                loss = rate.Loss < 0 ? -1 : (int)Math.Round(rate.Loss * 100),
+                rtt = rate.RttMs,
+            });
+        }
+
+        /// <summary>换一档码率：用新码率重启 FFmpeg（屏幕不动，画面顿一下）</summary>
+        async Task ChangeLevelAsync(int step)
+        {
+            await captureGate.WaitAsync();
+            try
+            {
+                var s = screen;
+                if (closed != 0 || s == null || ffmpeg == null) return;
+                var before = rate.Current;
+                rate.Changed(step);
+                var after = rate.Current;
+                if (after == before) return;
+                levelChanges++;
+                string why = step < 0
+                    ? $"网不好（丢包 {(rate.Loss < 0 ? "?" : $"{rate.Loss * 100:0}%")}，延迟 {rate.RttMs} ms）"
+                    : "网络顺畅";
+                log($"看屏幕：{why}，{(step < 0 ? "降" : "升")}到 {after.Text}");
+                await StopFfmpegAsync();
+                if (closed != 0) return;
+                StartFfmpeg(s);
+                SendNetInfo();
+            }
+            catch (Exception e)
+            {
+                log("看屏幕：换画质失败 " + e.Message);
+            }
+            finally { captureGate.Release(); }
         }
 
         public async Task<string> AnswerAsync(string offerSdp)
@@ -250,6 +356,17 @@ public static class ScreenStream
                 if (input == null) input = new InputInjector(screen, log);
                 else input.SetTarget(screen);
 
+                if (first)
+                {
+                    // 走中转：路上只过得去几 Mbps，先从低码率开始保证画面能动，网络顺再慢慢往上加
+                    var p = await Task.WhenAny(firstPath, Task.Delay(3000)) == firstPath ? firstPath.Result : NetPath.Unknown;
+                    if (p.IsRelay && rate.Current.Kbps > StreamRate.RelayStartKbps)
+                    {
+                        rate.StartAtMost(StreamRate.RelayStartKbps);
+                        log($"看屏幕：走的是{p.Text}，先用 {rate.Current.Text}");
+                    }
+                }
+
                 cursorApplied = target.Cursor;
                 StartFfmpeg(screen);
                 SendScreenInfo();
@@ -315,7 +432,8 @@ public static class ScreenStream
         void StartFfmpeg(VirtualDisplay.Screen s)
         {
             var o = options;
-            int kbps = o.Mbps * 1000;
+            var level = rate.Current; // 自动调画质选的这一档（网络好时就是手机选的画质）
+            int kbps = level.Kbps, fps = level.Fps;
             int cursor = cursorApplied ? 1 : 0;
             // 抓屏：
             //   gfxcapture  Windows 新的抓屏接口，按显示器句柄抓指定的那块屏（用于虚拟屏幕）；
@@ -329,14 +447,14 @@ public static class ScreenStream
             //   g              每 2 秒一个完整画面（关键帧），丢包后最多 2 秒自动恢复
             //   flv            每帧前面写明长度，读完一帧马上发（见 FlvH264Reader）；flush_packets 每帧立刻写出来
             string capture = o.Virtual
-                ? $"gfxcapture=hmonitor={s.HMonitor.ToInt64()}:max_framerate={o.Fps}:capture_cursor={cursor}:width={s.Width}:height={s.Height}:resize_mode=scale"
-                : $"ddagrab=output_idx=0:framerate={o.Fps}:draw_mouse={cursor}";
+                ? $"gfxcapture=hmonitor={s.HMonitor.ToInt64()}:max_framerate={fps}:capture_cursor={cursor}:width={s.Width}:height={s.Height}:resize_mode=scale"
+                : $"ddagrab=output_idx=0:framerate={fps}:draw_mouse={cursor}";
             var args = string.Join(' ',
                 "-hide_banner -loglevel error -nostats",
                 $"-filter_complex \"{capture}\"",
                 "-c:v h264_nvenc -preset p1 -tune ull -zerolatency 1 -profile:v baseline -bf 0",
-                $"-rc cbr -b:v {kbps}k -maxrate {kbps}k -bufsize {kbps / o.Fps * 2}k",
-                $"-g {o.Fps * 2} -forced-idr 1",
+                $"-rc cbr -b:v {kbps}k -maxrate {kbps}k -bufsize {kbps / fps * 2}k",
+                $"-g {fps * 2} -forced-idr 1",
                 "-flush_packets 1 -f flv -flvflags no_duration_filesize -");
 
             var p = new Process
@@ -356,10 +474,10 @@ public static class ScreenStream
             ChildProcessGuard.Add(p);
             p.BeginErrorReadLine();
             ffmpeg = p;
-            log($"看屏幕：开始（{(o.Virtual ? "虚拟屏幕" : "主屏")} {s.Width}×{s.Height}，{o.Fps} 帧/秒，{o.Mbps} Mbps{(cursorApplied ? "" : "，画面不带鼠标")}{(!o.Virtual ? "" : soloApplied ? "，窗口都挪到虚拟屏幕" : "，窗口不挪")}）");
+            log($"看屏幕：开始（{(o.Virtual ? "虚拟屏幕" : "主屏")} {s.Width}×{s.Height}，{level.Text}{(cursorApplied ? "" : "，画面不带鼠标")}{(!o.Virtual ? "" : soloApplied ? "，窗口都挪到虚拟屏幕" : "，窗口不挪")}）");
 
             var stdout = p.StandardOutput.BaseStream;
-            pump = Task.Run(() => PumpFrames(stdout));
+            pump = Task.Run(() => PumpFrames(stdout, fps));
         }
 
         async Task StopFfmpegAsync()
@@ -398,9 +516,9 @@ public static class ScreenStream
             _ = Task.Run(() => RestartCaptureAsync(first: false));
         }
 
-        void PumpFrames(Stream stdout)
+        void PumpFrames(Stream stdout, int fps)
         {
-            uint duration = (uint)(90000 / options.Fps);
+            uint duration = (uint)(90000 / fps);
             var reader = new FlvH264Reader(stdout);
             long frames = 0;
             try
@@ -421,12 +539,30 @@ public static class ScreenStream
             log($"看屏幕：这一段共发送 {frames} 帧");
         }
 
+        /// <summary>这一次看画面的网络情况写进运行记录（下次出门卡了，回来能查是怎么回事）</summary>
+        void LogNetSummary()
+        {
+            try
+            {
+                var m = pc.VideoStream?.RetransmissionMetrics;
+                var parts = new List<string> { $"线路 {path.Text}", $"最后 {rate.Current.Text}" };
+                if (levelChanges > 0) parts.Add($"自动换了 {levelChanges} 次画质");
+                if (m != null && m.RetransmissionsRequested > 0)
+                    parts.Add($"手机说丢了 {m.RetransmissionsRequested} 个包，补发 {m.PacketsRetransmitted} 个" +
+                              (m.PacketsNotKept > 0 ? $"，{m.PacketsNotKept} 个太旧补不了" : ""));
+                if (keyframeRequests > 0) parts.Add($"手机要了 {keyframeRequests} 次完整画面");
+                log("看屏幕：网络 " + string.Join("，", parts));
+            }
+            catch { }
+        }
+
         /// <param name="now">true = 手机确实不看了：窗口马上放回原处、虚拟屏幕马上关；
         /// false = 可能马上重连（比如网络闪断）：过几秒再收拾</param>
         public void Close(string reason, bool now = false)
         {
             if (Interlocked.Exchange(ref closed, 1) != 0) return;
             log($"看屏幕：结束（{reason}）");
+            LogNetSummary();
             var p = ffmpeg;
             ffmpeg = null;
             try { if (p is { HasExited: false }) p.Kill(); } catch { }

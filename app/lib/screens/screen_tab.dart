@@ -8,7 +8,7 @@ import '../ui/reach_icons.dart';
 import 'home_tab.dart';
 
 /// 画质档位（和实时画面里一样）
-const _qualityNames = ['流畅', '标准', '清晰'];
+const _qualityNames = ['省流', '流畅', '标准', '清晰'];
 
 /// 底部"画面"页：上面是电脑画面的小预览（点开进实时画面），
 /// 下面是分辨率、画质、全部设置，和"手指怎么用"（触控板 / 直接点）

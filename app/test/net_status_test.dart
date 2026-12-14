@@ -1,0 +1,39 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:stableconnect/live/net_status.dart';
+
+void main() {
+  NetStatus net({String kind = 'direct', int kbps = 12000, int top = 12000, int loss = 0, int rtt = 40}) =>
+      NetStatus.fromJson({
+        't': 'net',
+        'kind': kind,
+        'path': kind == 'relay' ? '中转（香港）' : '直连（IPv6）',
+        'kbps': kbps,
+        'fps': kbps >= 4000 ? 60 : 30,
+        'top': top,
+        'loss': loss,
+        'rtt': rtt,
+      })!;
+
+  test('顺畅的直连是绿色', () {
+    expect(netHealth(net()), NetHealth.good);
+  });
+
+  test('走中转、自动降了画质、有点丢包都是黄色', () {
+    expect(netHealth(net(kind: 'relay', kbps: 1500)), NetHealth.fair);
+    expect(netHealth(net(kbps: 4000)), NetHealth.fair);
+    expect(netHealth(net(loss: 5)), NetHealth.fair);
+  });
+
+  test('丢包很多或者画面一直没来是红色', () {
+    expect(netHealth(net(loss: 15)), NetHealth.bad);
+    expect(netHealth(net(), noPicture: true), NetHealth.bad);
+    expect(netHealth(null), NetHealth.unknown);
+  });
+
+  test('一行字说清楚线路、画质、收到的帧数、丢包和延迟', () {
+    final n = net(kind: 'relay', kbps: 1500, loss: 3, rtt: 180);
+    expect(netSummary(n, receivedFps: 28.6), '中转（香港） · 自动降到 1.5 Mbps · 收到 29/30 帧 · 丢包 3% · 延迟 180 ms');
+    expect(netSummary(n, compact: true), '中转 · 已降画质 · 丢包 3%');
+    expect(netSummary(net(loss: -1, rtt: 0)), '直连（IPv6） · 12 Mbps');
+  });
+}
