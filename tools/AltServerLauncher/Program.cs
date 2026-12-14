@@ -1,4 +1,4 @@
-// AltServer 启动器
+﻿// AltServer 启动器
 //
 // 电脑上的旧版 Bonjour 服务（3.0.0.10）一启动就崩溃，AltServer 因此没法在 Wi-Fi 上被 iPhone 发现。
 // iTunes 里自带一份新版 Bonjour（mDNSResponderDLL.dll 3.1.0.2），它不是系统服务，而是由程序自己加载：
@@ -15,6 +15,8 @@
 //   AltServer\StableConnect\AltServerLauncher.exe（本程序）
 //   AltServer\StableConnect\mDNSResponderDLL.dll（从 iTunes 安装包取出，苹果签名）
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
@@ -82,13 +84,152 @@ static class Program
 
         RestartAppleMobileDeviceService();
 
-        // AltServer 退出（比如从托盘菜单点了退出）时本程序也退出，Bonjour 随之停止
-        using var child = Process.Start(new ProcessStartInfo(altServer) { UseShellExecute = false, WorkingDirectory = altServerDir })!;
-        Log($"已启动 AltServer（{child.Id}）");
-        _ = Task.Run(() => CloseExtraAltServers(child.Id));
-        child.WaitForExit();
-        Log($"AltServer 已退出（{child.ExitCode}）");
-        return 0;
+        // AltServer 退出（比如从托盘菜单点了退出）时本程序也退出，Bonjour 随之停止；
+        // 只有"看门狗"为了重新找手机而关掉它时，才再开一份
+        bool closeWatcherStarted = false;
+        while (true)
+        {
+            using var child = Process.Start(new ProcessStartInfo(altServer) { UseShellExecute = false, WorkingDirectory = altServerDir })!;
+            Interlocked.Exchange(ref childId, child.Id);
+            Log($"已启动 AltServer（{child.Id}）");
+            if (!closeWatcherStarted) { closeWatcherStarted = true; _ = Task.Run(() => CloseExtraAltServers()); _ = Task.Run(WatchPhone); }
+            child.WaitForExit();
+            if (Interlocked.Exchange(ref healing, 0) == 1) { Log("AltServer 已关掉，重新打开"); continue; }
+            Log($"AltServer 已退出（{child.ExitCode}）");
+            return 0;
+        }
+    }
+
+    static int childId, healing;
+
+    /// <summary>
+    /// 看门狗：苹果设备服务（Apple Mobile Device Service）用一阵子会把 Wi-Fi 上的 iPhone 弄丢——
+    /// 手机明明在 Wi-Fi 上报着名（_apple-mobdev2），它的设备列表却是空的，AltStore 就续签 / 更新不了。
+    /// 以前要手动重启它。现在每 30 秒看一次：连着 1 分钟"手机在报名、列表却是空的"，
+    /// 就重启设备服务和 AltServer（10 分钟最多一次）。
+    /// </summary>
+    static async Task WatchPhone()
+    {
+        await Task.Delay(TimeSpan.FromMinutes(1)); // 刚启动时设备服务要一会儿才找到手机
+        int misses = 0;
+        var lastHeal = DateTime.MinValue;
+        var gap = TimeSpan.FromMinutes(10); // 重启了也没用（比如手机开了"私有 Wi-Fi 地址"）就越隔越久，最多 4 小时
+        while (true)
+        {
+            try
+            {
+                int devices = UsbmuxDeviceCount();
+                bool advertised = devices == 0 && PhoneAdvertised();
+                misses = advertised ? misses + 1 : 0;
+                if (misses >= 3 && DateTime.Now - lastHeal > gap)
+                {
+                    misses = 0;
+                    lastHeal = DateTime.Now;
+                    Log("手机在 Wi-Fi 上，苹果设备服务却看不到它：重启设备服务和 AltServer");
+                    RestartAppleMobileDeviceService();
+                    Interlocked.Exchange(ref healing, 1);
+                    try { using var p = Process.GetProcessById(childId); p.Kill(); } catch { Interlocked.Exchange(ref healing, 0); }
+                    await Task.Delay(TimeSpan.FromSeconds(60));
+                    int after = UsbmuxDeviceCount();
+                    Log("重启后设备服务看到 " + after + " 台设备");
+                    gap = after > 0 ? TimeSpan.FromMinutes(10) : TimeSpan.FromTicks(Math.Min(gap.Ticks * 2, TimeSpan.FromHours(4).Ticks));
+                    if (after <= 0) Log($"重启也没找到手机（看看手机 Wi-Fi 里的\"私有 Wi-Fi 地址\"是不是又开了），{gap.TotalMinutes:0} 分钟后再试");
+                }
+            }
+            catch (Exception e) { Log("看门狗出错：" + e.Message); }
+            await Task.Delay(TimeSpan.FromSeconds(30));
+        }
+    }
+
+    /// <summary>问苹果设备服务（127.0.0.1:27015）现在看得到几台设备；连不上返回 -1</summary>
+    static int UsbmuxDeviceCount()
+    {
+        try
+        {
+            using var c = new TcpClient();
+            c.ReceiveTimeout = 5000; c.SendTimeout = 5000;
+            c.Connect(IPAddress.Loopback, 27015);
+            var s = c.GetStream();
+            var body = System.Text.Encoding.UTF8.GetBytes(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n" +
+                "<plist version=\"1.0\"><dict><key>MessageType</key><string>ListDevices</string>" +
+                "<key>ClientVersionString</key><string>sc</string><key>ProgName</key><string>sc</string></dict></plist>\n");
+            var head = new byte[16];
+            BitConverter.GetBytes(16 + body.Length).CopyTo(head, 0);
+            BitConverter.GetBytes(1).CopyTo(head, 4);  // 版本
+            BitConverter.GetBytes(8).CopyTo(head, 8);  // plist 消息
+            BitConverter.GetBytes(1).CopyTo(head, 12); // 编号
+            s.Write(head); s.Write(body);
+            ReadExactly(s, head);
+            var reply = new byte[BitConverter.ToInt32(head, 0) - 16];
+            ReadExactly(s, reply);
+            var text = System.Text.Encoding.UTF8.GetString(reply);
+            int n = 0, i = 0;
+            while ((i = text.IndexOf("<key>DeviceID</key>", i, StringComparison.Ordinal)) >= 0) { n++; i++; }
+            return n;
+        }
+        catch { return -1; }
+    }
+
+    static void ReadExactly(Stream s, byte[] buf)
+    {
+        int got = 0;
+        while (got < buf.Length) { int r = s.Read(buf, got, buf.Length - got); if (r <= 0) throw new IOException("断开"); got += r; }
+    }
+
+    /// <summary>
+    /// 局域网里有没有 iPhone 在报"可以无线同步"（_apple-mobdev2._tcp）。
+    /// 从每个局域网地址发一次 mDNS 查询（从临时端口发，对方直接回给我们，不占 5353）。
+    /// </summary>
+    static bool PhoneAdvertised()
+    {
+        var query = new byte[] { 0x12, 0x34, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0 }
+            .Concat(EncodeName("_apple-mobdev2._tcp.local")).Concat(new byte[] { 0, 12, 0, 1 }).ToArray();
+        foreach (var addr in LanAddresses())
+        {
+            try
+            {
+                using var u = new UdpClient(new IPEndPoint(addr, 0));
+                u.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, addr.GetAddressBytes());
+                u.Client.ReceiveTimeout = 700;
+                var group = new IPEndPoint(IPAddress.Parse("224.0.0.251"), 5353);
+                u.Send(query, query.Length, group);
+                var end = DateTime.Now.AddSeconds(2);
+                while (DateTime.Now < end)
+                {
+                    try
+                    {
+                        var from = new IPEndPoint(IPAddress.Any, 0);
+                        var data = u.Receive(ref from);
+                        if (data.Length > 12 && System.Text.Encoding.ASCII.GetString(data).Contains("apple-mobdev2") && !from.Address.Equals(addr))
+                            return true;
+                    }
+                    catch (SocketException) { }
+                }
+            }
+            catch { }
+        }
+        return false;
+    }
+
+    static byte[] EncodeName(string name) =>
+        name.Split('.').SelectMany(p => new[] { (byte)p.Length }.Concat(System.Text.Encoding.ASCII.GetBytes(p))).Append((byte)0).ToArray();
+
+    /// <summary>本机的局域网 IPv4 地址（不含 Tailscale 100.64/10、Clash 198.18/15、自动分配的 169.254）</summary>
+    static IEnumerable<IPAddress> LanAddresses()
+    {
+        foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+            foreach (var ua in ni.GetIPProperties().UnicastAddresses)
+            {
+                var a = ua.Address;
+                if (a.AddressFamily != AddressFamily.InterNetwork) continue;
+                var b = a.GetAddressBytes();
+                bool lan = b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] < 32) || (b[0] == 192 && b[1] == 168);
+                if (lan) yield return a;
+            }
+        }
     }
 
     static void RestartAppleMobileDeviceService()
@@ -116,7 +257,7 @@ static class Program
     /// 登录后 Windows 还会按"开机启动"列表再开一份 AltServer（那一份没有新版 Bonjour，
     /// 两份同时开着托盘里就有两个图标，手机也可能连到不好用的那一份）。
     /// 登录后 5 分钟里每 2 秒看一次：多出来的 AltServer 关掉，开机启动列表里的 AltServer 删掉。
-    static async Task CloseExtraAltServers(int mine)
+    static async Task CloseExtraAltServers()
     {
         var until = DateTime.Now.AddMinutes(5);
         while (DateTime.Now < until)
@@ -133,7 +274,7 @@ static class Program
             catch (Exception e) { Log("删开机启动项失败：" + e.Message); }
             foreach (var p in Process.GetProcessesByName("AltServer"))
             {
-                if (p.Id == mine) continue;
+                if (p.Id == Volatile.Read(ref childId)) continue;
                 try { p.Kill(); p.WaitForExit(5000); Log($"关闭了多出来的 AltServer（{p.Id}）"); }
                 catch (Exception e) { Log("关闭多出来的 AltServer 失败：" + e.Message); }
             }

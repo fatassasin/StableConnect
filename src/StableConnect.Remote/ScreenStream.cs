@@ -483,7 +483,11 @@ public static class ScreenStream
                     }
                     screen = ready ?? await VirtualDisplay.EnsureAsync(target.W, target.H, log,
                         progress: msg => Send(new { t = "status", msg }));
+                    // 开屏要好几秒，手机可能已经退出了：这时不能再挪窗口（退出时已经放回过一次，
+                    // 再挪过去就没人放回了），刚才"马上关屏"也被开屏取消了，要重新关
+                    if (closed != 0) { UndoAfterClose(); return; }
                     ApplyWindows(screen, target.Solo);
+                    if (closed != 0) { UndoAfterClose(); return; }
                     SetVirtualScale(screen, target.Scale);
                 }
                 else
@@ -534,6 +538,15 @@ public static class ScreenStream
             // scales：这块屏能选的缩放档位（Windows 按屏幕大小限制，比如手机形状的虚拟屏幕最多 175%）
             var info = DisplayScale.Get(s.DeviceName);
             Send(new { t = "screen", w = s.Width, h = s.Height, @virtual = options.Virtual, scale = info?.Current ?? 0, scales = info?.Allowed ?? [] });
+        }
+
+        /// <summary>开屏途中手机就退出了：窗口放回去、虚拟屏幕关掉（已经有新的一次在看就不关）</summary>
+        void UndoAfterClose()
+        {
+            log("看屏幕：屏幕准备好时手机已经退出了，放回窗口、关掉虚拟屏幕");
+            lock (Gate) { if (current != null) return; }
+            if (WindowMover.Active) WindowMover.RestoreNow(log);
+            VirtualDisplay.ScheduleOff(TimeSpan.Zero, log);
         }
 
         /// <summary>把电脑上的窗口挪到虚拟屏幕 / 放回原处（显示器都不动）</summary>
