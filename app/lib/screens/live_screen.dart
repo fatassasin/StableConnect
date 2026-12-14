@@ -498,13 +498,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     });
     _prefs.save(api: widget.api);
     _sendDisplay(); // 模拟指针时电脑画面里不画鼠标，换模式要告诉电脑
-    _showMessage(
-      _prefs.inputMode == InputMode.touch
-          ? '直接触控：点哪里就是哪里'
-          : _prefs.localPointer
-          ? '鼠标（模拟指针）：手机当触控板用'
-          : '鼠标：手机当触控板用',
-    );
+    // 不弹提示（会在底部挡一条），工具栏上的按钮图标已经变了
   }
 
   void _resetZoom() {
@@ -631,28 +625,6 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                         style: const TextStyle(color: Colors.white70),
                       ),
                     ],
-                  ),
-                ),
-              ),
-            ),
-          if (_snapshot != null)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: SafeArea(
-                child: IgnorePointer(
-                  child: Center(
-                    child: Container(
-                      key: const ValueKey('snapshot-label'),
-                      margin: const EdgeInsets.all(12),
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(10)),
-                      child: const Text(
-                        '网太差，视频卡住了：先每秒传一张截图，视频恢复后自动切回',
-                        style: TextStyle(color: Colors.white70, fontSize: 12),
-                      ),
-                    ),
                   ),
                 ),
               ),
