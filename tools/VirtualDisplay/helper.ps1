@@ -4,11 +4,14 @@ $conf = 'C:\VirtualDisplayDriver'
 $req = (Get-Content (Join-Path $conf 'request.txt') -Raw -EA 0)
 if ($req) { $req = $req.Trim().ToLowerInvariant() }
 $out = Join-Path $conf 'result.txt'
+# 记下每一步花了多久（有一次关屏要 38 秒，真正关驱动只要 0.7 秒，看看慢在哪）
+$p0 = try { (Get-Process -Id $PID).StartTime } catch { Get-Date }
+$startMs = [int]((Get-Date) - $p0).TotalMilliseconds
 try {
   $dev = Get-PnpDevice -Class Display -EA Stop | ? { $_.HardwareID -contains 'Root\MttVDD' } | select -First 1
   if (!$dev) { throw '没装虚拟屏幕驱动' }
   $id = $dev.InstanceId
-  $log = @()
+  $log = @("启动 $startMs ms，找设备到 $([int]((Get-Date) - $p0).TotalMilliseconds) ms")
   $t0 = Get-Date
   function Pnp([string]$verb) {
     $text = (pnputil $verb "$id" 2>&1 | Out-String).Trim() -replace '\s+', ' '

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using SIPSorcery.Net;
 
 namespace StableConnect.Remote;
@@ -33,6 +34,8 @@ public sealed class TwccEstimator
 
     /// <summary>收到过几次手机的到达时间报告（运行记录里看，确认手机真的在报）</summary>
     public long Reports;
+    /// <summary>经过钩子的控制消息组数、其中读不懂的到达时间报告份数（查问题用）</summary>
+    public long Tapped, Bad;
 
     public TwccEstimator(int extId) => ExtId = extId;
 
@@ -78,23 +81,142 @@ public sealed class TwccEstimator
         return -1;
     }
 
-    /// <summary>手机发来的到达时间报告（RTCP 线程调用）</summary>
-    public void OnFeedback(RTCPTWCCFeedback f)
+    /// <summary>
+    /// 装到视频流上：手机发来的控制消息解密后，先由这里读出"逐包到达时间"报告。
+    ///
+    /// 为什么不用视频库自己读的：视频库（SIPSorcery）读这份报告有错（把"大间隔/负间隔"认成"小间隔"，
+    /// 两种格式的块也弄反了），包一乱序或隔得久（Wi-Fi 上常见）后面的时间就全错位，
+    /// 电脑会以为"路上排队 24 秒"把画质一路降到最低；有的报告还会让它直接出错。
+    /// 所以这里自己按标准读，读完把报告里的包数改成 0，视频库看到的是一份空报告，不会再读错。
+    /// 要在连接建好（加密协商完）之后调用；装不上返回 false。
+    /// </summary>
+    public bool Attach(params MediaStream?[] streams)
+    {
+        // 手机的控制消息用哪条流的解密器，要看消息里的编号对不对得上；对不上就用"主流"
+        // （视频库默认把一条空的音频流当主流），所以视频流和主流都要装
+        bool any = false;
+        var done = new HashSet<SecureContext>(ReferenceEqualityComparer.Instance);
+        foreach (var stream in streams)
+        {
+            try
+            {
+                if (stream == null) continue;
+                var field = typeof(MediaStream).GetField("SecureContext", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                if (field?.GetValue(stream) is not SecureContext ctx || !done.Add(ctx)) continue;
+                var prop = typeof(SecureContext).GetProperty("UnprotectRtcpPacket", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                if (prop?.GetValue(ctx) is not ProtectRtpPacket unprotect || prop.SetMethod == null) continue;
+                ProtectRtpPacket tapped = (byte[] buf, int len, out int outLen) =>
+                {
+                    int r = unprotect(buf, len, out outLen);
+                    if (r == 0)
+                    {
+                        try { TakeFeedback(buf, outLen > 0 ? outLen : len); }
+                        catch { /* 读不懂的报告不管 */ }
+                    }
+                    return r;
+                };
+                prop.SetMethod.Invoke(ctx, [tapped]);
+                any = true;
+            }
+            catch { }
+        }
+        return any;
+    }
+
+    /// <summary>一组控制消息里找出到达时间报告（类型 205、格式 15），读完把包数改成 0</summary>
+    public void TakeFeedback(byte[] buf, int len)
+    {
+        Interlocked.Increment(ref Tapped);
+        int off = 0;
+        while (off + 4 <= len)
+        {
+            if ((buf[off] >> 6) != 2) return; // 不是 RTCP
+            int size = (((buf[off + 2] << 8) | buf[off + 3]) + 1) * 4;
+            if (size > len - off) return;
+            if (buf[off + 1] == 205 && (buf[off] & 0x1F) == 15 && size >= 20)
+            {
+                OnFeedback(buf, off, size);
+                buf[off + 14] = 0;
+                buf[off + 15] = 0;
+            }
+            off += size;
+        }
+    }
+
+    /// <summary>
+    /// 读一份到达时间报告（transport-cc，draft-holmer-rmcat-transport-wide-cc-extensions-01 第 3.1 节）。
+    /// 格式：+12 第一个包的编号，+14 包数，+16 参考时间（3 字节，单位 64 毫秒），+19 报告序号，
+    /// +20 起是状态块（每块 2 字节），后面是每个收到的包的间隔（1 字节 0–63.75 毫秒，或 2 字节有正负，单位 0.25 毫秒）
+    /// </summary>
+    public void OnFeedback(byte[] p, int off, int size)
+    {
+        int end = off + size;
+        int baseSeq = (p[off + 12] << 8) | p[off + 13];
+        int count = (p[off + 14] << 8) | p[off + 15];
+        long refTime = (p[off + 16] << 16) | (p[off + 17] << 8) | p[off + 18];
+        if (count == 0) return;
+
+        // 状态：0 没收到，1 小间隔，2 大间隔（或负的），3 不该出现
+        var status = new byte[count];
+        int n = 0, i = off + 20;
+        while (n < count)
+        {
+            if (i + 2 > end) { Interlocked.Increment(ref Bad); return; }
+            int chunk = (p[i] << 8) | p[i + 1];
+            i += 2;
+            if ((chunk & 0x8000) == 0)
+            {
+                // 连续一段相同状态：2 位状态 + 13 位长度
+                byte s = (byte)((chunk >> 13) & 3);
+                int run = chunk & 0x1FFF;
+                for (int k = 0; k < run && n < count; k++) status[n++] = s;
+            }
+            else if ((chunk & 0x4000) == 0)
+            {
+                // 14 个 1 位的状态（1 = 收到，小间隔）
+                for (int k = 13; k >= 0 && n < count; k--) status[n++] = (byte)((chunk >> k) & 1);
+            }
+            else
+            {
+                // 7 个 2 位的状态
+                for (int k = 12; k >= 0 && n < count; k -= 2) status[n++] = (byte)((chunk >> k) & 3);
+            }
+        }
+
+        var got = new List<(int seq, double arrival)>(count);
+        double arrival = refTime * 64.0;
+        for (int k = 0; k < count; k++)
+        {
+            switch (status[k])
+            {
+                case 0: continue;
+                case 1:
+                    if (i + 1 > end) { Interlocked.Increment(ref Bad); return; }
+                    arrival += p[i] * 0.25;
+                    i += 1;
+                    break;
+                case 2:
+                    if (i + 2 > end) { Interlocked.Increment(ref Bad); return; }
+                    arrival += (short)((p[i] << 8) | p[i + 1]) * 0.25;
+                    i += 2;
+                    break;
+                default: Interlocked.Increment(ref Bad); return; // 报告坏了，整份不用
+            }
+            got.Add(((baseSeq + k) & 0xFFFF, arrival));
+        }
+        OnArrivals(got);
+    }
+
+    /// <summary>把读出来的"哪个包、手机几点收到（毫秒）"记下来</summary>
+    void OnArrivals(List<(int seq, double arrival)> got)
     {
         double now = clock.Elapsed.TotalMilliseconds;
-        double arrival = f.ReferenceTime * 64.0; // 参考时间以 64 毫秒为单位
         lock (gate)
         {
             lastFeedbackMs = now;
             Reports++;
-            foreach (var s in f.PacketStatuses)
+            foreach (var (seq, arrival) in got)
             {
-                if (s.Delta is not { } delta) continue; // 没收到
-                // 视频库把"小间隔"（1 字节，标准里是 0–63.75 毫秒的无符号数）当成了有正负号的数，
-                // 超过 32 毫秒的会变成负数，这里改回来（实测：和浏览器里的 WebRTC 对过）
-                if (s.Status == TWCCPacketStatusType.ReceivedSmallDelta && delta < 0) delta += 256 * f.DeltaScale;
-                arrival += delta / 1000.0;              // 微秒 → 毫秒
-                int seq = s.SequenceNumber;
                 double sent = sentAt[seq];
                 if (sent <= 0 || now - sent > 10000) continue; // 不认识或者太旧
                 sentAt[seq] = 0;

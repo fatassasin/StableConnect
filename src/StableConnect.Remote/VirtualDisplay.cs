@@ -97,6 +97,7 @@ public static class VirtualDisplay
                 if (cts.IsCancellationRequested || Find() == null) return;
                 DisplayTopology.RestoreNow(log); // 先把其他显示器开回来，免得一块屏都不剩
                 log("虚拟屏幕：没人看了，关闭");
+                Detach(log); // 先马上从桌面上拿掉（瞬间），驱动再慢慢关
                 await RunHelperAsync("off");
             }
             catch (Exception e) { log("虚拟屏幕：关闭失败 " + e.Message); }
@@ -113,9 +114,40 @@ public static class VirtualDisplay
             if (!IsInstalled || Find() == null) return;
             DisplayTopology.RestoreNow(log);
             log("虚拟屏幕：遥控器要退出了，关闭");
+            Detach(log);
             RunHelperAsync("off").Wait(TimeSpan.FromSeconds(5));
         }
         catch (Exception e) { log("虚拟屏幕：关闭失败 " + e.Message); }
+    }
+
+    /// <summary>
+    /// 把虚拟屏幕从桌面上拿掉（相当于设置里"断开此显示器"），普通权限、一瞬间完成。
+    /// 为什么要先做这一步：真正关驱动要靠管理员小帮手，它偶尔要半分钟才跑完（实测有一次 38 秒），
+    /// 这段时间电脑上会一直多出一块屏、窗口和鼠标都可能跑过去。拿掉之后再关驱动，慢一点也看不出来。
+    /// 只有还有别的显示器开着、虚拟屏幕又不是主屏时才拿（不能让电脑一块屏都不剩）。
+    /// </summary>
+    static void Detach(Action<string> log)
+    {
+        try
+        {
+            string? virt = null;
+            bool virtPrimary = false, otherAttached = false;
+            for (int i = 0; i < 128; i++)
+            {
+                var dd = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
+                if (!EnumDisplayDevicesW(null, i, ref dd, 0)) break;
+                if ((dd.StateFlags & 1) == 0) continue; // 没接到桌面
+                if (dd.DeviceString == AdapterName) { virt = dd.DeviceName; virtPrimary = (dd.StateFlags & 4) != 0; }
+                else if ((dd.StateFlags & 8) == 0) otherAttached = true; // 8 = 镜像用的假设备，不算
+            }
+            if (virt == null || virtPrimary || !otherAttached) return;
+            var dm = NewDevMode();
+            dm.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT; // 宽高都是 0 = 从桌面拿掉
+            int r = ChangeDisplaySettingsExW(virt, ref dm, IntPtr.Zero, CDS_UPDATEREGISTRY | CDS_NORESET, IntPtr.Zero);
+            if (r == 0) r = ChangeDisplaySettingsExW(null, IntPtr.Zero, IntPtr.Zero, 0, IntPtr.Zero);
+            log(r == 0 ? "虚拟屏幕：已从桌面拿掉" : $"虚拟屏幕：从桌面拿掉失败（{r}），等驱动关掉");
+        }
+        catch (Exception e) { log("虚拟屏幕：从桌面拿掉失败 " + e.Message); }
     }
 
     static void CancelOff() => Interlocked.Exchange(ref offTimer, null)?.Cancel();
@@ -210,7 +242,9 @@ public static class VirtualDisplay
                 throw new InvalidOperationException("找不到计划任务“" + TaskName + "”，请重新运行 tools\\VirtualDisplay\\install.ps1");
         }
 
-        var deadline = DateTime.UtcNow.AddSeconds(30);
+        // 不多等：等的时候别人要开屏得排队（关屏时屏幕已经先从桌面拿掉了，小帮手慢一点也看不出来）
+        const int wait = 30;
+        var deadline = DateTime.UtcNow.AddSeconds(wait);
         while (DateTime.UtcNow < deadline)
         {
             await Task.Delay(200);
@@ -221,7 +255,7 @@ public static class VirtualDisplay
             if (text.StartsWith("ok")) return;
             throw new InvalidOperationException("虚拟屏幕：" + text);
         }
-        throw new TimeoutException("虚拟屏幕：管理员小帮手 30 秒没回应");
+        throw new TimeoutException($"虚拟屏幕：管理员小帮手 {wait} 秒没回应");
     }
 
     // ── 找到虚拟屏幕、切换分辨率 ──────────────────────────────────────────

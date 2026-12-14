@@ -225,6 +225,8 @@ public static class ScreenStream
                     {
                         paced = pacer.Attach(pc.VideoStream);
                         if (!paced) log("看屏幕：没法让视频包匀速发（视频库变了？），照旧一次发出去");
+                        if (twcc != null && !twcc.Attach(pc.VideoStream, pc.PrimaryStream))
+                            log("看屏幕：读不了手机的逐包到达时间（视频库变了？），只按丢包和延迟调画质");
                         if (fec != null)
                         {
                             fecSender = paced ? FlexFecEncoder.RawSender.Create(pc.VideoStream) : null;
@@ -241,7 +243,6 @@ public static class ScreenStream
             pc.OnReceiveReport += (_, media, report) =>
             {
                 if (media != SDPMediaTypesEnum.video) return;
-                if (report.TWCCFeedback is { } tf) twcc?.OnFeedback(tf);
                 var samples = report.ReceiverReport?.ReceptionReports ?? report.SenderReport?.ReceptionReports;
                 if (samples is { Count: > 0 })
                 {
@@ -709,7 +710,7 @@ public static class ScreenStream
                               (m.PacketsNotKept > 0 ? $"，{m.PacketsNotKept} 个太旧补不了" : ""));
                 if (keyframeRequests > 0) parts.Add($"手机要了 {keyframeRequests} 次完整画面");
                 if (paced) parts.Add($"匀速发出 {pacer.Packets} 个包（{pacer.Waited} 个排过队）");
-                parts.Add(twcc == null ? "手机不支持逐包到达时间" : $"手机报回逐包到达时间 {twcc.Reports} 次");
+                parts.Add(twcc == null ? "手机不支持逐包到达时间" : $"手机报回逐包到达时间 {twcc.Reports} 次" + (twcc.Bad > 0 ? $"（{twcc.Bad} 份读不懂）" : "") + (twcc.Reports == 0 ? $"（收到控制消息 {twcc.Tapped} 组）" : ""));
                 if (fecAuto != null && fec != null && fec.FecBytes == 0)
                     parts.Add($"纠错包自动档一直没用上（没怎么丢包），调了 {fecAuto.Changes} 次");
                 if (fec != null && fec.FecBytes > 0 && fec.SeenBytes > 0)
