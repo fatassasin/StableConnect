@@ -78,5 +78,10 @@ void main() {
     expect(netSummary(on), '直连（IPv6） · 4 Mbps · 丢包 2% · 纠错 +15%');
     expect(netSummary(on, compact: true), '直连 · 丢包 2%');
     expect(netSummary(NetStatus.fromJson(m)!), '直连（IPv6） · 4 Mbps · 丢包 2%');
+    expect(
+      netSummary(NetStatus.fromJson({...m, 'fec': 30, 'fecAuto': true})!),
+      '直连（IPv6） · 4 Mbps · 丢包 2% · 纠错 自动 +30%',
+    );
+    expect(netSummary(NetStatus.fromJson({...m, 'fec': 0, 'fecAuto': true})!), '直连（IPv6） · 4 Mbps · 丢包 2% · 纠错 自动 待命');
   });
 }

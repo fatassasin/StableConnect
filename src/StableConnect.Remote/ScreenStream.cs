@@ -38,7 +38,7 @@ public static class ScreenStream
     /// </summary>
     /// Remember = 按线路记住画质（从这条线路上次稳定的那一档开始）。
     /// FastRecover = 每秒一个完整画面（默认 2 秒）：丢包把画面弄坏后恢复得更快，同样码率下画面稍糊一点。
-    /// Fec = 纠错包多发百分之几的流量（0 = 不发；手机不支持 FlexFEC 时也不发）。
+    /// Fec = 纠错包多发百分之几的流量（0 = 不发；-1 = 自动，按丢包、延迟、线路、码率随时调；手机不支持 FlexFEC 时也不发）。
     /// Codec = "h264" 或 "h265"（手机不支持 H.265 时自动用 H.264）。
     public sealed record Options(int Fps, int Mbps, bool Virtual, int Width, int Height, int Scale, bool Solo, bool Cursor = true,
         bool Remember = true, string Codec = "h264", bool FastRecover = false, int Fec = 0);
@@ -158,6 +158,7 @@ public static class ScreenStream
         readonly TwccEstimator? twcc; // 逐包到达时间（手机不支持时是 null）
         FlexFecEncoder? fec;            // 纠错包（没选或手机不支持时是 null）
         FlexFecEncoder.RawSender? fecSender;
+        readonly FecAuto? fecAuto;      // 纠错包"自动"档
         long framesSent, netInfoFrames, netInfoAt = Environment.TickCount64; // 实际发出的帧数（算每秒几帧报给手机）
         readonly Task<VirtualDisplay.Screen>? prepared; // 一收到请求就开始准备的虚拟屏幕（和建连接同时做）
 
@@ -205,6 +206,7 @@ public static class ScreenStream
                 pacer.Sent = twcc.OnSent;
             }
             pc.addTrack(track);
+            if (options.Fec < 0) fecAuto = new FecAuto(start: 15); // 自动档先发 15%，几秒后按网络情况调
 
             pc.ondatachannel += dc =>
             {
@@ -248,8 +250,12 @@ public static class ScreenStream
                     rate.OnReport(s.PacketsLost, s.ExtendedHighestSequenceNumber);
                 }
                 foreach (var fb in report.FeedbackMessages ?? [])
+                {
+                    if (fb.Header.PacketType == RTCPReportTypesEnum.RTPFB && fb.Header.FeedbackMessageType == RTCPFeedbackTypesEnum.NACK)
+                        fecAuto?.OnNack(fb.LostSequenceNumbers);
                     if (fb.Header.PayloadFeedbackMessageType is PSFBFeedbackTypesEnum.PLI or PSFBFeedbackTypesEnum.FIR)
                         Interlocked.Increment(ref keyframeRequests);
+                }
             };
 
             _ = WatchHeartbeatAsync();
@@ -271,6 +277,13 @@ public static class ScreenStream
                 }
                 if (ffmpeg == null || changing != 0) continue; // 还没开始发 / 正在换分辨率或画质
                 int step = rate.Tick(pc.VideoRtcpSession?.RoundTripTime ?? TimeSpan.Zero, twcc?.Read() ?? default);
+                if (fecAuto != null && fec != null && fecSender != null && pc.VideoStream is { } vs
+                    && fecAuto.Tick(fec.SeenMedia, rate.RttMs, path.IsRelay, rate.Current.Kbps))
+                {
+                    fec.Overhead = fecAuto.Percent / 100.0;
+                    log($"看屏幕：纠错包自动调到 {(fecAuto.Percent == 0 ? "不发" : $"+{fecAuto.Percent}%")}（{fecAuto.Why}）");
+                    SendNetInfo();
+                }
                 if (step != 0 && Interlocked.Exchange(ref changing, 1) == 0)
                     _ = Task.Run(async () =>
                     {
@@ -323,6 +336,7 @@ public static class ScreenStream
                 queue = rate.Twcc.Valid ? rate.Twcc.QueueMs : -1, // 画面在路上排队多久（毫秒），-1 = 不知道
                 sent = sentFps,
                 fec = fec != null && fecSender != null ? (int)Math.Round(fec.Overhead * 100) : 0, // 纠错包多发百分之几
+                fecAuto = fecAuto != null && fec != null && fecSender != null, // 纠错包是"自动"档
             });
         }
 
@@ -380,12 +394,12 @@ public static class ScreenStream
             var answer = pc.createAnswer(null);
             await pc.setLocalDescription(answer);
             var sdp = pc.localDescription.sdp.ToString();
-            if (options.Fec > 0)
+            if (options.Fec != 0)
             {
                 int pt = FlexFecEncoder.FindPayloadType(offerSdp);
                 if (pt > 0 && pc.VideoStream?.LocalTrack is { } local)
                 {
-                    fec = new FlexFecEncoder(pt, local.Ssrc, options.Fec / 100.0);
+                    fec = new FlexFecEncoder(pt, local.Ssrc, (fecAuto?.Percent ?? options.Fec) / 100.0);
                     pacer.BeforeProtect = fec.AddMedia;
                     sdp = fec.AddToAnswer(sdp);
                 }
@@ -696,8 +710,11 @@ public static class ScreenStream
                 if (keyframeRequests > 0) parts.Add($"手机要了 {keyframeRequests} 次完整画面");
                 if (paced) parts.Add($"匀速发出 {pacer.Packets} 个包（{pacer.Waited} 个排过队）");
                 parts.Add(twcc == null ? "手机不支持逐包到达时间" : $"手机报回逐包到达时间 {twcc.Reports} 次");
-                if (fec != null && fec.MediaBytes > 0)
-                    parts.Add($"纠错包 {fec.FecPackets} 个（多用 {fec.FecBytes * 100.0 / fec.MediaBytes:0}% 流量）");
+                if (fecAuto != null && fec != null && fec.FecBytes == 0)
+                    parts.Add($"纠错包自动档一直没用上（没怎么丢包），调了 {fecAuto.Changes} 次");
+                if (fec != null && fec.FecBytes > 0 && fec.SeenBytes > 0)
+                    parts.Add($"纠错包 {fec.FecPackets} 个（多用 {fec.FecBytes * 100.0 / fec.SeenBytes:0}% 流量"
+                              + (fecAuto != null ? $"，自动档调了 {fecAuto.Changes} 次，最后 {fecAuto.Percent}%" : "") + "）");
                 if (rate.StableKbps > 0 && path != NetPath.Unknown)
                 {
                     RateMemory.Set(path.Text, rate.StableKbps);

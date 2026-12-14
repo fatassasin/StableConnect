@@ -245,7 +245,8 @@ void main() {
     expect(LivePrefs.fromJson(LivePrefs.fromJson({'kf': true}).toJson()).fastRecover, isTrue);
   });
 
-  test('纠错包默认关，只认 0/15/30，存了能读回来', () {
+  test('纠错包默认关，只认 自动/0/15/30，存了能读回来', () {
+    expect(LivePrefs.fromJson(LivePrefs.fromJson({'fec': -1}).toJson()).fec, LivePrefs.fecAuto);
     expect(LivePrefs.fromJson({}).fec, 0);
     expect(LivePrefs.fromJson(LivePrefs.fromJson({'fec': 30}).toJson()).fec, 30);
     expect(LivePrefs.fromJson({'fec': 99}).fec, 0);

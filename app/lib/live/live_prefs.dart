@@ -152,9 +152,11 @@ class LivePrefs {
   /// 流量不变，但同样流量下画面稍糊一点，所以默认关
   bool fastRecover;
 
-  /// 纠错包：电脑多发百分之几的流量当"备用零件"，丢了包手机自己拼回来，不用等电脑重发。0 = 关
+  /// 纠错包：电脑多发百分之几的流量当"备用零件"，丢了包手机自己拼回来，不用等电脑重发。
+  /// 0 = 关，-1 = 自动（电脑按丢包、延迟、线路、码率在 0 / 15 / 30 / 50% 之间随时调）
   int fec;
-  static const fecLevels = [0, 15, 30];
+  static const fecAuto = -1;
+  static const fecLevels = [fecAuto, 0, 15, 30];
 
   /// 滚动滑块：反过来滚；放在左边；上下位置（0 = 最上，1 = 最下）；大小倍数
   bool stripInvert;

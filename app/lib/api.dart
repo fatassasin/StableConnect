@@ -196,7 +196,7 @@ class RemoteApi {
   /// remember：按线路记住画质（电脑从这条线路上次稳定的那一档开始）。
   /// codec：'h264' 或 'h265'（手机不支持 H.265 时电脑自动用 H.264）。
   /// fastRecover：每 1 秒一个完整画面（默认 2 秒），丢包后恢复更快。
-  /// fec：纠错包多发百分之几的流量（0 = 不发）。
+  /// fec：纠错包多发百分之几的流量（0 = 不发，-1 = 自动）。
   Future<String> streamOffer(
     String sdp, {
     int fps = 60,
@@ -223,7 +223,7 @@ class RemoteApi {
     if (!remember) query['remember'] = '0';
     if (codec == 'h265') query['codec'] = 'h265';
     if (fastRecover) query['kf'] = '1';
-    if (fec > 0) query['fec'] = '$fec';
+    if (fec != 0) query['fec'] = fec < 0 ? 'auto' : '$fec';
     final res = await _send(
       () => _client.post(
         _uri(['stream', 'offer'], query),

@@ -36,6 +36,12 @@ public sealed class FlexFecEncoder
     /// <summary>运行记录用：保护了多少视频包、发了多少纠错包和字节</summary>
     public long MediaPackets, MediaBytes, FecPackets, FecBytes;
 
+    /// <summary>一共发了多少个视频包（不算补发的；"自动"档拿它和手机请求补发的包数比，算路上丢了多少）</summary>
+    public long SeenMedia => Interlocked.Read(ref seenMedia);
+    /// <summary>一共发了多少字节视频（不管当时发没发纠错包；运行记录算"多用了百分之几"用）</summary>
+    public long SeenBytes => Interlocked.Read(ref seenBytes);
+    long seenMedia, seenBytes;
+
     public FlexFecEncoder(int payloadType, uint mediaSsrc, double overhead)
     {
         PayloadType = payloadType;
@@ -82,6 +88,9 @@ public sealed class FlexFecEncoder
             // 手机要求补发的旧包会再走一遍这里，跳过（它已经被算过了）
             if (lastMediaSeq >= 0 && (short)(s - (ushort)lastMediaSeq) <= 0) return;
             lastMediaSeq = s;
+            seenMedia++;
+            seenBytes += length;
+            if (Overhead <= 0) return; // 自动档暂时不发：只数包，不攒
             pending.Add(packet.AsSpan(0, length).ToArray());
         }
     }

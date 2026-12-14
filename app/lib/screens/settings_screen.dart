@@ -437,13 +437,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   title: '纠错包',
                   subtitle:
                       '电脑多发一些"备用零件"，路上丢了包手机自己拼回来，不用等电脑重发：画面等待短一半，'
-                      '连着丢几个包时也少丢很多帧。代价是多用选的那么多流量。走中转或网常常不好时建议开"少"。下次连接时生效',
+                      '连着丢几个包时也少丢很多帧。代价是多用选的那么多流量。'
+                      '"自动"：电脑每秒看路上丢了多少包、延迟和码率，在不发 / 15% / 30% / 50% 之间自己调，'
+                      '网好时不多用流量。下次连接时生效',
                 ),
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: NeuSegmented<int>(
                     key: const ValueKey('fec-choice'),
-                    items: const [(0, '关'), (15, '少 +15%'), (30, '多 +30%')],
+                    items: const [(LivePrefs.fecAuto, '自动'), (0, '关'), (15, '少 15%'), (30, '多 30%')],
                     value: _fec ?? 0,
                     onChanged: (v) {
                       setState(() => _fec = v);

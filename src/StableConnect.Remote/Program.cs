@@ -378,7 +378,8 @@ api.MapGet("/ipa", () =>
 //   加 &codec=h265：用 H.265（手机不支持时自动退回 H.264）
 //   加 &kf=1：每秒一个完整画面（丢包后恢复更快，画面稍糊）
 //   加 &fec=15：多发 15% 的纠错包（丢了包手机自己补，不用等电脑重发；手机不支持 FlexFEC 时不发）
-api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @virtual, int? w, int? h, int? scale, int? solo, int? cursor, int? remember, string? codec, int? kf, int? fec) =>
+//   加 &fec=auto：纠错包自动（按路上丢包、延迟、线路、码率在 0 / 15 / 30 / 50% 之间调）
+api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @virtual, int? w, int? h, int? scale, int? solo, int? cursor, int? remember, string? codec, int? kf, string? fec) =>
 {
     var body = await JsonSerializer.DeserializeAsync<Dictionary<string, string>>(req.Body);
     if (body == null || !body.TryGetValue("sdp", out var offer) || string.IsNullOrWhiteSpace(offer))
@@ -400,7 +401,7 @@ api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @
         Remember: remember != 0,
         Codec: codec == "h265" ? "h265" : "h264",
         FastRecover: kf == 1,
-        Fec: Math.Clamp(fec ?? 0, 0, 50)); // &fec=15 = 纠错包多发 15% 流量
+        Fec: fec == "auto" ? -1 : int.TryParse(fec, out var fp) ? Math.Clamp(fp, 0, 50) : 0); // &fec=15 = 多发 15%；&fec=auto = 自动
     try
     {
         var answer = await ScreenStream.StartAsync(offer, tailscaleIp, req.HttpContext.Connection.RemoteIpAddress, options, Log);
