@@ -160,7 +160,6 @@ public static class ScreenStream
         bool soloApplied, cursorApplied = true;
         readonly Queue<DateTime> crashes = new(); // FFmpeg 意外退出的时间（短时间内太多次就不再重启）
         VirtualDisplay.Screen? screen;    // 正在看的屏幕
-        VirtualDisplay.Screen? beforePrimary; // 换主屏之前虚拟屏幕在哪（主屏触摸试验用）
         public VirtualDisplay.Screen? Screen => screen;
         int started, closed;
         long lastSeen = Environment.TickCount64; // 最后一次收到手机消息的时间
@@ -514,10 +513,8 @@ public static class ScreenStream
                     // 开屏要好几秒，手机可能已经退出了：这时不能再挪窗口（退出时已经放回过一次，
                     // 再挪过去就没人放回了），刚才"马上关屏"也被开屏取消了，要重新关
                     if (closed != 0) { UndoAfterClose(); return; }
-                    var pre = screen;
                     if (options.Primary && DisplayTopology.MakePrimary(screen.DeviceName, log))
                     {
-                        beforePrimary = pre;
                         // 桌面整体挪了位置：重新拿虚拟屏幕的位置和句柄（抓画面、点哪里、挪窗口都要用新的）
                         screen = await VirtualDisplay.RefreshAfterPrimaryAsync(screen);
                         if (closed != 0) { UndoAfterClose(); return; }
@@ -535,8 +532,8 @@ public static class ScreenStream
                 if (first) // 按手机上排好的顺序把窗口叠好（只改前后，不挪位置）；放在后台做，读浏览器标签页要一点时间，不耽误开画面
                     _ = Task.Run(() => { try { WindowOrder.Apply(log); } catch (Exception e) { log($"窗口：叠放顺序没排成（{e.Message}）"); } });
 
-                if (input == null) input = new InputInjector(screen, log, beforePrimary);
-                else input.SetTarget(screen, beforePrimary);
+                if (input == null) input = new InputInjector(screen, log);
+                else input.SetTarget(screen);
 
                 if (first && options.Adapt)
                 {

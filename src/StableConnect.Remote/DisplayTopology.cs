@@ -25,6 +25,13 @@ public static class DisplayTopology
     static Saved? saved;
     static string? statePath;
     static CancellationTokenSource? restoreTimer;
+    static int shiftX, shiftY;
+
+    /// <summary>
+    /// 换主屏后整个桌面比原来挪了多少（取反）：原来的坐标 = 现在的坐标 + Shift。没换主屏时是 (0,0)。
+    /// Windows 放合成触摸的手指时还按原来的布局算，所以触摸坐标要加上它
+    /// </summary>
+    public static (int X, int Y) Shift { get { lock (Lock) return saved != null ? (shiftX, shiftY) : (0, 0); } }
 
     /// <summary>现在是不是"只用虚拟屏"</summary>
     public static bool IsSolo => saved != null;
@@ -149,6 +156,9 @@ public static class DisplayTopology
                 if (firstTime) Forget();
                 return false;
             }
+            if (firstTime) shiftX = shiftY = 0;
+            shiftX += dx;
+            shiftY += dy;
             log("显示器：虚拟屏幕设为主屏（任务栏和系统菜单跟过去，看完恢复）");
             return true;
         }
@@ -193,6 +203,7 @@ public static class DisplayTopology
     static void Forget()
     {
         saved = null;
+        shiftX = shiftY = 0;
         try { if (statePath != null) File.Delete(statePath); } catch { }
     }
 
