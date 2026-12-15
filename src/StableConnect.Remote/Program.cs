@@ -427,7 +427,8 @@ api.MapGet("/ipa", () =>
 //   加 &fec=auto：纠错包自动（按路上丢包、延迟、线路、码率在 0 / 15 / 30 / 50% 之间调）
 //   加 &adapt=0：网差时也不自动降低清晰度（一直按 mbps 发）
 //   加 &primary=1：看虚拟屏幕时把它设成主屏（看完恢复）。不带 = 不设：老版本 App 不知道这个设置，按老样子来
-api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @virtual, int? w, int? h, int? scale, int? solo, int? cursor, int? remember, string? codec, int? kf, string? fec, int? adapt, int? primary) =>
+//   加 &audio=1：电脑正在放的声音也传给手机（Opus，约 96 kbps）
+api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @virtual, int? w, int? h, int? scale, int? solo, int? cursor, int? remember, string? codec, int? kf, string? fec, int? adapt, int? primary, int? audio) =>
 {
     var body = await JsonSerializer.DeserializeAsync<Dictionary<string, string>>(req.Body);
     if (body == null || !body.TryGetValue("sdp", out var offer) || string.IsNullOrWhiteSpace(offer))
@@ -452,7 +453,8 @@ api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @
         Fec: fec == "auto" ? -1 : int.TryParse(fec, out var fp) ? Math.Clamp(fp, 0, 50) : 0, // &fec=15 = 多发 15%；&fec=auto = 自动
         Adapt: adapt != 0, // &adapt=0 = 网差时也不自动降低清晰度
         // &primary=1 = 虚拟屏幕设成主屏（换主屏后触摸坐标的换算见 InputInjector.CheckShift）
-        Primary: primary == 1);
+        Primary: primary == 1,
+        Audio: audio == 1); // &audio=1 = 电脑的声音也传给手机
     try
     {
         var answer = await ScreenStream.StartAsync(offer, tailscaleIp, req.HttpContext.Connection.RemoteIpAddress, options, Log);

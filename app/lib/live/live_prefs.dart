@@ -86,6 +86,7 @@ class LivePrefs {
     this.showNet = true,
     this.rememberRate = true,
     this.autoQuality = true,
+    this.pcAudio = true,
     this.netWhenCollapsed = false,
     this.codec = 'h264',
     this.fastRecover = false,
@@ -147,6 +148,9 @@ class LivePrefs {
 
   /// 网差时自动降低清晰度（关掉 = 一直按选的画质发，网差会卡但不变糊）
   bool autoQuality;
+
+  /// 电脑正在放的声音也在手机上放（多用约 0.1 Mbps）
+  bool pcAudio;
 
   /// 收起工具栏（三个点）后左上角也显示网络信息小标签
   bool netWhenCollapsed;
@@ -269,6 +273,7 @@ class LivePrefs {
         showNet: m['net'] as bool? ?? true,
         rememberRate: m['rmem'] as bool? ?? true,
         autoQuality: m['aq'] as bool? ?? true,
+        pcAudio: m['audio'] as bool? ?? true,
         netWhenCollapsed: m['netf'] as bool? ?? false,
         codec: m['codec'] == 'h265' ? 'h265' : 'h264',
         fastRecover: m['kf'] as bool? ?? false,
@@ -332,6 +337,7 @@ class LivePrefs {
     'net': showNet,
     'rmem': rememberRate,
     'aq': autoQuality,
+    'audio': pcAudio,
     'netf': netWhenCollapsed,
     'codec': codec,
     'kf': fastRecover,

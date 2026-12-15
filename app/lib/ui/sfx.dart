@@ -90,6 +90,16 @@ class Sfx {
     unawaited(p.start(volume: volume).then((_) {}, onError: (_) {}));
   }
 
+  /// 实时画面放电脑声音时把声音模式换成了"播放"，离开后换回"环境音"（静音开关拨下时界面音效不响）
+  static Future<void> restoreSession() async {
+    if (!Platform.isIOS) return;
+    try {
+      await AudioPlayer.global.setAudioContext(
+        AudioContext(iOS: AudioContextIOS(category: AVAudioSessionCategory.ambient)),
+      );
+    } catch (_) {}
+  }
+
   /// 按下（手指刚碰到）：轻轻一声
   static void press() {
     if (haptics.value) HapticFeedback.lightImpact();

@@ -1,0 +1,184 @@
+using System.Diagnostics;
+using Concentus;
+using Concentus.Enums;
+using NAudio.Wave;
+
+/// <summary>
+/// 电脑正在放的声音 → 手机：用 Windows 自带的"回环录音"（WASAPI loopback）录下扬声器里的声音，
+/// 压成 Opus（48kHz 立体声，每 20 毫秒一包），交给 WebRTC 和画面一起发。
+///
+/// 电脑没声音时 Windows 不给数据，这里照样每 20 毫秒发一包静音（几个字节），
+/// 手机那边时间线连续，声音一来马上就能放，不会忽快忽慢。
+/// </summary>
+sealed class PcAudio : IDisposable
+{
+    const int Rate = 48000, FrameSamples = 960; // 20 毫秒
+    const int MaxBacklog = Rate / 5;             // 最多攒 200 毫秒，再多就丢掉旧的（宁可跳一下也不要越拖越慢）
+
+    readonly WasapiLoopbackCapture capture;
+    readonly IOpusEncoder encoder;
+    readonly Action<uint, byte[]> send;
+    readonly Action<string> log;
+    readonly object gate = new();
+    readonly Queue<(float L, float R)> ready = new(); // 已经换成 48kHz 立体声、等着压缩的
+    readonly Thread pump;
+    volatile bool stopped;
+
+    // 电脑的声音格式不是 48kHz 时，按比例插值换成 48kHz
+    readonly int inRate, inChannels, inBits;
+    readonly bool inFloat;
+    double resamplePos;
+    (float L, float R) last;
+    float accL, accR;
+    int accN;
+    long framesIn, packetsSent;
+
+    PcAudio(Action<uint, byte[]> send, Action<string> log)
+    {
+        this.send = send;
+        this.log = log;
+        capture = new WasapiLoopbackCapture();
+        var f = capture.WaveFormat;
+        inRate = f.SampleRate;
+        inChannels = Math.Max(1, f.Channels);
+        inBits = f.BitsPerSample;
+        inFloat = f.Encoding == WaveFormatEncoding.IeeeFloat
+            || (f is WaveFormatExtensible x && x.SubFormat == new Guid("00000003-0000-0010-8000-00aa00389b71"))
+            || (f.Encoding == WaveFormatEncoding.Extensible && inBits == 32);
+        encoder = OpusCodecFactory.CreateEncoder(Rate, 2, OpusApplication.OPUS_APPLICATION_AUDIO);
+        encoder.Bitrate = 96000;
+        encoder.UseInbandFEC = true;   // 丢一包时手机能从下一包里补回个大概
+        encoder.PacketLossPercent = 5;
+        capture.DataAvailable += (_, e) => OnData(e.Buffer, e.BytesRecorded);
+        capture.RecordingStopped += (_, e) =>
+        {
+            if (!stopped && e.Exception != null) log("声音：录电脑声音停了 " + e.Exception.Message);
+        };
+        log($"声音：开始把电脑的声音传给手机（电脑这边 {inRate}Hz {inChannels} 声道 {inBits} 位{(inFloat ? " 浮点" : "")}）");
+        capture.StartRecording();
+        pump = new Thread(Pump) { IsBackground = true, Name = "PcAudio", Priority = ThreadPriority.AboveNormal };
+        pump.Start();
+    }
+
+    /// <summary>开始录、开始发；电脑没有声卡 / 录不了时返回 null（只写一行运行记录，画面照常）</summary>
+    public static PcAudio? Start(Action<uint, byte[]> send, Action<string> log)
+    {
+        try { return new PcAudio(send, log); }
+        catch (Exception e)
+        {
+            log("声音：录不了电脑的声音（" + e.Message + "），这次只传画面");
+            return null;
+        }
+    }
+
+    float Sample(byte[] b, int offset) => inFloat
+        ? BitConverter.ToSingle(b, offset)
+        : inBits switch
+        {
+            16 => BitConverter.ToInt16(b, offset) / 32768f,
+            24 => ((b[offset] | (b[offset + 1] << 8) | (b[offset + 2] << 16)) << 8 >> 8) / 8388608f,
+            32 => BitConverter.ToInt32(b, offset) / 2147483648f,
+            _ => 0,
+        };
+
+    void OnData(byte[] buffer, int bytes)
+    {
+        int bytesPerSample = inBits / 8, frameBytes = bytesPerSample * inChannels;
+        if (frameBytes == 0) return;
+        int frames = bytes / frameBytes;
+        lock (gate)
+        {
+            for (int i = 0; i < frames; i++)
+            {
+                int o = i * frameBytes;
+                float l = Sample(buffer, o);
+                float r = inChannels > 1 ? Sample(buffer, o + bytesPerSample) : l;
+                if (inRate == Rate)
+                {
+                    ready.Enqueue((l, r));
+                    continue;
+                }
+                if (inRate > Rate)
+                {
+                    // 降采样（比如 192kHz → 48kHz）：每段时间里的采样取平均，高频不会折回来变成杂音
+                    accL += l;
+                    accR += r;
+                    accN++;
+                    resamplePos += (double)Rate / inRate;
+                    if (resamplePos >= 1)
+                    {
+                        resamplePos -= 1;
+                        ready.Enqueue((accL / accN, accR / accN));
+                        accL = accR = 0;
+                        accN = 0;
+                    }
+                    continue;
+                }
+                // 升采样（比如 44.1kHz → 48kHz）：在上一个和这一个采样之间按 48kHz 的间隔插值
+                double step = (double)inRate / Rate;
+                while (resamplePos < 1)
+                {
+                    float t = (float)resamplePos;
+                    ready.Enqueue((last.L + (l - last.L) * t, last.R + (r - last.R) * t));
+                    resamplePos += step;
+                }
+                resamplePos -= 1;
+                last = (l, r);
+            }
+            framesIn += frames;
+            while (ready.Count > MaxBacklog) ready.Dequeue();
+        }
+    }
+
+    /// <summary>每 20 毫秒压一包发出去（有多少声音用多少，不够补静音）</summary>
+    void Pump()
+    {
+        var pcm = new float[FrameSamples * 2];
+        var packet = new byte[1500];
+        var clock = Stopwatch.StartNew();
+        long due = 0; // 下一包该在第几毫秒发
+        while (!stopped)
+        {
+            long now = clock.ElapsedMilliseconds;
+            if (now < due)
+            {
+                Thread.Sleep((int)Math.Min(5, due - now));
+                continue;
+            }
+            // 卡了很久（电脑忙）：不补发一大堆，从现在重新算
+            if (now - due > 200) due = now;
+            due += 20;
+            lock (gate)
+            {
+                for (int i = 0; i < FrameSamples; i++)
+                {
+                    var (l, r) = ready.Count > 0 ? ready.Dequeue() : (0f, 0f);
+                    pcm[2 * i] = l;
+                    pcm[2 * i + 1] = r;
+                }
+            }
+            try
+            {
+                int n = encoder.Encode(pcm, FrameSamples, packet, packet.Length);
+                if (n > 0)
+                {
+                    send(FrameSamples, packet.AsSpan(0, n).ToArray());
+                    packetsSent++;
+                }
+            }
+            catch (Exception e)
+            {
+                if (!stopped) log("声音：发送出错 " + e.Message);
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        if (stopped) return;
+        stopped = true;
+        try { capture.StopRecording(); } catch { }
+        try { capture.Dispose(); } catch { }
+        log($"声音：停止（发了 {packetsSent} 包，约 {packetsSent / 50} 秒）");
+    }
+}

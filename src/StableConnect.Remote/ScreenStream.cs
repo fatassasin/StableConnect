@@ -46,7 +46,7 @@ public static class ScreenStream
     /// Primary = 看虚拟屏幕时把它设成主屏（任务栏、右下角系统菜单、贴边小工具跟过去），看完恢复。
     public sealed record Options(int Fps, int Mbps, bool Virtual, int Width, int Height, int Scale, bool Solo, bool Cursor = true,
         bool Remember = true, string Codec = "h264", bool FastRecover = false, int Fec = 0, bool Adapt = true,
-        bool Primary = true);
+        bool Primary = true, bool Audio = false);
 
     static readonly object Gate = new();
     static Session? current;
@@ -204,6 +204,8 @@ public static class ScreenStream
         readonly FecAuto? fecAuto;      // 纠错包"自动"档
         long framesSent, netInfoFrames, netInfoAt = Environment.TickCount64; // 实际发出的帧数（算每秒几帧报给手机）
         readonly Task<VirtualDisplay.Screen>? prepared; // 一收到请求就开始准备的虚拟屏幕（和建连接同时做）
+        readonly bool audioTrack;  // 这次连接带声音（手机要了、请求里也有 Opus）
+        PcAudio? audio;            // 正在录电脑的声音
 
         public Session(IPAddress? bindIp, IPAddress? phoneIp, Options options, string ffmpegPath, Action<string> log, string offerSdp)
         {
@@ -249,6 +251,14 @@ public static class ScreenStream
                 pacer.Sent = twcc.OnSent;
             }
             pc.addTrack(track);
+            // 声音：手机要了而且请求里有 Opus 才加（老版本 App 不要声音，照旧只有画面）
+            if (options.Audio && OpusPayloadType(offerSdp) is int opusPt)
+            {
+                var opus = new AudioFormat(AudioCodecsEnum.OPUS, opusPt, 48000, 2, "minptime=10;useinbandfec=1");
+                pc.addTrack(new MediaStreamTrack(opus, MediaStreamStatusEnum.SendOnly));
+                audioTrack = true;
+            }
+            else if (options.Audio) log("看屏幕：手机要声音，但请求里没有 Opus，这次只传画面");
             if (options.Fec < 0) fecAuto = new FecAuto(start: 15); // 自动档先发 15%，几秒后按网络情况调
 
             pc.ondatachannel += dc =>
@@ -276,7 +286,14 @@ public static class ScreenStream
                             if (fecSender == null) log("看屏幕：纠错包发不出去（视频库变了？），这次不发");
                         }
                     }
-                    if (Interlocked.Exchange(ref started, 1) == 0) _ = Task.Run(() => RestartCaptureAsync(first: true));
+                    if (Interlocked.Exchange(ref started, 1) == 0)
+                    {
+                        _ = Task.Run(() => RestartCaptureAsync(first: true));
+                        if (audioTrack) audio = PcAudio.Start((duration, data) =>
+                        {
+                            if (closed == 0) pc.SendAudio(duration, data);
+                        }, log);
+                    }
                 }
                 else if (state is RTCPeerConnectionState.failed or RTCPeerConnectionState.closed or RTCPeerConnectionState.disconnected)
                     Close("连接断开");
@@ -411,6 +428,12 @@ public static class ScreenStream
             }
             finally { captureGate.Release(); }
         }
+
+        /// <summary>手机请求里 Opus 声音的编号（没有 = null）</summary>
+        static int? OpusPayloadType(string sdp) =>
+            Regex.Match(sdp, @"a=rtpmap:(\d+) opus/48000", RegexOptions.IgnoreCase) is { Success: true } m
+                ? int.Parse(m.Groups[1].Value)
+                : null;
 
         /// <summary>手机的请求里列出的视频格式（H264、H265、VP8……）</summary>
         static List<string> OfferedCodecs(string sdp) =>
@@ -814,6 +837,7 @@ public static class ScreenStream
             ffmpeg = null;
             try { if (p is { HasExited: false }) p.Kill(); } catch { }
             try { input?.Dispose(); } catch { }
+            try { audio?.Dispose(); } catch { }
             try { pc.close(); } catch { }
             pacer.Dispose();
             lock (Gate) { if (current == this) current = null; }

@@ -249,6 +249,7 @@ class RemoteApi {
     String codec = 'h264',
     bool fastRecover = false,
     int fec = 0,
+    bool audio = false,
   }) async {
     final query = {'fps': '$fps', 'mbps': '$mbps'};
     if (virtualSize != null) {
@@ -266,6 +267,7 @@ class RemoteApi {
     if (codec == 'h265') query['codec'] = 'h265';
     if (fastRecover) query['kf'] = '1';
     if (fec != 0) query['fec'] = fec < 0 ? 'auto' : '$fec';
+    if (audio) query['audio'] = '1'; // 电脑的声音也传过来
     final res = await _send(
       () => _client.post(
         _uri(['stream', 'offer'], query),

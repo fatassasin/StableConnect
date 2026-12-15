@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -13,6 +14,7 @@ import '../live/input_layers.dart';
 import '../live/live_prefs.dart';
 import '../live/live_settings_sheet.dart';
 import '../live/net_status.dart';
+import '../ui/sfx.dart';
 import '../platform/device_shell.dart';
 
 /// 实时看电脑屏幕并操作（WebRTC）。
@@ -133,6 +135,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     _orientationDebounce.cancel();
     DeviceShell.setImmersive(false);
     DeviceShell.setPreferredOrientations([]);
+    _playbackSession(false);
     _screenScale.dispose();
     if (!widget.preview) WakelockPlus.disable();
     if (!widget.preview) {
@@ -194,6 +197,32 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       DeviceShell.setPreferredOrientations([DeviceOrientation.portraitUp]);
     } else {
       DeviceShell.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+    }
+  }
+
+  // ── 声音 ───────────────────────────────────────────────────────────────
+
+  bool _playback = false;
+
+  /// iPhone / iPad 的声音模式：放电脑声音时用"播放"（侧边静音开关拨下也响，和手机上别的声音混着放）；
+  /// 离开实时画面后换回界面音效用的"环境音"（静音开关拨下时不响）
+  Future<void> _playbackSession(bool on) async {
+    if (on == _playback || widget.preview || !Platform.isIOS) return;
+    _playback = on;
+    try {
+      if (on) {
+        await Helper.setAppleAudioConfiguration(
+          AppleAudioConfiguration(
+            appleAudioCategory: AppleAudioCategory.playback,
+            appleAudioCategoryOptions: {AppleAudioCategoryOption.mixWithOthers},
+            appleAudioMode: AppleAudioMode.moviePlayback,
+          ),
+        );
+      } else {
+        await Sfx.restoreSession();
+      }
+    } catch (_) {
+      // 设不了就用系统默认的，不影响画面
     }
   }
 
@@ -264,6 +293,15 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
         init: RTCRtpTransceiverInit(direction: TransceiverDirection.RecvOnly),
       );
+      // 电脑的声音：收到就自动从手机扬声器（或耳机）放出来，音量跟着手机音量键
+      final audio = _prefs.pcAudio;
+      if (audio) {
+        await _playbackSession(true);
+        await pc.addTransceiver(
+          kind: RTCRtpMediaType.RTCRtpMediaTypeAudio,
+          init: RTCRtpTransceiverInit(direction: TransceiverDirection.RecvOnly),
+        );
+      }
 
       // 生成请求，并等手机的网络地址收集完（最多 2 秒），一次性发给电脑。
       // 电脑只认 Tailscale 的地址（100.x），收到它再稍等一下（同一批的其他地址）就不用干等了
@@ -299,6 +337,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         codec: _prefs.codec,
         fastRecover: _prefs.fastRecover,
         fec: _prefs.fec,
+        audio: audio,
       );
       if (pc != _pc) return;
       await pc.setRemoteDescription(RTCSessionDescription(answer, 'answer'));

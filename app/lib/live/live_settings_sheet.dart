@@ -389,6 +389,19 @@ Future<void> showLiveSettings(
                       ],
                     ),
                   ],
+                  _label('声音'),
+                  NeuGroup(
+                    children: [
+                      toggle(
+                        '在手机上放电脑的声音',
+                        '电脑正在放的声音（视频、音乐、提示音）手机上同时放出来，音量用手机的音量键调。'
+                            '多用大约 0.1 Mbps 流量；电脑那边照样有声音。',
+                        prefs.pcAudio,
+                        (v) => change(() => prefs.pcAudio = v, reconnect: true),
+                        key: const ValueKey('pc-audio'),
+                      ),
+                    ],
+                  ),
                   _label('画面上显示'),
                   NeuGroup(
                     children: [
