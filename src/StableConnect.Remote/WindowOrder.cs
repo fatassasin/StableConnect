@@ -106,7 +106,43 @@ public static class WindowOrder
         int n = 0;
         foreach (var (h, _, _) in hits.OrderByDescending(x => x.Rank).ThenByDescending(x => x.Z))
             if (SetWindowPos(h, IntPtr.Zero /* HWND_TOP */, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER)) n++;
-        log($"窗口：按保存的顺序叠好 {n} 个");
+        // Windows 不让后台程序把别的窗口压到"正在用的窗口"（前台窗口）上面：进画面前电脑上正在用的那个
+        // 会一直盖在最上面。所以叠好后把排第一的（没最小化的）窗口设成前台
+        var first = hits.Where(x => !IsIconic(x.H)).OrderBy(x => x.Rank).ThenBy(x => x.Z).Select(x => x.H).FirstOrDefault();
+        bool front = first != IntPtr.Zero && BringToFront(first);
+        log($"窗口：按保存的顺序叠好 {n} 个" + (first == IntPtr.Zero ? "" : front ? "，排第一的设为前台" : "，排第一的没能设为前台"));
+        // 过一会儿核对一下实际的前后（窗口挪屏、换缩放后程序会自己调整，看看有没有被打乱）
+        Thread.Sleep(1500);
+        var mine = hits.Select(x => x.H).ToHashSet();
+        var now = WindowMover.ZOrder().Where(mine.Contains).Select(Label).ToList();
+        log("窗口：现在从上到下 " + string.Join("、", now));
+    }
+
+    /// <summary>运行记录里怎么称呼一个窗口：浏览器写网页标题，别的写程序名</summary>
+    static string Label(IntPtr h)
+    {
+        var (app, _) = AppOf(h);
+        var text = app != null && Browsers.Contains(app) ? PageTitle(Title(h), []) : app ?? "?";
+        return text.Length > 30 ? text[..30] + "…" : text;
+    }
+
+    /// <summary>把窗口设成前台（借用当前前台窗口的输入队列，Windows 才允许后台程序这样做）</summary>
+    static bool BringToFront(IntPtr h)
+    {
+        var fg = GetForegroundWindow();
+        if (fg == h) return true;
+        uint me = GetCurrentThreadId();
+        uint other = fg == IntPtr.Zero ? 0 : GetWindowThreadProcessId(fg, out _);
+        bool attached = other != 0 && other != me && AttachThreadInput(me, other, true);
+        try
+        {
+            BringWindowToTop(h);
+            return SetForegroundWindow(h);
+        }
+        finally
+        {
+            if (attached) AttachThreadInput(me, other, false);
+        }
     }
 
     /// <summary>两个网页标题算不算同一个：一样，或者长的那个以短的开头（浏览器有时在后面加"- 正在播放音频"之类）</summary>
@@ -218,6 +254,12 @@ public static class WindowOrder
     const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOACTIVATE = 0x10, SWP_NOOWNERZORDER = 0x200;
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hgt, uint flags);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint attach, uint to, bool on);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr h);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int max);
 }

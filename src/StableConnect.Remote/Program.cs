@@ -80,6 +80,7 @@ ThreadPool.RegisterWaitForSingleObject(quitSignal, (_, _) =>
 MainDisplay.Init(dataDir, Log);
 DisplayTopology.Init(dataDir, Log);
 WindowOrder.Init(dataDir);
+InputInjector.TestFile = Path.Combine(dataDir, "touch-test.txt"); // 主屏触摸试验（文件不存在 = 不换主屏）
 // 手机 App 的新版：自动从 GitHub 下载打包好的安装包
 AppUpdates.Init(dataDir, config.UpdateRepo, Log);
 TailscaleHttps.Init(config.Port, Log);
@@ -451,7 +452,7 @@ api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @
         Adapt: adapt != 0, // &adapt=0 = 网差时也不自动降低清晰度
         // &primary=1 = 虚拟屏幕设成主屏。暂时停用：换主屏后 Windows 的"模拟触摸"还按换之前的屏幕位置放手指，
         // 手机上点的落到了别的显示器上（2026-12-15 iPhone 上确认）。修好前一律不换主屏
-        Primary: primary == 1 && ScreenStream.PrimaryModeWorks);
+        Primary: primary == 1 && (ScreenStream.PrimaryModeWorks || InputInjector.TestOn));
     try
     {
         var answer = await ScreenStream.StartAsync(offer, tailscaleIp, req.HttpContext.Connection.RemoteIpAddress, options, Log);

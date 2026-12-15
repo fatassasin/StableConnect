@@ -38,19 +38,22 @@ public sealed class InputInjector : IDisposable
     readonly Dictionary<string, int> received = new();
     int rejected;
 
-    public InputInjector(VirtualDisplay.Screen target, Action<string> log)
+    public InputInjector(VirtualDisplay.Screen target, Action<string> log, VirtualDisplay.Screen? beforePrimary = null)
     {
         this.target = target;
         this.log = log;
+        SetTest(beforePrimary);
         LogTarget();
     }
 
-    public void SetTarget(VirtualDisplay.Screen screen)
+    public void SetTarget(VirtualDisplay.Screen screen, VirtualDisplay.Screen? beforePrimary = null)
     {
         lock (gate)
         {
             ReleaseAllTouches();
+            ReleaseMouseFinger();
             target = screen;
+            SetTest(beforePrimary);
         }
         LogTarget();
     }
@@ -59,6 +62,58 @@ public sealed class InputInjector : IDisposable
     {
         int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);
         log($"操作：点击范围 {target.Width}×{target.Height}，左上角在 ({target.X},{target.Y})；整个桌面 ({vx},{vy}) {vw}×{vh}");
+        if (oldTarget != null)
+            log($"操作：主屏触摸试验 = {touchMode}（换主屏前虚拟屏幕左上角在 ({oldTarget.X},{oldTarget.Y})）");
+    }
+
+    // ── 主屏触摸试验 ──────────────────────────────────────────────────────────
+    // 虚拟屏幕被设成主屏后，Windows 的合成触摸会落到别的显示器上。data\touch-test.txt 存在时
+    // 才允许换主屏，并按文件里写的方式送触摸：
+    //   abs   = 按现在的位置（原来的做法）
+    //   old   = 按换主屏之前虚拟屏幕的位置
+    //   mouse = 不用合成触摸，单指当鼠标（按下 = 左键按下，拖动 = 移动，抬起 = 松开）
+
+    /// <summary>试验开关文件（遥控器启动时设好路径）</summary>
+    public static string TestFile = "";
+
+    public static bool TestOn => TestFile.Length > 0 && File.Exists(TestFile);
+
+    VirtualDisplay.Screen? oldTarget; // 换主屏前虚拟屏幕的位置；null = 没换主屏
+    string touchMode = "abs";
+    long? mouseFinger;                // mouse 方式下当鼠标用的那根手指
+
+    void SetTest(VirtualDisplay.Screen? beforePrimary)
+    {
+        oldTarget = beforePrimary;
+        touchMode = "abs";
+        if (beforePrimary == null || !TestOn) return;
+        try
+        {
+            var m = File.ReadAllText(TestFile).Trim().ToLowerInvariant();
+            if (m is "abs" or "old" or "mouse") touchMode = m;
+        }
+        catch (IOException) { }
+    }
+
+    void ReleaseMouseFinger()
+    {
+        if (mouseFinger == null) return;
+        Button("left", false);
+        mouseFinger = null;
+    }
+
+    void TouchAsMouse(JsonElement points)
+    {
+        foreach (var p in points.EnumerateArray())
+        {
+            long id = p.GetProperty("id").GetInt64();
+            string s = p.GetProperty("s").GetString() ?? "move";
+            if (mouseFinger != null && id != mouseFinger) continue; // 只认第一根手指
+            if (mouseFinger == null && s != "down") continue;
+            MoveTo(target.X + Num(p, "x") * target.Width, target.Y + Num(p, "y") * target.Height);
+            if (s == "down") { mouseFinger = id; Button("left", true); }
+            else if (s == "up") { Button("left", false); mouseFinger = null; }
+        }
     }
 
     /// <summary>这一段收到的操作次数，例如"触摸 12、鼠标移动 30"；一条都没有时说明消息没到电脑</summary>
@@ -183,6 +238,9 @@ public sealed class InputInjector : IDisposable
 
     void Touch(JsonElement points)
     {
+        if (touchMode == "mouse") { TouchAsMouse(points); return; }
+        // old 方式：按换主屏之前虚拟屏幕的位置算
+        var at = touchMode == "old" && oldTarget != null ? oldTarget : target;
         if (touchDevice == IntPtr.Zero)
         {
             touchDevice = CreateSyntheticPointerDevice(PT_TOUCH, MaxContacts, 1 /* POINTER_FEEDBACK_DEFAULT */);
@@ -196,8 +254,8 @@ public sealed class InputInjector : IDisposable
         {
             long id = p.GetProperty("id").GetInt64();
             string s = p.GetProperty("s").GetString() ?? "move";
-            int x = (int)Math.Clamp(target.X + Num(p, "x") * target.Width, target.X, target.X + target.Width - 1);
-            int y = (int)Math.Clamp(target.Y + Num(p, "y") * target.Height, target.Y, target.Y + target.Height - 1);
+            int x = (int)Math.Clamp(at.X + Num(p, "x") * at.Width, at.X, at.X + at.Width - 1);
+            int y = (int)Math.Clamp(at.Y + Num(p, "y") * at.Height, at.Y, at.Y + at.Height - 1);
             seen.Add(id);
 
             if (!contacts.TryGetValue(id, out var c))
@@ -353,6 +411,7 @@ public sealed class InputInjector : IDisposable
             touchKeepAlive?.Dispose();
             touchKeepAlive = null;
             ReleaseAllTouches();
+            ReleaseMouseFinger(); // mouse 试验方式下拖到一半断开：别让左键一直按着
             if (touchDevice != IntPtr.Zero) { DestroySyntheticPointerDevice(touchDevice); touchDevice = IntPtr.Zero; }
         }
     }
