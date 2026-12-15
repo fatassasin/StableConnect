@@ -34,10 +34,15 @@ public sealed class InputInjector : IDisposable
 
     sealed class Contact { public uint Slot; public int X, Y; public bool Primary; public bool Updated; }
 
+    // 排查"点了没反应"用：这一段收到几条什么操作、电脑拒收了几次（只记次数，不记内容、不记打的字）
+    readonly Dictionary<string, int> received = new();
+    int rejected;
+
     public InputInjector(VirtualDisplay.Screen target, Action<string> log)
     {
         this.target = target;
         this.log = log;
+        LogTarget();
     }
 
     public void SetTarget(VirtualDisplay.Screen screen)
@@ -46,6 +51,29 @@ public sealed class InputInjector : IDisposable
         {
             ReleaseAllTouches();
             target = screen;
+        }
+        LogTarget();
+    }
+
+    void LogTarget()
+    {
+        int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77), vw = GetSystemMetrics(78), vh = GetSystemMetrics(79);
+        log($"操作：点击范围 {target.Width}×{target.Height}，左上角在 ({target.X},{target.Y})；整个桌面 ({vx},{vy}) {vw}×{vh}");
+    }
+
+    /// <summary>这一段收到的操作次数，例如"触摸 12、鼠标移动 30"；一条都没有时说明消息没到电脑</summary>
+    public string Summary()
+    {
+        lock (gate)
+        {
+            if (received.Count == 0) return "操作：这一段一条操作都没收到（手机上的点击没传到电脑）";
+            var names = new Dictionary<string, string>
+            {
+                ["move"] = "鼠标移动", ["moveTo"] = "鼠标定位", ["btn"] = "鼠标按键", ["wheel"] = "滚轮",
+                ["touch"] = "触摸", ["text"] = "打字", ["key"] = "按键",
+            };
+            var parts = received.Select(kv => $"{(names.TryGetValue(kv.Key, out var n) ? n : kv.Key)} {kv.Value}");
+            return "操作：这一段收到 " + string.Join("、", parts) + (rejected > 0 ? $"；电脑拒收 {rejected} 次（被点的窗口可能是管理员身份运行的）" : "");
         }
     }
 
@@ -61,7 +89,10 @@ public sealed class InputInjector : IDisposable
             var m = doc.RootElement;
             lock (gate)
             {
-                switch (m.GetProperty("t").GetString())
+                var kind = m.GetProperty("t").GetString() ?? "";
+                if (kind is "move" or "moveTo" or "btn" or "wheel" or "touch" or "text" or "key")
+                    received[kind] = received.GetValueOrDefault(kind) + 1;
+                switch (kind)
                 {
                     case "move": MoveBy(Num(m, "dx"), Num(m, "dy")); break;
                     case "moveTo": MoveTo(target.X + Num(m, "x") * target.Width, target.Y + Num(m, "y") * target.Height); break;
@@ -251,7 +282,10 @@ public sealed class InputInjector : IDisposable
             t.touch.pressure = (flags & POINTER_FLAG_UP) != 0 ? 0u : 512u;
         }
         if (!InjectSyntheticPointerInput(touchDevice, arr, (uint)arr.Length))
+        {
+            rejected++;
             log("触摸：注入失败 " + Marshal.GetLastWin32Error());
+        }
         lastTouchTick = Environment.TickCount64;
     }
 
@@ -307,7 +341,10 @@ public sealed class InputInjector : IDisposable
         },
     };
 
-    static void Send(INPUT input) => SendInput(1, [input], Marshal.SizeOf<INPUT>());
+    void Send(INPUT input)
+    {
+        if (SendInput(1, [input], Marshal.SizeOf<INPUT>()) == 0) rejected++;
+    }
 
     public void Dispose()
     {

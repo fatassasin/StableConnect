@@ -780,6 +780,7 @@ public static class ScreenStream
             // 手机确实不看了：窗口最先放回（关视频、关连接有时要一秒多，别让窗口等着）
             if (now && options.Virtual) WindowMover.RestoreNow(log);
             LogNetSummary();
+            if (input != null) log(input.Summary());
             var p = ffmpeg;
             ffmpeg = null;
             try { if (p is { HasExited: false }) p.Kill(); } catch { }

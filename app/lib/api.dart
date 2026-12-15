@@ -261,7 +261,8 @@ class RemoteApi {
     if (!cursor) query['cursor'] = '0';
     if (!remember) query['remember'] = '0';
     if (!adapt) query['adapt'] = '0';
-    if (!primary && virtualSize != null) query['primary'] = '0';
+    // 明确说要不要设成主屏（电脑端不带这个参数 = 不设，照顾还不知道这个设置的老版本 App）
+    if (virtualSize != null) query['primary'] = primary ? '1' : '0';
     if (codec == 'h265') query['codec'] = 'h265';
     if (fastRecover) query['kf'] = '1';
     if (fec != 0) query['fec'] = fec < 0 ? 'auto' : '$fec';

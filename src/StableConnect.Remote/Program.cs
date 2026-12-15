@@ -424,7 +424,7 @@ api.MapGet("/ipa", () =>
 //   加 &fec=15：多发 15% 的纠错包（丢了包手机自己补，不用等电脑重发；手机不支持 FlexFEC 时不发）
 //   加 &fec=auto：纠错包自动（按路上丢包、延迟、线路、码率在 0 / 15 / 30 / 50% 之间调）
 //   加 &adapt=0：网差时也不自动降低清晰度（一直按 mbps 发）
-//   加 &primary=0：看虚拟屏幕时不把它设成主屏
+//   加 &primary=1：看虚拟屏幕时把它设成主屏（看完恢复）。不带 = 不设：老版本 App 不知道这个设置，按老样子来
 api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @virtual, int? w, int? h, int? scale, int? solo, int? cursor, int? remember, string? codec, int? kf, string? fec, int? adapt, int? primary) =>
 {
     var body = await JsonSerializer.DeserializeAsync<Dictionary<string, string>>(req.Body);
@@ -449,7 +449,7 @@ api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @
         FastRecover: kf == 1,
         Fec: fec == "auto" ? -1 : int.TryParse(fec, out var fp) ? Math.Clamp(fp, 0, 50) : 0, // &fec=15 = 多发 15%；&fec=auto = 自动
         Adapt: adapt != 0, // &adapt=0 = 网差时也不自动降低清晰度
-        Primary: primary != 0); // &primary=0 = 虚拟屏幕不设成主屏
+        Primary: primary == 1); // &primary=1 = 虚拟屏幕设成主屏
     try
     {
         var answer = await ScreenStream.StartAsync(offer, tailscaleIp, req.HttpContext.Connection.RemoteIpAddress, options, Log);
