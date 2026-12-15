@@ -135,7 +135,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     _orientationDebounce.cancel();
     DeviceShell.setImmersive(false);
     DeviceShell.setPreferredOrientations([]);
-    _playbackSession(false);
+    _stopMic(tell: false);
+    _audioSession(leaving: true);
     _screenScale.dispose();
     if (!widget.preview) WakelockPlus.disable();
     if (!widget.preview) {
@@ -202,28 +203,122 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
 
   // ── 声音 ───────────────────────────────────────────────────────────────
 
-  bool _playback = false;
+  RTCRtpTransceiver? _audioTx; // 双向的声音通道：收电脑的声音、发手机的麦克风
+  MediaStreamTrack? _remoteAudio; // 电脑的声音
+  MediaStream? _micStream; // 手机麦克风（开着时）
+  String? _sessionMode;
+  bool _micTold = false; // "麦克风已打开"的提示只说一次
 
-  /// iPhone / iPad 的声音模式：放电脑声音时用"播放"（侧边静音开关拨下也响，和手机上别的声音混着放）；
-  /// 离开实时画面后换回界面音效用的"环境音"（静音开关拨下时不响）
-  Future<void> _playbackSession(bool on) async {
-    if (on == _playback || widget.preview || !Platform.isIOS) return;
-    _playback = on;
+  /// iPhone / iPad 的声音模式：
+  ///   开着麦克风：边录边放（扬声器外放，不走听筒）；
+  ///   只开喇叭：只放（侧边静音开关拨下也响，和手机上别的声音混着放）；
+  ///   都关 / 离开实时画面：换回界面音效用的"环境音"（静音开关拨下时不响）
+  Future<void> _audioSession({bool leaving = false}) async {
+    if (widget.preview || !Platform.isIOS) return;
+    final mode = leaving
+        ? 'ambient'
+        : _micStream != null
+        ? 'talk'
+        : _prefs.pcAudio
+        ? 'play'
+        : 'ambient';
+    if (mode == _sessionMode) return;
+    _sessionMode = mode;
     try {
-      if (on) {
-        await Helper.setAppleAudioConfiguration(
-          AppleAudioConfiguration(
-            appleAudioCategory: AppleAudioCategory.playback,
-            appleAudioCategoryOptions: {AppleAudioCategoryOption.mixWithOthers},
-            appleAudioMode: AppleAudioMode.moviePlayback,
-          ),
-        );
-      } else {
-        await Sfx.restoreSession();
+      switch (mode) {
+        case 'talk':
+          await Helper.setAppleAudioConfiguration(
+            AppleAudioConfiguration(
+              appleAudioCategory: AppleAudioCategory.playAndRecord,
+              appleAudioCategoryOptions: {
+                AppleAudioCategoryOption.defaultToSpeaker,
+                AppleAudioCategoryOption.allowBluetooth,
+                AppleAudioCategoryOption.allowBluetoothA2DP,
+                AppleAudioCategoryOption.mixWithOthers,
+              },
+              appleAudioMode: AppleAudioMode.videoChat,
+            ),
+          );
+        case 'play':
+          await Helper.setAppleAudioConfiguration(
+            AppleAudioConfiguration(
+              appleAudioCategory: AppleAudioCategory.playback,
+              appleAudioCategoryOptions: {AppleAudioCategoryOption.mixWithOthers},
+              appleAudioMode: AppleAudioMode.moviePlayback,
+            ),
+          );
+        default:
+          await Sfx.restoreSession();
       }
     } catch (_) {
       // 设不了就用系统默认的，不影响画面
     }
+  }
+
+  /// 告诉电脑：喇叭（要不要电脑的声音）、麦克风（手机的声音要不要放进电脑的虚拟麦克风）
+  void _sendSound() => _send({'t': 'sound', 'pc': _prefs.pcAudio, 'mic': _micStream != null});
+
+  void _toggleSpeaker() {
+    setState(() => _prefs.pcAudio = !_prefs.pcAudio);
+    _prefs.save(api: widget.api);
+    _remoteAudio?.enabled = _prefs.pcAudio; // 手机这边马上静音 / 出声，不等电脑
+    _sendSound();
+    _audioSession();
+  }
+
+  Future<void> _toggleMic() async {
+    final on = !_prefs.mic;
+    setState(() => _prefs.mic = on);
+    _prefs.save(api: widget.api);
+    on ? await _startMic() : await _stopMic();
+  }
+
+  /// 打开手机麦克风，录的声音从声音通道发给电脑（不用重连）
+  Future<void> _startMic() async {
+    final tx = _audioTx;
+    if (widget.preview || tx == null || _micStream != null) return;
+    try {
+      final stream = await navigator.mediaDevices.getUserMedia({
+        'audio': {'echoCancellation': true, 'noiseSuppression': true, 'autoGainControl': true},
+        'video': false,
+      });
+      if (_audioTx != tx || !_prefs.mic) {
+        // 等权限的时候断开了 / 又关了
+        for (final t in stream.getTracks()) {
+          await t.stop();
+        }
+        await stream.dispose();
+        return;
+      }
+      _micStream = stream;
+      await tx.sender.replaceTrack(stream.getAudioTracks().first);
+      await _audioSession();
+      _sendSound();
+      if (mounted) setState(() {});
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _prefs.mic = false);
+      _prefs.save(api: widget.api);
+      _showMessage('打不开手机的麦克风：请到 iPhone 设置 → Reach 里允许使用麦克风');
+    }
+  }
+
+  Future<void> _stopMic({bool tell = true}) async {
+    final stream = _micStream;
+    _micStream = null;
+    if (stream == null) return;
+    try {
+      await _audioTx?.sender.replaceTrack(null);
+    } catch (_) {}
+    for (final t in stream.getTracks()) {
+      await t.stop();
+    }
+    await stream.dispose();
+    if (tell) {
+      _sendSound();
+      await _audioSession();
+    }
+    if (mounted) setState(() {});
   }
 
   // ── 连接 ───────────────────────────────────────────────────────────────
@@ -250,6 +345,11 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       _pc = pc;
 
       pc.onTrack = (event) async {
+        if (event.track.kind == 'audio') {
+          _remoteAudio = event.track;
+          event.track.enabled = _prefs.pcAudio;
+          return;
+        }
         if (event.track.kind != 'video') return;
         if (event.streams.isNotEmpty) {
           _renderer.srcObject = event.streams.first;
@@ -274,7 +374,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
             case RTCPeerConnectionState.RTCPeerConnectionStateFailed:
             case RTCPeerConnectionState.RTCPeerConnectionStateDisconnected:
               _connected = false;
-              _error = '连接断开了，点右上角重新连接';
+              _error = '连接断开了';
               _showBar = true;
             default:
               break;
@@ -285,6 +385,11 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       // 操作数据通道：触摸、鼠标、键盘、换分辨率都从这里发
       final channel = await pc.createDataChannel('input', RTCDataChannelInit()..ordered = true);
       _channel = channel;
+      channel.onDataChannelState = (state) {
+        if (state != RTCDataChannelState.RTCDataChannelOpen || pc != _pc) return;
+        _sendSound();
+        if (_prefs.mic) _startMic(); // 上次开着麦克风：接着开
+      };
       channel.onMessage = (m) {
         if (pc == _pc && !m.isBinary) _onServerMessage(m.text);
       };
@@ -293,15 +398,13 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         kind: RTCRtpMediaType.RTCRtpMediaTypeVideo,
         init: RTCRtpTransceiverInit(direction: TransceiverDirection.RecvOnly),
       );
-      // 电脑的声音：收到就自动从手机扬声器（或耳机）放出来，音量跟着手机音量键
-      final audio = _prefs.pcAudio;
-      if (audio) {
-        await _playbackSession(true);
-        await pc.addTransceiver(
-          kind: RTCRtpMediaType.RTCRtpMediaTypeAudio,
-          init: RTCRtpTransceiverInit(direction: TransceiverDirection.RecvOnly),
-        );
-      }
+      // 声音：一条双向的声音通道。电脑的声音收到就从手机扬声器（或耳机）放出来，音量跟着手机音量键；
+      // 麦克风开着时手机录的声音从这里发给电脑。喇叭、麦克风开关都在数据通道里说，不用重连
+      _audioTx = await pc.addTransceiver(
+        kind: RTCRtpMediaType.RTCRtpMediaTypeAudio,
+        init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv),
+      );
+      await _audioSession();
 
       // 生成请求，并等手机的网络地址收集完（最多 2 秒），一次性发给电脑。
       // 电脑只认 Tailscale 的地址（100.x），收到它再稍等一下（同一批的其他地址）就不用干等了
@@ -337,7 +440,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         codec: _prefs.codec,
         fastRecover: _prefs.fastRecover,
         fec: _prefs.fec,
-        audio: audio,
+        audio: _prefs.pcAudio ? 1 : 2,
       );
       if (pc != _pc) return;
       await pc.setRemoteDescription(RTCSessionDescription(answer, 'answer'));
@@ -371,8 +474,11 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       unawaited(widget.api.streamStop(now: true).catchError((_) {}));
     }
     if (leaving) _stopAlive();
+    await _stopMic(tell: false);
     _pc = null;
     _channel = null;
+    _audioTx = null;
+    _remoteAudio = null;
     if (pc != null) {
       _renderer.srcObject = null;
       await pc.close();
@@ -422,6 +528,17 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
             _serverStatus = m['msg'] as String?;
           case 'net':
             _net = NetStatus.fromJson(m);
+          case 'mic':
+            if (m['ok'] == false) {
+              // 电脑上没装虚拟麦克风：提示，按钮变回关
+              _prefs.mic = false;
+              _prefs.save(api: widget.api);
+              _stopMic();
+              _showMessage(m['why'] as String? ?? '电脑那边用不了麦克风');
+            } else if (!_micTold) {
+              _micTold = true;
+              _showMessage('麦克风已打开：电脑上的会议软件把麦克风选成 ${m['device'] ?? 'CABLE Output'}');
+            }
           case 'error':
             _serverStatus = null;
             _showMessage(m['msg'] as String? ?? '电脑那边出错了');
@@ -697,6 +814,15 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                         textAlign: TextAlign.center,
                         style: const TextStyle(color: Colors.white70),
                       ),
+                      if (_error != null) ...[
+                        const SizedBox(height: 12),
+                        FilledButton.tonalIcon(
+                          key: const ValueKey('reconnect'),
+                          onPressed: _connect,
+                          icon: const Icon(Icons.refresh),
+                          label: const Text('重新连接'),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -888,9 +1014,15 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            current,
-            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+          // 竖着拿手机、按钮多时地方小：字自动缩小，不挤出去
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                current,
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+              ),
+            ),
           ),
           const Icon(Icons.arrow_drop_down, color: Colors.white),
         ],
@@ -911,6 +1043,53 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     });
     _prefs.save(api: widget.api);
     _sendDisplay();
+  }
+
+  /// 顶部工具栏里可以自己选放不放的按钮（实时画面设置最下面"顶部工具栏"里选）
+  Widget? _barButton(String item) {
+    const white = Colors.white;
+    const off = Colors.white54;
+    switch (item) {
+      case 'input':
+        final touch = _prefs.inputMode == InputMode.touch;
+        return IconButton(
+          key: const ValueKey('bar-input'),
+          icon: Icon(touch ? Icons.touch_app : Icons.mouse, color: white),
+          tooltip: touch ? '现在：直接触控（点一下换成鼠标）' : '现在：鼠标（点一下换成直接触控）',
+          onPressed: _toggleInputMode,
+        );
+      case 'keyboard':
+        return IconButton(
+          key: const ValueKey('bar-keyboard'),
+          icon: const Icon(Icons.keyboard, color: white),
+          tooltip: '键盘',
+          onPressed: () => setState(() => _keyboard = !_keyboard),
+        );
+      case 'speaker':
+        final on = _prefs.pcAudio;
+        return IconButton(
+          key: const ValueKey('bar-speaker'),
+          icon: Icon(on ? Icons.volume_up : Icons.volume_off, color: on ? white : off),
+          tooltip: on ? '喇叭开着：手机在放电脑的声音（点一下静音）' : '喇叭关着（点一下在手机上放电脑的声音）',
+          onPressed: _toggleSpeaker,
+        );
+      case 'mic':
+        final on = _prefs.mic;
+        return IconButton(
+          key: const ValueKey('bar-mic'),
+          icon: Icon(on ? Icons.mic : Icons.mic_off, color: on ? white : off),
+          tooltip: on ? '麦克风开着：你说的话传到电脑（点一下关）' : '麦克风关着（点一下把手机的声音传到电脑）',
+          onPressed: _toggleMic,
+        );
+      case 'reconnect':
+        return IconButton(
+          key: const ValueKey('bar-reconnect'),
+          icon: const Icon(Icons.refresh, color: white),
+          tooltip: '重新连接',
+          onPressed: _connect,
+        );
+    }
+    return null;
   }
 
   Widget _topBar(BuildContext context, NetHealth health) {
@@ -945,39 +1124,27 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                         tooltip: '还原画面大小',
                         onPressed: () => setState(_resetZoom),
                       ),
-                    IconButton(
-                      icon: Icon(_prefs.inputMode == InputMode.touch ? Icons.touch_app : Icons.mouse, color: white),
-                      tooltip: _prefs.inputMode == InputMode.touch ? '现在：直接触控（点一下换成鼠标）' : '现在：鼠标（点一下换成直接触控）',
-                      onPressed: _toggleInputMode,
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.keyboard, color: white),
-                      tooltip: '键盘',
-                      onPressed: () => setState(() => _keyboard = !_keyboard),
-                    ),
+                    for (final item in _prefs.bar)
+                      if (item != 'quality') ?_barButton(item),
                     IconButton(
                       icon: const Icon(Icons.settings, color: white),
-                      tooltip: '实时画面设置（屏幕、分辨率、操作方式）',
+                      tooltip: '实时画面设置（屏幕、分辨率、操作方式、顶部放哪些按钮）',
                       onPressed: _ready ? _openSettings : null,
                     ),
-                    PopupMenuButton<String>(
-                      tooltip: '画质',
-                      initialValue: _prefs.quality,
-                      onSelected: _changeQuality,
-                      itemBuilder: (_) => [
-                        for (final q in _qualities.keys)
-                          PopupMenuItem(value: q, child: Text('$q（${_qualities[q]} Mbps）')),
-                      ],
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
-                        child: Text(_prefs.quality, style: const TextStyle(color: white)),
+                    if (_prefs.onBar('quality'))
+                      PopupMenuButton<String>(
+                        tooltip: '画质',
+                        initialValue: _prefs.quality,
+                        onSelected: _changeQuality,
+                        itemBuilder: (_) => [
+                          for (final q in _qualities.keys)
+                            PopupMenuItem(value: q, child: Text('$q（${_qualities[q]} Mbps）')),
+                        ],
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
+                          child: Text(_prefs.quality, style: const TextStyle(color: white)),
+                        ),
                       ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.refresh, color: white),
-                      tooltip: '重新连接',
-                      onPressed: _connect,
-                    ),
                     IconButton(
                       icon: const Icon(Icons.expand_less, color: white),
                       tooltip: '收起工具栏',

@@ -55,4 +55,51 @@ void main() {
     expect(find.byKey(const ValueKey('net-badge-floating')), findsNothing);
     await t.pumpWidget(const SizedBox());
   });
+
+  testWidgets('顶部工具栏：有喇叭、麦克风，没有刷新；设置里藏起麦克风后还记得开着', (t) async {
+    t.view.physicalSize = const Size(1179, 2556);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    final api = RemoteApi(host: '127.0.0.1', port: 1, token: 'x');
+    await t.runAsync(() async {
+      await t.pumpWidget(MaterialApp(home: LiveScreen(api: api, preview: true)));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await t.pump();
+    expect(find.byIcon(Icons.refresh), findsNothing);
+    expect(find.byIcon(Icons.volume_up), findsOneWidget); // 喇叭默认开
+    expect(find.byIcon(Icons.mic_off), findsOneWidget); // 麦克风默认关
+    await t.tap(find.byKey(const ValueKey('bar-speaker')));
+    await t.pump();
+    expect(find.byIcon(Icons.volume_off), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('bar-mic')));
+    await t.pump();
+    expect(find.byIcon(Icons.mic), findsOneWidget);
+
+    // 设置最下面"顶部工具栏"：藏起麦克风、加上重新连接
+    await t.tap(find.byIcon(Icons.settings));
+    await t.pumpAndSettle();
+    final micToggle = find.byKey(const ValueKey('bar-mic-toggle'));
+    await t.scrollUntilVisible(micToggle, 300, scrollable: find.byType(Scrollable).last);
+    await t.tap(micToggle);
+    await t.tap(find.byKey(const ValueKey('bar-reconnect-toggle')));
+    await t.pump();
+    Navigator.of(t.element(micToggle)).pop();
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('bar-mic')), findsNothing);
+    expect(find.byIcon(Icons.refresh), findsOneWidget);
+
+    // 再放回来：还是开着
+    await t.tap(find.byIcon(Icons.settings));
+    await t.pumpAndSettle();
+    await t.scrollUntilVisible(micToggle, 300, scrollable: find.byType(Scrollable).last);
+    await t.tap(micToggle);
+    await t.pump();
+    Navigator.of(t.element(micToggle)).pop();
+    await t.pumpAndSettle();
+    expect(find.byIcon(Icons.mic), findsOneWidget);
+    expect(find.byIcon(Icons.volume_off), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
 }

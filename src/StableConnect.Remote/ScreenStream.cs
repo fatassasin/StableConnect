@@ -46,7 +46,7 @@ public static class ScreenStream
     /// Primary = 看虚拟屏幕时把它设成主屏（任务栏、右下角系统菜单、贴边小工具跟过去），看完恢复。
     public sealed record Options(int Fps, int Mbps, bool Virtual, int Width, int Height, int Scale, bool Solo, bool Cursor = true,
         bool Remember = true, string Codec = "h264", bool FastRecover = false, int Fec = 0, bool Adapt = true,
-        bool Primary = true, bool Audio = false);
+        bool Primary = true, int Audio = 0); // Audio：0 = 不要声音，1 = 带声音、电脑声音开着，2 = 带声音、先不放电脑声音
 
     static readonly object Gate = new();
     static Session? current;
@@ -205,7 +205,10 @@ public static class ScreenStream
         long framesSent, netInfoFrames, netInfoAt = Environment.TickCount64; // 实际发出的帧数（算每秒几帧报给手机）
         readonly Task<VirtualDisplay.Screen>? prepared; // 一收到请求就开始准备的虚拟屏幕（和建连接同时做）
         readonly bool audioTrack;  // 这次连接带声音（手机要了、请求里也有 Opus）
-        PcAudio? audio;            // 正在录电脑的声音
+        PcAudio? audio;            // 正在录电脑的声音（手机上喇叭开着）
+        PhoneMic? mic;             // 正在把手机的声音放进虚拟麦克风（手机上麦克风开着）
+        bool speakerWanted, micWanted;
+        readonly object soundGate = new();
 
         public Session(IPAddress? bindIp, IPAddress? phoneIp, Options options, string ffmpegPath, Action<string> log, string offerSdp)
         {
@@ -252,13 +255,19 @@ public static class ScreenStream
             }
             pc.addTrack(track);
             // 声音：手机要了而且请求里有 Opus 才加（老版本 App 不要声音，照旧只有画面）
-            if (options.Audio && OpusPayloadType(offerSdp) is int opusPt)
+            // 两个方向都开：电脑的声音 → 手机（喇叭），手机的麦克风 → 电脑。真的发不发由手机上的两个按钮决定（数据通道里说）
+            if (options.Audio > 0 && OpusPayloadType(offerSdp) is int opusPt)
             {
                 var opus = new AudioFormat(AudioCodecsEnum.OPUS, opusPt, 48000, 2, "minptime=10;useinbandfec=1");
-                pc.addTrack(new MediaStreamTrack(opus, MediaStreamStatusEnum.SendOnly));
+                pc.addTrack(new MediaStreamTrack(opus, MediaStreamStatusEnum.SendRecv));
                 audioTrack = true;
+                speakerWanted = options.Audio == 1;
+                pc.OnRtpPacketReceived += (_, media, packet) =>
+                {
+                    if (media == SDPMediaTypesEnum.audio) mic?.Push(packet.Payload);
+                };
             }
-            else if (options.Audio) log("看屏幕：手机要声音，但请求里没有 Opus，这次只传画面");
+            else if (options.Audio > 0) log("看屏幕：手机要声音，但请求里没有 Opus，这次只传画面");
             if (options.Fec < 0) fecAuto = new FecAuto(start: 15); // 自动档先发 15%，几秒后按网络情况调
 
             pc.ondatachannel += dc =>
@@ -289,10 +298,7 @@ public static class ScreenStream
                     if (Interlocked.Exchange(ref started, 1) == 0)
                     {
                         _ = Task.Run(() => RestartCaptureAsync(first: true));
-                        if (audioTrack) audio = PcAudio.Start((duration, data) =>
-                        {
-                            if (closed == 0) pc.SendAudio(duration, data);
-                        }, log);
+                        if (audioTrack) ApplySound();
                     }
                 }
                 else if (state is RTCPeerConnectionState.failed or RTCPeerConnectionState.closed or RTCPeerConnectionState.disconnected)
@@ -429,6 +435,40 @@ public static class ScreenStream
             finally { captureGate.Release(); }
         }
 
+        /// <summary>按手机上喇叭、麦克风两个按钮的状态开 / 关录电脑声音、虚拟麦克风</summary>
+        void ApplySound()
+        {
+            string? micProblem = null;
+            bool micStarted = false;
+            lock (soundGate)
+            {
+                if (closed != 0 || started == 0) return;
+                if (speakerWanted && audio == null)
+                    audio = PcAudio.Start((duration, data) =>
+                    {
+                        if (closed == 0) pc.SendAudio(duration, data);
+                    }, log);
+                else if (!speakerWanted && audio != null)
+                {
+                    audio.Dispose();
+                    audio = null;
+                }
+                if (micWanted && mic == null)
+                {
+                    (mic, micProblem) = PhoneMic.Start(log);
+                    micStarted = mic != null;
+                }
+                else if (!micWanted && mic != null)
+                {
+                    mic.Dispose();
+                    mic = null;
+                }
+            }
+            // 告诉手机麦克风能不能用（没装虚拟麦克风时手机上提示，按钮变回关）
+            if (micProblem != null) Send(new { t = "mic", ok = false, why = micProblem });
+            else if (micStarted) Send(new { t = "mic", ok = true, device = "CABLE Output" });
+        }
+
         /// <summary>手机请求里 Opus 声音的编号（没有 = null）</summary>
         static int? OpusPayloadType(string sdp) =>
             Regex.Match(sdp, @"a=rtpmap:(\d+) opus/48000", RegexOptions.IgnoreCase) is { Success: true } m
@@ -488,6 +528,23 @@ public static class ScreenStream
             {
                 lock (Gate) { if (current == this) current = null; }
                 Close("手机退出了实时画面", now: true);
+                return;
+            }
+            if (json.StartsWith("{\"t\":\"sound\""))
+            {
+                // 手机上点了喇叭 / 麦克风：{"t":"sound","pc":true,"mic":false}
+                try
+                {
+                    using var doc = JsonDocument.Parse(json);
+                    var m = doc.RootElement;
+                    lock (soundGate)
+                    {
+                        if (m.TryGetProperty("pc", out var ps)) speakerWanted = ps.GetBoolean();
+                        if (m.TryGetProperty("mic", out var pm)) micWanted = pm.GetBoolean();
+                    }
+                    if (audioTrack) _ = Task.Run(ApplySound);
+                }
+                catch (Exception e) when (e is JsonException or InvalidOperationException) { }
                 return;
             }
             if (json.Contains("\"res\""))
@@ -837,7 +894,13 @@ public static class ScreenStream
             ffmpeg = null;
             try { if (p is { HasExited: false }) p.Kill(); } catch { }
             try { input?.Dispose(); } catch { }
-            try { audio?.Dispose(); } catch { }
+            lock (soundGate)
+            {
+                try { audio?.Dispose(); } catch { }
+                try { mic?.Dispose(); } catch { }
+                audio = null;
+                mic = null;
+            }
             try { pc.close(); } catch { }
             pacer.Dispose();
             lock (Gate) { if (current == this) current = null; }

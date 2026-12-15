@@ -57,7 +57,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// 记住实时画面（存在实时画面的设置里，手机和电脑共用）。null = 还在读
   bool? _resumeLive;
   String? _codec;
-  bool? _rememberRate, _fastRecover, _autoQuality, _pcAudio;
+  bool? _rememberRate, _fastRecover, _autoQuality;
   int? _fec;
 
   /// 虚拟屏驱动常驻（只在电脑上的界面编辑器里显示，存在电脑的 prefs-pc.json）。null = 还在读
@@ -99,7 +99,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _codec = p.codec;
         _rememberRate = p.rememberRate;
         _autoQuality = p.autoQuality;
-        _pcAudio = p.pcAudio;
         _fastRecover = p.fastRecover;
         _fec = p.fec;
       });
@@ -462,17 +461,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     value: _codec ?? 'h264',
                     onChanged: _setCodec,
                   ),
-                ),
-                _toggle(
-                  '在手机上放电脑的声音',
-                  '电脑正在放的声音（视频、音乐、提示音）手机上同时放出来，音量用手机的音量键调。'
-                      '多用大约 0.1 Mbps 流量；电脑那边照样有声音。下次连接时生效',
-                  _pcAudio ?? true,
-                  (v) {
-                    setState(() => _pcAudio = v);
-                    _setLive((p) => p.pcAudio = v);
-                  },
-                  key: const ValueKey('pc-audio-setting'),
                 ),
                 _toggle(
                   '网差时自动降低清晰度',

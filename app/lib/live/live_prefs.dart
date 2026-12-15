@@ -87,6 +87,8 @@ class LivePrefs {
     this.rememberRate = true,
     this.autoQuality = true,
     this.pcAudio = true,
+    this.mic = false,
+    List<String>? bar,
     this.netWhenCollapsed = false,
     this.codec = 'h264',
     this.fastRecover = false,
@@ -99,7 +101,8 @@ class LivePrefs {
     this.handleX = 1.0,
     this.handleY = 0.0,
     Set<String>? hiddenPresets,
-  }) : hiddenPresets = hiddenPresets ?? {};
+  }) : hiddenPresets = hiddenPresets ?? {},
+       bar = bar ?? [...defaultBar];
 
   /// true = 看虚拟屏幕（分辨率可调）；false = 看电脑主屏
   bool virtualScreen;
@@ -149,8 +152,37 @@ class LivePrefs {
   /// 网差时自动降低清晰度（关掉 = 一直按选的画质发，网差会卡但不变糊）
   bool autoQuality;
 
-  /// 电脑正在放的声音也在手机上放（多用约 0.1 Mbps）
+  /// 喇叭：电脑正在放的声音也在手机上放（多用约 0.1 Mbps）。按钮藏起来也记着开没开
   bool pcAudio;
+
+  /// 麦克风：手机录的声音传到电脑，电脑上当麦克风用（多用约 0.1 Mbps）。按钮藏起来也记着开没开
+  bool mic;
+
+  /// 顶部工具栏放哪些按钮（按这个顺序）；关闭、分辨率、设置、收起总在
+  List<String> bar;
+
+  /// 顶部工具栏能放的按钮和名字
+  static const barItems = {
+    'input': '触控 / 鼠标切换',
+    'keyboard': '键盘',
+    'speaker': '喇叭（电脑的声音）',
+    'mic': '麦克风（手机的声音传到电脑）',
+    'quality': '画质',
+    'reconnect': '重新连接',
+  };
+  static const defaultBar = ['input', 'keyboard', 'speaker', 'mic', 'quality'];
+
+  bool onBar(String item) => bar.contains(item);
+
+  /// 显示 / 隐藏一个按钮（顺序照 [barItems]）
+  void setOnBar(String item, bool on) {
+    final set = {...bar};
+    on ? set.add(item) : set.remove(item);
+    bar = [
+      for (final k in barItems.keys)
+        if (set.contains(k)) k,
+    ];
+  }
 
   /// 收起工具栏（三个点）后左上角也显示网络信息小标签
   bool netWhenCollapsed;
@@ -274,6 +306,13 @@ class LivePrefs {
         rememberRate: m['rmem'] as bool? ?? true,
         autoQuality: m['aq'] as bool? ?? true,
         pcAudio: m['audio'] as bool? ?? true,
+        mic: m['mic'] as bool? ?? false,
+        bar: m['bar'] is List
+            ? [
+                for (final k in m['bar'] as List)
+                  if (barItems.containsKey(k)) k as String,
+              ]
+            : null,
         netWhenCollapsed: m['netf'] as bool? ?? false,
         codec: m['codec'] == 'h265' ? 'h265' : 'h264',
         fastRecover: m['kf'] as bool? ?? false,
@@ -338,6 +377,8 @@ class LivePrefs {
     'rmem': rememberRate,
     'aq': autoQuality,
     'audio': pcAudio,
+    'mic': mic,
+    'bar': bar,
     'netf': netWhenCollapsed,
     'codec': codec,
     'kf': fastRecover,

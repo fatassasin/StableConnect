@@ -389,19 +389,6 @@ Future<void> showLiveSettings(
                       ],
                     ),
                   ],
-                  _label('声音'),
-                  NeuGroup(
-                    children: [
-                      toggle(
-                        '在手机上放电脑的声音',
-                        '电脑正在放的声音（视频、音乐、提示音）手机上同时放出来，音量用手机的音量键调。'
-                            '多用大约 0.1 Mbps 流量；电脑那边照样有声音。',
-                        prefs.pcAudio,
-                        (v) => change(() => prefs.pcAudio = v, reconnect: true),
-                        key: const ValueKey('pc-audio'),
-                      ),
-                    ],
-                  ),
                   _label('画面上显示'),
                   NeuGroup(
                     children: [
@@ -419,6 +406,23 @@ Future<void> showLiveSettings(
                           prefs.netWhenCollapsed,
                           (v) => change(() => prefs.netWhenCollapsed = v),
                           key: const ValueKey('net-collapsed'),
+                        ),
+                    ],
+                  ),
+                  _label('顶部工具栏'),
+                  NeuGroup(
+                    children: [
+                      for (final e in LivePrefs.barItems.entries)
+                        toggle(
+                          e.value,
+                          switch (e.key) {
+                            'speaker' => '藏起来也记着开没开：开着就照样放电脑的声音',
+                            'mic' => '藏起来也记着开没开：开着就照样把手机的声音传到电脑',
+                            _ => null,
+                          },
+                          prefs.onBar(e.key),
+                          (v) => change(() => prefs.setOnBar(e.key, v)),
+                          key: ValueKey('bar-${e.key}-toggle'),
                         ),
                     ],
                   ),
