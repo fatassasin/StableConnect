@@ -731,13 +731,18 @@ class MistBackground extends StatelessWidget {
   final Widget child;
   final Color? color;
 
+  /// false = 不画那两团光（电脑上的界面编辑器窗口大，左上角那团光像漏光）
+  static bool glows = true;
+
   @override
   Widget build(BuildContext context) => ColoredBox(
     color: color ?? Neu.bg,
     child: Stack(
       children: [
-        Positioned(left: -180, top: -120, child: _Glow(size: 420, color: Neu.p.glow1)),
-        Positioned(right: -170, top: 380, child: _Glow(size: 360, color: Neu.p.glow2)),
+        if (glows) ...[
+          Positioned(left: -180, top: -120, child: _Glow(size: 420, color: Neu.p.glow1)),
+          Positioned(right: -170, top: 380, child: _Glow(size: 360, color: Neu.p.glow2)),
+        ],
         Positioned.fill(child: child),
       ],
     ),

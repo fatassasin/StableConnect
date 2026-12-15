@@ -616,7 +616,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   child: KeyedSubtree(
                     key: ValueKey(_splash ? 'splash' : (page is _LostView ? 'lost' : 'tab$tab')),
                     // 宽屏上主页、画面、设置限定宽度居中；照片页铺满（宽了能多放几列）
-                    child: tab == 2 && !_splash ? page : MaxWidth(child: page),
+                    child: tab == 2 && !_splash ? page : _BottomFade(child: MaxWidth(child: page)),
                   ),
                 ),
               ),
@@ -630,6 +630,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
   }
+}
+
+/// 页面内容在底栏上方慢慢淡出，而不是被一刀切断（窗口矮、内容没显示完时，
+/// 下一排按钮露出来的一截和它的光影会在切口处形成一条硬边，浅色时特别明显）
+class _BottomFade extends StatelessWidget {
+  const _BottomFade({required this.child});
+
+  final Widget child;
+
+  static const _height = 28.0;
+
+  @override
+  Widget build(BuildContext context) => ShaderMask(
+    blendMode: BlendMode.dstIn,
+    shaderCallback: (r) => LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: const [Colors.black, Colors.black, Colors.transparent],
+      stops: [0, r.height <= _height ? 0 : 1 - _height / r.height, 1],
+    ).createShader(r),
+    child: child,
+  );
 }
 
 /// 底部四个按钮：当前那一页是按下去的样子
