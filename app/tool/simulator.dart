@@ -26,14 +26,17 @@ import 'package:stableconnect/app_mode.dart';
 import 'package:stableconnect/main.dart';
 import 'package:stableconnect/platform/device_shell.dart';
 import 'package:stableconnect/settings.dart';
+import 'package:stableconnect/ui/appearance.dart';
+import 'package:stableconnect/ui/neu.dart';
 
 import 'send_panel.dart';
 
-void main() {
+Future<void> main() async {
   // 模拟器 / 界面编辑器就跑在被遥控的电脑上：不能看自己的实时画面
   AppMode.onServerPc = true;
   // 打开时就是 iPhone 16 的主页（不再直接跳进"编辑主页"，要改布局点主页右上角的编辑）
   SimBinding();
+  await Appearance.load(); // 先读深色 / 浅色，外面这一圈一打开就是对的颜色
   runApp(const SimulatorApp());
 }
 
@@ -355,6 +358,7 @@ class SimulatorAppState extends State<SimulatorApp> {
     _applyPlatform();
     DeviceShell.orientations.addListener(_onLockChanged);
     DeviceShell.immersive.addListener(_rebuild);
+    Appearance.mode.addListener(_afterAppearance);
     FocusManager.instance.addListener(_onFocusChanged);
     final touch = SimBinding._instance?.touch;
     if (touch != null) {
@@ -368,6 +372,7 @@ class SimulatorAppState extends State<SimulatorApp> {
   void dispose() {
     DeviceShell.orientations.removeListener(_onLockChanged);
     DeviceShell.immersive.removeListener(_rebuild);
+    Appearance.mode.removeListener(_afterAppearance);
     FocusManager.instance.removeListener(_onFocusChanged);
     if (kDebugMode) debugDefaultTargetPlatformOverride = null;
     super.dispose();
@@ -376,6 +381,9 @@ class SimulatorAppState extends State<SimulatorApp> {
   void _rebuild() {
     if (mounted) setState(() {});
   }
+
+  /// 换了深色 / 浅色：等 App 先换好配色，外面这一圈再跟着换
+  void _afterAppearance() => WidgetsBinding.instance.addPostFrameCallback((_) => _rebuild());
 
   void _applyPlatform() {
     // 只有开发版（flutter run）能改；打包好的界面编辑器靠 StableConnectApp(platform:) 换主题
@@ -509,96 +517,170 @@ class SimulatorAppState extends State<SimulatorApp> {
 
   @override
   Widget build(BuildContext context) {
+    // 和 App 里一样算深色 / 浅色（App 在里面，外面这一圈先画，不能等 App 设好）
+    final light = Appearance.isLight(WidgetsBinding.instance.platformDispatcher.platformBrightness);
+    Neu.light = light;
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2F6F5E), brightness: Brightness.dark),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: Neu.strong,
+          brightness: light ? Brightness.light : Brightness.dark,
+          surface: Neu.bg,
+        ),
+        scaffoldBackgroundColor: Neu.bg,
+        tooltipTheme: TooltipThemeData(
+          decoration: BoxDecoration(color: Neu.p.raised, borderRadius: BorderRadius.circular(10)),
+          textStyle: TextStyle(color: Neu.text, fontSize: 12),
+        ),
       ),
       home: Scaffold(
         key: _scaffoldKey,
-        backgroundColor: const Color(0xFF1E1F22),
+        backgroundColor: Neu.bg,
         // 左上角 ≡：发文件到手机
         drawer: Drawer(
           width: 380,
-          child: SendToPhonePanel(
-            loadApi: () async {
-              final s = await SettingsStore.load();
-              return s.isComplete ? s.toApi() : null;
-            },
+          backgroundColor: Neu.bg,
+          shape: const RoundedRectangleBorder(borderRadius: BorderRadius.horizontal(right: Radius.circular(28))),
+          child: NeuPage(
+            child: SendToPhonePanel(
+              loadApi: () async {
+                final s = await SettingsStore.load();
+                return s.isComplete ? s.toApi() : null;
+              },
+            ),
           ),
         ),
-        body: Column(
-          children: [
-            _toolbar(),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Center(
-                  child: FittedBox(fit: BoxFit.scaleDown, child: _deviceFrame(context)),
+        body: NeuPage(
+          child: Column(
+            children: [
+              _toolbar(),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+                  child: Center(
+                    child: FittedBox(fit: BoxFit.scaleDown, child: _deviceFrame(context)),
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 
+  /// 工具栏上的圆形图标按钮
+  Widget _roundButton({Key? key, required String tip, required IconData icon, VoidCallback? onTap}) => Tooltip(
+    message: tip,
+    child: NeuButton(
+      key: key,
+      onTap: onTap,
+      width: 42,
+      height: 42,
+      radius: 21,
+      child: Center(child: Icon(icon, size: 20, color: onTap == null ? Neu.faint : Neu.strong)),
+    ),
+  );
+
+  /// 工具栏上的文字按钮（selected = 一直按下去的样子）
+  Widget _pillButton({required String text, required IconData icon, VoidCallback? onTap, bool selected = false}) =>
+      NeuButton(
+        onTap: onTap,
+        selected: selected,
+        height: 42,
+        radius: 21,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 18, color: onTap == null ? Neu.faint : (selected ? Neu.strong : Neu.sub)),
+            const SizedBox(width: 8),
+            Text(
+              text,
+              style: TextStyle(fontSize: 13.5, color: onTap == null ? Neu.faint : (selected ? Neu.strong : Neu.text)),
+            ),
+          ],
+        ),
+      );
+
   Widget _toolbar() {
     final rotateAllowed = device.rotatable && _allowed(!_landscape);
     final locked = device.rotatable && !rotateAllowed;
-    return Material(
-      color: const Color(0xFF2B2D31),
+    return SafeArea(
+      bottom: false,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: Wrap(
-          spacing: 12,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
+        child: Column(
           children: [
-            IconButton(
-              key: const ValueKey('send-menu'),
-              tooltip: '发文件到手机',
-              icon: const Icon(Icons.menu),
-              onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+            LayoutBuilder(
+              builder: (context, box) {
+                final wide = box.maxWidth > 980;
+                return Row(
+                  children: [
+                    _roundButton(
+                      key: const ValueKey('send-menu'),
+                      tip: '发文件到手机',
+                      icon: Icons.menu_rounded,
+                      onTap: () => _scaffoldKey.currentState?.openDrawer(),
+                    ),
+                    if (wide) ...[
+                      const SizedBox(width: 16),
+                      Text(
+                        '界面编辑器',
+                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: Neu.text),
+                      ),
+                    ],
+                    const SizedBox(width: 18),
+                    SizedBox(
+                      width: (box.maxWidth - 420).clamp(220.0, 128.0 * devices.length),
+                      child: NeuSegmented<int>(
+                        key: const ValueKey('device-choice'),
+                        items: [for (var i = 0; i < devices.length; i++) (i, devices[i].name)],
+                        value: _deviceIndex,
+                        onChanged: selectDevice,
+                      ),
+                    ),
+                    if (device.rotatable) ...[
+                      const SizedBox(width: 14),
+                      Tooltip(
+                        message: locked ? 'App 锁定了方向' : '旋转',
+                        child: _pillButton(
+                          text: _landscape ? '横屏' : '竖屏',
+                          icon: locked ? Icons.screen_lock_rotation_rounded : Icons.screen_rotation_rounded,
+                          onTap: rotateAllowed ? rotate : null,
+                        ),
+                      ),
+                    ],
+                    if (device.touch) ...[
+                      const SizedBox(width: 12),
+                      _pillButton(
+                        text: '显示手指',
+                        icon: Icons.touch_app_outlined,
+                        selected: _showFingers,
+                        onTap: () => setState(() => _showFingers = !_showFingers),
+                      ),
+                    ],
+                    const Spacer(),
+                    _roundButton(
+                      tip: 'App 从头打开',
+                      icon: Icons.restart_alt_rounded,
+                      onTap: () => setState(() => _appGeneration++),
+                    ),
+                    const SizedBox(width: 12),
+                    _roundButton(
+                      tip: '重新读取本机遥控器的令牌',
+                      icon: Icons.key_rounded,
+                      onTap: () => _loadLocalToken(force: true),
+                    ),
+                  ],
+                );
+              },
             ),
-            SegmentedButton<int>(
-              showSelectedIcon: false,
-              segments: [
-                for (var i = 0; i < devices.length; i++)
-                  ButtonSegment(value: i, label: Text(devices[i].name), icon: Icon(devices[i].icon)),
-              ],
-              selected: {_deviceIndex},
-              onSelectionChanged: (s) => selectDevice(s.first),
-            ),
-            if (device.rotatable)
-              Tooltip(
-                message: locked ? 'App 锁定了方向' : '旋转',
-                child: FilledButton.tonalIcon(
-                  onPressed: rotateAllowed ? rotate : null,
-                  icon: Icon(locked ? Icons.screen_lock_rotation : Icons.screen_rotation),
-                  label: Text(_landscape ? '横屏' : '竖屏'),
-                ),
-              ),
-            if (device.touch)
-              FilterChip(
-                label: const Text('显示手指'),
-                selected: _showFingers,
-                onSelected: (v) => setState(() => _showFingers = v),
-              ),
-            IconButton(
-              tooltip: 'App 从头打开',
-              icon: const Icon(Icons.restart_alt),
-              onPressed: () => setState(() => _appGeneration++),
-            ),
-            IconButton(
-              tooltip: '重新读取本机遥控器的令牌',
-              icon: const Icon(Icons.key),
-              onPressed: () => _loadLocalToken(force: true),
-            ),
+            const SizedBox(height: 12),
             Text(
               _note ?? (device.touch ? '拖动 = 手指 · Ctrl+拖 = 两指张合 · Shift+拖 = 两指滑动' : '鼠标就是鼠标'),
-              style: const TextStyle(color: Colors.white60, fontSize: 12),
+              style: TextStyle(color: Neu.faint, fontSize: 12),
             ),
           ],
         ),
@@ -669,10 +751,18 @@ class SimulatorAppState extends State<SimulatorApp> {
     return Container(
       padding: EdgeInsets.all(d.bezel),
       decoration: BoxDecoration(
-        color: d.isPc ? const Color(0xFF3A3C41) : Colors.black,
+        color: d.isPc ? const Color(0xFF3A3C41) : const Color(0xFF0E0E10),
         borderRadius: BorderRadius.circular(d.corner + d.bezel),
-        boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 24, offset: Offset(0, 8))],
-        border: Border.all(color: const Color(0xFF55585E), width: d.isPc ? 1 : 2),
+        // 和 App 里的按钮一样的光影：左上一点亮、右下一片影子，整台设备像放在桌面上
+        boxShadow: [
+          BoxShadow(color: Neu.p.highlight, offset: const Offset(-10, -10), blurRadius: 26),
+          BoxShadow(
+            color: Neu.light ? const Color(0x66000000) : Colors.black87,
+            offset: const Offset(14, 18),
+            blurRadius: 36,
+          ),
+        ],
+        border: Border.all(color: const Color(0xFF4A4C52), width: d.isPc ? 1 : 1.5),
       ),
       child: ClipRRect(borderRadius: BorderRadius.circular(d.corner), child: screen),
     );
@@ -692,11 +782,13 @@ class _StatusBar extends StatelessWidget {
     // iPhone 横屏时不显示状态栏
     if (device.island && landscape) return const SizedBox.shrink();
     final h = device.portraitPadding.top;
-    const style = TextStyle(
-      color: Colors.white,
+    // 浅色时用黑字（和真 iPhone 一样跟着 App 的颜色），深色时白字
+    final ink = Neu.light ? const Color(0xFF1C1C1E) : Colors.white;
+    final style = TextStyle(
+      color: ink,
       fontSize: 15,
       fontWeight: FontWeight.w600,
-      shadows: [Shadow(color: Colors.black87, blurRadius: 3)],
+      shadows: Neu.light ? null : const [Shadow(color: Colors.black87, blurRadius: 3)],
     );
     return Positioned(
       top: 0,
@@ -708,13 +800,13 @@ class _StatusBar extends StatelessWidget {
           padding: EdgeInsets.symmetric(horizontal: device.island ? 34 : 20),
           child: Row(
             children: [
-              const Text('9:41', style: style),
+              Text('9:41', style: style),
               const Spacer(),
-              Icon(Icons.signal_cellular_alt, size: 16, color: Colors.white, shadows: style.shadows),
+              Icon(Icons.signal_cellular_alt, size: 16, color: ink, shadows: style.shadows),
               const SizedBox(width: 5),
-              Icon(Icons.wifi, size: 16, color: Colors.white, shadows: style.shadows),
+              Icon(Icons.wifi, size: 16, color: ink, shadows: style.shadows),
               const SizedBox(width: 5),
-              Icon(Icons.battery_full, size: 18, color: Colors.white, shadows: style.shadows),
+              Icon(Icons.battery_full, size: 18, color: ink, shadows: style.shadows),
             ],
           ),
         ),
@@ -765,9 +857,9 @@ class _HomeIndicator extends StatelessWidget {
             width: landscape ? 200 : 134,
             height: 5,
             decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: dim ? 0.25 : 0.7),
+              color: (Neu.light ? Colors.black : Colors.white).withValues(alpha: dim ? 0.25 : 0.7),
               borderRadius: BorderRadius.circular(3),
-              boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 2)],
+              boxShadow: Neu.light ? null : const [BoxShadow(color: Colors.black45, blurRadius: 2)],
             ),
           ),
         ),

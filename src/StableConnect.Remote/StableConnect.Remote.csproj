@@ -4,6 +4,8 @@
     <!-- net8.0-windows + UseWindowsForms：要用 WinForms 里的剪贴板和截屏 API -->
     <TargetFramework>net8.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
+    <!-- UseWPF：只为了用 Windows 自带的"界面自动化"（UI Automation）读 Chrome 窗口里有哪些标签页（WindowOrder.cs） -->
+    <UseWPF>true</UseWPF>
     <!-- WinExe：没有黑色命令行窗口，只在任务栏右下角显示一个图标（见 Tray.cs）。运行记录在 data\logs 里 -->
     <OutputType>WinExe</OutputType>
     <ApplicationIcon>app.ico</ApplicationIcon>
@@ -16,6 +18,11 @@
     <RootNamespace>StableConnect.Remote</RootNamespace>
     <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 开了 UseWPF 后 SDK 不再自动 using System.IO（怕和 WPF 的 Path 撞名），这里加回来 -->
+    <Using Include="System.IO" />
+  </ItemGroup>
 
   <ItemGroup>
     <!-- WinForms 的隐式 using 会和 ASP.NET Core 的类型重名，关掉，用到的地方显式 using -->

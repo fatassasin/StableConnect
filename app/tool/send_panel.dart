@@ -9,6 +9,7 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stableconnect/api.dart';
+import 'package:stableconnect/ui/neu.dart';
 
 class SendToPhonePanel extends StatefulWidget {
   const SendToPhonePanel({super.key, required this.loadApi, this.pickFiles = _pick, this.pickFolder = _pickFolder});
@@ -129,16 +130,16 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
     required VoidCallback onOpen,
     required VoidCallback onChange,
   }) {
-    final text = Theme.of(context).textTheme;
     return Padding(
-      padding: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.only(top: 10),
       child: Row(
         children: [
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(label, style: text.labelMedium),
+                Text(label, style: TextStyle(fontSize: 12.5, color: Neu.sub)),
+                const SizedBox(height: 2),
                 Tooltip(
                   message: path ?? '',
                   child: Text(
@@ -146,17 +147,21 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
                     key: ValueKey('$key-path'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: text.bodySmall,
+                    style: TextStyle(fontSize: 12, color: Neu.faint),
                   ),
                 ),
               ],
             ),
           ),
-          IconButton(tooltip: '在电脑上打开', icon: const Icon(Icons.folder_open), onPressed: _api == null ? null : onOpen),
+          IconButton(
+            tooltip: '在电脑上打开',
+            icon: Icon(Icons.folder_open_rounded, color: Neu.sub, size: 20),
+            onPressed: _api == null ? null : onOpen,
+          ),
           TextButton(
             key: ValueKey('$key-change'),
             onPressed: _folders == null ? null : onChange,
-            child: const Text('更改…'),
+            child: Text('更改…', style: TextStyle(color: Neu.strong)),
           ),
         ],
       ),
@@ -195,32 +200,35 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
     final files = _files ?? const <RemoteFile>[];
     return SafeArea(
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(22, 18, 18, 18),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               children: [
-                Expanded(child: Text('发文件到手机', style: text.titleLarge)),
+                Expanded(
+                  child: Text(
+                    '发文件到手机',
+                    style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: Neu.text),
+                  ),
+                ),
                 IconButton(
                   tooltip: '关闭',
-                  icon: const Icon(Icons.close),
+                  icon: Icon(Icons.close_rounded, color: Neu.sub),
                   onPressed: () => Navigator.of(context).maybePop(),
                 ),
               ],
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 6),
             Text(
               '放进来的照片、视频，手机开着 Reach 就会自动存进相册（也可以在手机主页点“从电脑收照片”挑着存）。'
               '不会复制文件，电脑上的原文件不动。',
-              style: text.bodySmall,
+              style: TextStyle(fontSize: 12, color: Neu.faint, height: 1.5),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
             DropTarget(
               enable: !_adding,
               onDragEntered: (_) => setState(() => _dragging = true),
@@ -229,34 +237,40 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
                 setState(() => _dragging = false);
                 _send([for (final f in d.files) f.path]);
               },
-              child: AnimatedContainer(
+              // 凹进去的一块；拖着文件进来时变成鼓起来的
+              child: NeuBox(
                 key: const ValueKey('drop-zone'),
-                duration: const Duration(milliseconds: 120),
-                height: 150,
-                decoration: BoxDecoration(
-                  color: _dragging ? scheme.primaryContainer : scheme.surfaceContainerHighest.withValues(alpha: 0.5),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: _dragging ? scheme.primary : scheme.outlineVariant, width: 2),
-                ),
+                style: _dragging ? NeuStyle.raised : NeuStyle.inset,
+                radius: 24,
+                height: 170,
                 child: _adding
-                    ? const Center(child: CircularProgressIndicator())
+                    ? Center(child: CircularProgressIndicator(color: Neu.sub, strokeWidth: 2.5))
                     : Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(Icons.file_download_outlined, size: 40, color: scheme.primary),
+                          Icon(Icons.file_download_outlined, size: 36, color: _dragging ? Neu.strong : Neu.sub),
                           const SizedBox(height: 8),
-                          Text(_dragging ? '松开就放进去' : '把照片、视频拖到这里'),
-                          const SizedBox(height: 8),
-                          FilledButton.tonalIcon(
+                          Text(_dragging ? '松开就放进去' : '把照片、视频拖到这里', style: TextStyle(fontSize: 13.5, color: Neu.text)),
+                          const SizedBox(height: 14),
+                          NeuButton(
                             key: const ValueKey('pick-files'),
-                            onPressed: _api == null
+                            onTap: _api == null
                                 ? null
                                 : () async {
                                     final paths = await widget.pickFiles();
                                     if (paths.isNotEmpty) await _send(paths);
                                   },
-                            icon: const Icon(Icons.folder_open),
-                            label: const Text('选择文件…'),
+                            height: 40,
+                            radius: 20,
+                            padding: const EdgeInsets.symmetric(horizontal: 18),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.folder_open_rounded, size: 18, color: Neu.strong),
+                                const SizedBox(width: 8),
+                                Text('选择文件…', style: TextStyle(fontSize: 13.5, color: Neu.strong)),
+                              ],
+                            ),
                           ),
                         ],
                       ),
@@ -264,10 +278,10 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
             ),
             if (_error != null)
               Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(_error!, style: TextStyle(color: scheme.error)),
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(_error!, style: TextStyle(color: Neu.red, fontSize: 12.5)),
               ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 20),
             Row(
               children: [
                 Expanded(
@@ -277,14 +291,18 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
                         : files.isEmpty
                         ? '没有等手机来取的文件'
                         : '等手机来取（${files.length} 个）',
-                    style: text.titleSmall,
+                    style: Neu.label,
                   ),
                 ),
                 if (files.isNotEmpty)
-                  TextButton(key: const ValueKey('outbox-clear'), onPressed: _clear, child: const Text('全部不发了')),
+                  TextButton(
+                    key: const ValueKey('outbox-clear'),
+                    onPressed: _clear,
+                    child: Text('全部不发了', style: TextStyle(color: Neu.sub, fontSize: 12.5)),
+                  ),
               ],
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 6),
             Expanded(
               child: ListView(
                 children: [
@@ -292,46 +310,60 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
                     ListTile(
                       key: ValueKey('outbox-${f.name}'),
                       dense: true,
-                      contentPadding: EdgeInsets.zero,
+                      contentPadding: const EdgeInsets.only(left: 4),
                       leading: Icon(
                         f.isImage
                             ? Icons.image_outlined
                             : f.isVideo
                             ? Icons.movie_outlined
                             : Icons.insert_drive_file_outlined,
+                        color: Neu.sub,
                       ),
                       title: Tooltip(
                         message: f.path ?? f.name,
-                        child: Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        child: Text(
+                          f.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: Neu.text, fontSize: 13.5),
+                        ),
                       ),
-                      subtitle: Text(formatSize(f.size)),
+                      subtitle: Text(formatSize(f.size), style: TextStyle(color: Neu.faint, fontSize: 11.5)),
                       trailing: IconButton(
                         tooltip: '不发了（只从列表里去掉，原文件不删）',
-                        icon: const Icon(Icons.close),
+                        icon: Icon(Icons.close, color: Neu.sub, size: 18),
                         onPressed: () => _remove(f),
                       ),
                     ),
                 ],
               ),
             ),
-            const Divider(),
-            Text('电脑上的文件夹', style: text.titleSmall),
-            _folderRow(
-              key: 'folder-inbox',
-              label: '手机传来的存到',
-              path: _folders?.inbox,
-              onOpen: _open,
-              onChange: _changeFolder,
-            ),
-            if (_folders case final f? when f.inbox != f.inboxDefault && f.inboxDefault.isNotEmpty)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  key: const ValueKey('folders-default'),
-                  onPressed: () => _setInbox(''),
-                  child: const Text('恢复默认位置（图片\\StableConnect\\来自手机）'),
+            const SizedBox(height: 8),
+            NeuGroup(
+              padding: const EdgeInsets.fromLTRB(16, 6, 6, 12),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text('电脑上的文件夹', style: TextStyle(fontSize: 13.5, color: Neu.text)),
                 ),
-              ),
+                _folderRow(
+                  key: 'folder-inbox',
+                  label: '手机传来的存到',
+                  path: _folders?.inbox,
+                  onOpen: _open,
+                  onChange: _changeFolder,
+                ),
+                if (_folders case final f? when f.inbox != f.inboxDefault && f.inboxDefault.isNotEmpty)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      key: const ValueKey('folders-default'),
+                      onPressed: () => _setInbox(''),
+                      child: Text('恢复默认位置（图片\\StableConnect\\来自手机）', style: TextStyle(color: Neu.sub, fontSize: 12.5)),
+                    ),
+                  ),
+              ],
+            ),
           ],
         ),
       ),

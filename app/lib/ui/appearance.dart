@@ -1,14 +1,14 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// 外观：日间（白灰）/ 夜间（碳黑）/ 跟随系统。
+/// 外观：浅色（白灰）/ 深色（碳黑）/ 跟随系统。
 /// 手机和电脑上的界面编辑器共用（跟按键声音那些一起存在电脑上），每台设备也各留一份。
 class Appearance {
   Appearance._();
 
   static const modes = ['system', 'light', 'dark'];
 
-  /// 'system' / 'light' / 'dark'（默认夜间，和以前一样）
+  /// 'system' / 'light' / 'dark'（默认深色，和以前一样）
   static final mode = ValueNotifier<String>('dark');
 
   static const _key = 'appearance';
@@ -29,7 +29,7 @@ class Appearance {
     } catch (_) {}
   }
 
-  /// 现在该不该用日间配色
+  /// 现在该不该用浅色配色
   static bool isLight(Brightness system) => switch (mode.value) {
     'light' => true,
     'system' => system == Brightness.light,

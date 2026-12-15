@@ -526,7 +526,8 @@ public static class ScreenStream
                     await Task.Delay(500); // 刚换完分辨率，等显卡切好再开始抓
                 }
                 if (closed != 0) return;
-                if (first) WindowOrder.Apply(log); // 按手机上排好的顺序把窗口叠好（只改前后，不挪位置）
+                if (first) // 按手机上排好的顺序把窗口叠好（只改前后，不挪位置）；放在后台做，读浏览器标签页要一点时间，不耽误开画面
+                    _ = Task.Run(() => { try { WindowOrder.Apply(log); } catch (Exception e) { log($"窗口：叠放顺序没排成（{e.Message}）"); } });
 
                 if (input == null) input = new InputInjector(screen, log);
                 else input.SetTarget(screen);

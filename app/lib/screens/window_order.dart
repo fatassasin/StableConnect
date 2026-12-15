@@ -9,6 +9,8 @@ import '../ui/sfx.dart';
 /// "画面"页里的窗口叠放顺序：读电脑上现在开着的程序，拖动排好（越上面越在最前），存在电脑上
 /// （data\prefs-winorder.json）。以后每次进入实时画面，电脑按这个顺序把这些程序的窗口叠好；
 /// 列表里没有的程序不动。
+/// 浏览器（Chrome、Edge…）每个窗口单独一条，用窗口里的标签页来认：换了网页、切了标签页，
+/// 只要还有一个标签页对得上就认得出来。
 class WindowOrderSection extends StatefulWidget {
   const WindowOrderSection({super.key, required this.api});
 
@@ -19,10 +21,16 @@ class WindowOrderSection extends StatefulWidget {
 }
 
 class _Entry {
-  _Entry(this.app, this.name, {this.title = '', this.open = false});
+  _Entry(this.app, this.name, {this.title = '', this.open = false, this.tabs = const []});
 
   final String app;
   String name, title;
+
+  /// 浏览器窗口里的标签页（用来认是哪个窗口）
+  List<String> tabs;
+
+  bool get isBrowserWindow => app.contains('#');
+  String get program => app.split('#').first.toLowerCase();
 
   /// 现在电脑上开着
   bool open;
@@ -32,6 +40,9 @@ class _WindowOrderSectionState extends State<WindowOrderSection> {
   static const _prefsName = 'winorder';
 
   List<_Entry> _entries = [];
+
+  /// 展开看标签页的浏览器窗口
+  final _expanded = <String>{};
   bool _loaded = false, _reading = false;
   String? _error;
 
@@ -47,10 +58,19 @@ class _WindowOrderSectionState extends State<WindowOrderSection> {
     try {
       final m = await api.prefs(_prefsName);
       final names = (m?['names'] as Map?)?.cast<String, dynamic>() ?? const {};
+      final tabs = (m?['tabs'] as Map?)?.cast<String, dynamic>() ?? const {};
       final order = [for (final a in (m?['order'] as List? ?? const [])) ?(a is String ? a : null)];
       if (!mounted) return;
       setState(() {
-        _entries = [for (final a in order) _Entry(a, names[a] as String? ?? a)];
+        _entries = [
+          for (final a in order)
+            _Entry(
+              a,
+              names[a] as String? ?? a,
+              title: a.contains('#') ? a.substring(a.indexOf('#') + 1) : '',
+              tabs: [for (final t in (tabs[a] as List? ?? const [])) ?(t is String ? t : null)],
+            ),
+        ];
         _loaded = true;
       });
     } on ApiException catch (e) {
@@ -58,7 +78,24 @@ class _WindowOrderSectionState extends State<WindowOrderSection> {
     }
   }
 
-  /// 读电脑上现在开着的窗口：已经排好的保持顺序（标上开没开着），新的加在最后
+  /// 两个网页标题算不算同一个（和电脑上 WindowOrder.SameTitle 一样）
+  static bool _same(String a, String b) {
+    a = a.trim().toLowerCase();
+    b = b.trim().toLowerCase();
+    if (a.isEmpty || b.isEmpty) return false;
+    if (a == b) return true;
+    return (a.length < b.length ? a.length : b.length) >= 6 && (a.startsWith(b) || b.startsWith(a));
+  }
+
+  /// 保存的浏览器窗口和现在的窗口有几个标签页对得上
+  static int _score(_Entry e, PcWindow w) {
+    final want = e.tabs.isEmpty ? [e.title] : e.tabs;
+    final have = [...w.tabs, w.title];
+    return want.where((t) => have.any((h) => _same(t, h))).length;
+  }
+
+  /// 读电脑上现在开着的窗口：已经排好的保持顺序（标上开没开着），新的加在最后。
+  /// 浏览器窗口按标签页认；以前整个浏览器算一条的，换成它现在的每个窗口（放在原来的位置）
   Future<void> _read() async {
     final api = widget.api;
     if (api == null || _reading) return;
@@ -66,20 +103,67 @@ class _WindowOrderSectionState extends State<WindowOrderSection> {
     try {
       final now = await api.windows();
       if (!mounted) return;
-      final byApp = {for (final w in now) w.app.toLowerCase(): w};
-      final known = <String>{};
+      final used = <PcWindow>{};
+
+      // 1. 浏览器窗口：标签页对上最多的配成一对
+      final pairs = <(_Entry, PcWindow, int)>[];
+      for (final e in _entries.where((e) => e.isBrowserWindow)) {
+        for (final w in now.where((w) => w.isBrowserWindow && w.program.toLowerCase() == e.program)) {
+          final s = _score(e, w);
+          if (s > 0) pairs.add((e, w, s));
+        }
+      }
+      pairs.sort((a, b) => b.$3.compareTo(a.$3));
+      final matched = <_Entry, PcWindow>{};
+      for (final (e, w, _) in pairs) {
+        if (matched.containsKey(e) || used.contains(w)) continue;
+        matched[e] = w;
+        used.add(w);
+      }
+
+      // 2. 普通程序按程序名
+      final byApp = {for (final w in now.where((w) => !w.isBrowserWindow)) w.app.toLowerCase(): w};
+      final next = <_Entry>[];
       for (final e in _entries) {
+        if (e.isBrowserWindow) {
+          final w = matched[e];
+          e.open = w != null;
+          if (w != null) {
+            e.name = w.name;
+            e.title = w.title;
+            e.tabs = w.tabs;
+          }
+          next.add(e);
+          continue;
+        }
+        // 以前整个浏览器算一条：换成它现在开着的每个窗口
+        final split = now.where(
+          (w) => w.isBrowserWindow && w.program.toLowerCase() == e.app.toLowerCase() && !used.contains(w),
+        );
+        if (split.isNotEmpty) {
+          for (final w in split.toList()) {
+            used.add(w);
+            next.add(_Entry(_uniqueKey(w.app, next), w.name, title: w.title, tabs: w.tabs, open: true));
+          }
+          continue;
+        }
         final w = byApp[e.app.toLowerCase()];
         e.open = w != null;
         if (w != null) {
           e.name = w.name;
           e.title = w.title;
+          used.add(w);
         }
-        known.add(e.app.toLowerCase());
+        next.add(e);
       }
+
+      // 3. 新开的加在最后
       for (final w in now) {
-        if (known.add(w.app.toLowerCase())) _entries.add(_Entry(w.app, w.name, title: w.title, open: true));
+        if (used.contains(w)) continue;
+        if (!w.isBrowserWindow && next.any((e) => e.app.toLowerCase() == w.app.toLowerCase())) continue;
+        next.add(_Entry(_uniqueKey(w.app, next), w.name, title: w.title, tabs: w.tabs, open: true));
       }
+      _entries = next;
       _error = null;
       _save();
     } on ApiException catch (e) {
@@ -87,6 +171,15 @@ class _WindowOrderSectionState extends State<WindowOrderSection> {
     } finally {
       if (mounted) setState(() => _reading = false);
     }
+  }
+
+  /// 保存用的名字不能重复（两个窗口开着同一个网页时加个"(2)"）
+  static String _uniqueKey(String key, List<_Entry> list) {
+    var k = key;
+    for (var i = 2; list.any((e) => e.app == k); i++) {
+      k = '$key ($i)';
+    }
+    return k;
   }
 
   void _save() {
@@ -98,6 +191,10 @@ class _WindowOrderSectionState extends State<WindowOrderSection> {
           .savePrefs(_prefsName, {
             'order': [for (final e in _entries) e.app],
             'names': {for (final e in _entries) e.app: e.name},
+            'tabs': {
+              for (final e in _entries)
+                if (e.isBrowserWindow) e.app: e.tabs.isEmpty ? [e.title] : e.tabs,
+            },
           })
           .then((_) {}, onError: (_) {}),
     );
@@ -167,13 +264,22 @@ class _WindowOrderSectionState extends State<WindowOrderSection> {
     );
   }
 
+  /// 第二行小字：浏览器窗口 = "Google Chrome · 共 3 个标签页"；普通程序 = 最前面那个窗口的标题
+  String _subtitle(_Entry e) {
+    if (e.isBrowserWindow) {
+      final n = e.tabs.length;
+      final tabs = n > 1 ? ' · $n 个标签页（点开看）' : '';
+      return e.open ? '${e.name} 窗口$tabs' : '${e.name} · 现在没开着';
+    }
+    return e.open ? (e.title.isEmpty ? e.app : e.title) : '现在没开着';
+  }
+
   Widget _row(int i) {
     final e = _entries[i];
     final color = e.open ? Neu.text : Neu.faint;
-    return Container(
-      key: ValueKey(e.app),
+    final expanded = _expanded.contains(e.app) && e.tabs.length > 1;
+    final row = SizedBox(
       height: 56,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
       child: Row(
         children: [
           SizedBox(
@@ -189,13 +295,13 @@ class _WindowOrderSectionState extends State<WindowOrderSection> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  e.name,
+                  e.isBrowserWindow ? (e.title.isEmpty ? e.name : e.title) : e.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 14.5, color: color),
                 ),
                 Text(
-                  e.open ? (e.title.isEmpty ? e.app : e.title) : '现在没开着',
+                  _subtitle(e),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 11, color: Neu.faint),
@@ -221,6 +327,43 @@ class _WindowOrderSectionState extends State<WindowOrderSection> {
               child: Icon(Icons.drag_indicator_rounded, size: 20, color: Neu.sub),
             ),
           ),
+        ],
+      ),
+    );
+    return Container(
+      key: ValueKey(e.app),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 浏览器窗口：点一下展开 / 收起它里面的标签页
+          if (e.tabs.length > 1)
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => setState(() => expanded ? _expanded.remove(e.app) : _expanded.add(e.app)),
+              child: row,
+            )
+          else
+            row,
+          if (expanded)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(26, 0, 48, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final t in e.tabs)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 3),
+                      child: Text(
+                        '· $t',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: Neu.sub),
+                      ),
+                    ),
+                ],
+              ),
+            ),
         ],
       ),
     );

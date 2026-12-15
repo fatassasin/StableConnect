@@ -7,7 +7,7 @@ import 'ui/appearance.dart';
 import 'ui/mascot.dart';
 import 'ui/sfx.dart';
 
-/// 手机和电脑上的界面编辑器共用的 App 设置：外观（日间 / 夜间）、吉祥物、按键声音、滑条刻度声音、震动。
+/// 手机和电脑上的界面编辑器共用的 App 设置：外观（浅色 / 深色）、吉祥物、按键声音、滑条刻度声音、震动。
 ///
 /// 和实时画面设置一样存在电脑上（data\prefs-app.json）；每台设备也各留一份，连不上电脑时用自己的。
 /// 什么时候同步：
@@ -29,21 +29,13 @@ class AppSettingsSync {
     'sfxTicks': Sfx.ticks.value,
     'haptics': Sfx.haptics.value,
     'appearance': Appearance.mode.value,
-    'sfxSound': Sfx.sound.value,
   };
 
   /// 从电脑取设置（电脑上还没有 = 把这台设备的设置传上去，当作大家的起点）
   static Future<void> pull(RemoteApi api) async {
     _api = api;
     try {
-      await Future.wait([
-        Mascot.load(),
-        Sfx.keys.load(),
-        Sfx.ticks.load(),
-        Sfx.haptics.load(),
-        Appearance.load(),
-        Sfx.loadSound(),
-      ]);
+      await Future.wait([Mascot.load(), Sfx.keys.load(), Sfx.ticks.load(), Sfx.haptics.load(), Appearance.load()]);
       final m = await api.prefs(_name);
       if (m == null) {
         await api.savePrefs(_name, _current);
@@ -70,11 +62,6 @@ class AppSettingsSync {
     await one('sfxKeys', Sfx.keys.value, Sfx.keys.set);
     await one('sfxTicks', Sfx.ticks.value, Sfx.ticks.set);
     await one('haptics', Sfx.haptics.value, Sfx.haptics.set);
-    final snd = m['sfxSound'];
-    if (snd is String && snd != Sfx.sound.value && Sfx.sounds.any((e) => e.$1 == snd)) {
-      await Sfx.setSound(snd);
-      changed = true;
-    }
     final look = m['appearance'];
     if (look is String && Appearance.modes.contains(look) && look != Appearance.mode.value) {
       await Appearance.set(look);

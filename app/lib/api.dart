@@ -609,16 +609,23 @@ class PcStatus {
 
 /// 电脑上开着的一个程序（可能有几个窗口）
 class PcWindow {
-  const PcWindow({required this.app, required this.name, required this.title, required this.count});
+  const PcWindow({
+    required this.app,
+    required this.name,
+    required this.title,
+    required this.count,
+    this.tabs = const [],
+  });
 
   factory PcWindow.fromJson(Map<String, dynamic> m) => PcWindow(
     app: m['app'] as String? ?? '',
     name: m['name'] as String? ?? '',
     title: m['title'] as String? ?? '',
     count: m['count'] as int? ?? 1,
+    tabs: [for (final t in (m['tabs'] as List? ?? const [])) ?(t is String ? t : null)],
   );
 
-  /// 程序名（不带 .exe），保存顺序时用它认程序
+  /// 保存顺序时用的名字：普通程序 = 程序名（不带 .exe）；浏览器每个窗口一条 = "chrome#网页标题"
   final String app;
 
   /// 好看的名字（比如"Google Chrome"）
@@ -629,6 +636,15 @@ class PcWindow {
 
   /// 有几个窗口
   final int count;
+
+  /// 浏览器窗口里的标签页标题（别的程序是空的）
+  final List<String> tabs;
+
+  /// 浏览器的一个窗口（不是整个程序）
+  bool get isBrowserWindow => app.contains('#');
+
+  /// 程序名（"chrome#网页" → "chrome"）
+  String get program => app.split('#').first;
 }
 
 /// 电脑上装的一个程序（开始菜单里的快捷方式）

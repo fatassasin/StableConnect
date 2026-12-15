@@ -18,6 +18,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stableconnect/layout/layout_editor_screen.dart';
 import 'package:stableconnect/main.dart';
+import 'package:stableconnect/ui/neu.dart';
+
+import 'simulator.dart';
+
 import 'package:stableconnect/ui/appearance.dart';
 import 'package:stableconnect/ui/sfx.dart';
 
@@ -54,6 +58,9 @@ Future<void> _fonts() async {
 }
 
 /// 转发到本机遥控器；屏幕截图 / 实时画面截图 / 文件缩略图换成灰色占位图
+/// 画哪种颜色：替换电脑上存的共用设置里的"外观"（不然 App 会跟着电脑上存的那个走）
+String? _forceAppearance;
+
 Future<HttpServer> _proxy() async {
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   final client = HttpClient();
@@ -68,6 +75,28 @@ Future<HttpServer> _proxy() async {
         await req.drain<void>();
         res.headers.contentType = ContentType('image', 'png');
         res.add(gray);
+        await res.close();
+        return;
+      }
+      // 截图不改电脑上存的任何设置
+      if (path.contains('/prefs/') && req.method != 'GET') {
+        await req.drain<void>();
+        res.headers.contentType = ContentType.json;
+        res.write('{}');
+        await res.close();
+        return;
+      }
+      if (path.endsWith('/prefs/app') && _forceAppearance != null) {
+        final back =
+            await (await client.getUrl(Uri.parse('http://127.0.0.1:18765${req.uri}'))
+                  ..headers.set('X-Token', req.headers.value('X-Token') ?? ''))
+                .close();
+        final text = await back.transform(utf8.decoder).join();
+        final m = jsonDecode(text.isEmpty ? '{}' : text);
+        if (m is Map) m['appearance'] = _forceAppearance;
+        res.statusCode = back.statusCode;
+        res.headers.contentType = ContentType.json;
+        res.write(jsonEncode(m));
         await res.close();
         return;
       }
@@ -110,6 +139,59 @@ void main() {
   tearDownAll(() => proxy.close(force: true));
 
   final only = Platform.environment['SHOTS']; // 只画某几种：SHOTS=iphone16,pc
+
+  // 电脑上的界面编辑器整个窗口（SHOTS=sim）
+  if (only != null && only.split(',').contains('sim')) {
+    for (final mode in ['dark', 'light']) {
+      testWidgets('sim $mode', (tester) async {
+        // ignore: invalid_use_of_visible_for_testing_member
+        FlutterSecureStorage.setMockInitialValues({
+          'host': '127.0.0.1',
+          'port': '${proxy.port}',
+          'token': _token(),
+          'appearance': mode,
+        });
+        HttpOverrides.global = null;
+        debugDisableShadows = false;
+        Appearance.mode.value = mode;
+        _forceAppearance = mode;
+        tester.view.physicalSize = const Size(1400, 960);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final key = GlobalKey();
+        await tester.pumpWidget(RepaintBoundary(key: key, child: const SimulatorApp(autoToken: false)));
+        Future<void> settle(int ms) async {
+          for (var i = 0; i < ms ~/ 100; i++) {
+            await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+            await tester.pump(const Duration(milliseconds: 100));
+          }
+        }
+
+        Future<void> shot(String page) async {
+          await settle(600);
+          final boundary = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+          final bytes = await tester.runAsync(() async {
+            final img = await boundary.toImage();
+            final png = await img.toByteData(format: ui.ImageByteFormat.png);
+            return png!.buffer.asUint8List();
+          });
+          File('$_out/sim-$mode-$page.png').writeAsBytesSync(bytes!);
+        }
+
+        await settle(4000);
+        await shot('window');
+        await tester.tap(find.byKey(const ValueKey('send-menu')));
+        await settle(2500);
+        await shot('drawer');
+        await tester.pumpWidget(const SizedBox());
+        await settle(300);
+        await tester.pump(const Duration(seconds: 20));
+        await tester.pump(const Duration(minutes: 2));
+        Neu.light = false;
+        debugDisableShadows = true;
+      });
+    }
+  }
   for (final (name, size, dpr, platform, pad) in _devices) {
     if (only != null && !only.split(',').contains(name)) continue;
     for (final mode in ['dark', 'light']) {
@@ -124,6 +206,7 @@ void main() {
         HttpOverrides.global = null;
         debugDisableShadows = false; // 测试默认把影子画成没有模糊的硬边，这里要看真实的光影
         Appearance.mode.value = mode;
+        _forceAppearance = mode;
         tester.view.physicalSize = size * dpr;
         tester.view.devicePixelRatio = dpr;
         tester.view.padding = FakeViewPadding(

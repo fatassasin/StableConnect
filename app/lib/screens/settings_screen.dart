@@ -13,7 +13,7 @@ import '../ui/reach_icons.dart';
 import '../ui/sfx.dart';
 import '../update.dart';
 
-/// 设置页：连接到电脑（地址、端口、令牌，可以先测试再保存）、外观（日间 / 夜间、吉祥物）、
+/// 设置页：连接到电脑（地址、端口、令牌，可以先测试再保存）、外观（浅色 / 深色、吉祥物）、
 /// 声音和震动、照片、其他。
 /// 第一次打开 App 时单独弹出来（只有连接那一块），平时是底部"设置"那一页
 class SettingsScreen extends StatefulWidget {
@@ -360,14 +360,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _heading('外观'),
             NeuGroup(
               children: [
-                const NeuRow(title: '颜色', subtitle: '夜间是碳黑雾面，日间是白灰雾面；跟随系统 = 手机开深色模式时用夜间'),
+                const NeuRow(title: '颜色', subtitle: '深色是碳黑雾面，浅色是白灰雾面；跟随系统 = 手机开深色模式时用深色'),
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: ValueListenableBuilder(
                     valueListenable: Appearance.mode,
                     builder: (context, mode, _) => NeuSegmented<String>(
                       key: const ValueKey('appearance-choice'),
-                      items: const [('system', '跟随系统'), ('light', '日间'), ('dark', '夜间')],
+                      items: const [('system', '跟随系统'), ('light', '浅色'), ('dark', '深色')],
                       value: mode,
                       onChanged: (v) => _shared(() => Appearance.set(v)),
                     ),
@@ -392,19 +392,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               builder: (context, _, _) => NeuGroup(
                 children: [
                   _toggle('按键声音', '按按钮时轻轻一声', Sfx.keys.value, (v) => _shared(() => Sfx.keys.set(v))),
-                  if (Sfx.keys.value)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 12, top: 2),
-                      child: NeuSegmented<String>(
-                        key: const ValueKey('sfx-sound'),
-                        items: Sfx.sounds,
-                        value: Sfx.sound.value,
-                        onChanged: (v) => _shared(() async {
-                          await Sfx.setSound(v);
-                          Sfx.preview();
-                        }),
-                      ),
-                    ),
                   _toggle('滑条刻度声音', '拖动时一格一响', Sfx.ticks.value, (v) => _shared(() => Sfx.ticks.set(v))),
                   _toggle('震动', null, Sfx.haptics.value, (v) => _shared(() => Sfx.haptics.set(v))),
                 ],

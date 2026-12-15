@@ -8,7 +8,7 @@ import 'ui/neu.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Appearance.load(); // 先读外观，免得一打开先闪一下夜间再变日间
+  await Appearance.load(); // 先读外观，免得一打开先闪一下深色再变浅色
   runApp(const StableConnectApp());
 }
 
@@ -57,7 +57,7 @@ class _StableConnectAppState extends State<StableConnectApp> with WidgetsBinding
     });
   }
 
-  /// 两套：夜间碳黑雾面 / 日间白灰雾面，都只用黑白灰
+  /// 两套：深色碳黑雾面 / 浅色白灰雾面，都只用黑白灰
   ThemeData _theme(bool light) {
     final p = light ? NeuPalette.light : NeuPalette.dark;
     final scheme = light
@@ -145,7 +145,7 @@ class _StableConnectAppState extends State<StableConnectApp> with WidgetsBinding
       debugShowCheckedModeBanner: false,
       theme: _theme(light),
       themeMode: light ? ThemeMode.light : ThemeMode.dark,
-      // 状态栏的字：日间用黑字，夜间用白字；iPad / 电脑窗口上整体放大
+      // 状态栏的字：浅色用黑字，深色用白字；iPad / 电脑窗口上整体放大
       builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
         value: light ? SystemUiOverlayStyle.dark : SystemUiOverlayStyle.light,
         child: AdaptiveScale(child: child!),

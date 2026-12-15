@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:audioplayers/audioplayers.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -23,37 +22,19 @@ class Sfx {
   /// 震动
   static final haptics = _Pref('sfxHaptics');
 
-  /// 点击音：'paper' 纸 / 'wood' 木珠（默认）/ 'drop' 水滴（设置里选，手机和界面编辑器共用）
-  static const sounds = [('paper', '纸'), ('wood', '木珠'), ('drop', '水滴')];
-  static final sound = ValueNotifier<String>('wood');
-  static const _soundKey = 'sfxSound';
-  static const _files = {'paper': 'tap-1-paper.wav', 'wood': 'tap-2-wood.wav', 'drop': 'tap-3-drop.wav'};
-
-  static Future<void> loadSound() async {
-    try {
-      final v = await const FlutterSecureStorage().read(key: _soundKey);
-      if (v != null && _files.containsKey(v)) sound.value = v;
-    } catch (_) {}
-  }
-
-  static Future<void> setSound(String v) async {
-    if (!_files.containsKey(v)) return;
-    sound.value = v;
-    try {
-      await const FlutterSecureStorage().write(key: _soundKey, value: v);
-    } catch (_) {}
-  }
+  /// 点击音：小木珠碰一下（assets/sounds/tap-wood.wav）
+  static const _tapFile = 'tap-wood.wav';
 
   /// 自动测试里不放声音（没有声音插件）
   static bool enabled = !Platform.environment.containsKey('FLUTTER_TEST');
 
-  static final Map<String, AudioPool?> _taps = {};
+  static AudioPool? _tap;
   static final List<AudioPool?> _tick = List.filled(5, null);
   static Future<void>? _loading;
 
   /// App 启动时调一次：读开关、提前把声音装好（第一次按就不会慢半拍）
   static Future<void> init() async {
-    await Future.wait([keys.load(), ticks.load(), haptics.load(), loadSound()]);
+    await Future.wait([keys.load(), ticks.load(), haptics.load()]);
     _load();
   }
 
@@ -75,9 +56,7 @@ class Sfx {
       }
     }
 
-    for (final e in _files.entries) {
-      _taps[e.key] = await pool(e.value, 3);
-    }
+    _tap = await pool(_tapFile, 3);
     for (var i = 0; i < _tick.length; i++) {
       _tick[i] = await pool('tick-fine-$i.wav', 2);
     }
@@ -92,7 +71,7 @@ class Sfx {
   static void press() {
     if (haptics.value) HapticFeedback.lightImpact();
     if (!enabled || !keys.value) return;
-    _play(_taps[sound.value]);
+    _play(_tap);
   }
 
   /// 松开：不出声（只在按下时响一次，没有回弹声）
@@ -102,13 +81,7 @@ class Sfx {
   static void toggle(bool on) {
     if (haptics.value) HapticFeedback.selectionClick();
     if (!enabled || !keys.value) return;
-    _play(_taps[sound.value], volume: on ? 1 : 0.7);
-  }
-
-  /// 试听（设置里换了点击音时）
-  static void preview() {
-    if (!enabled) return;
-    _play(_taps[sound.value]);
+    _play(_tap, volume: on ? 1 : 0.7);
   }
 
   /// 滑条走了一格。position 0~1：越往右音调越高

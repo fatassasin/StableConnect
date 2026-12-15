@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stableconnect/api.dart';
 import 'package:stableconnect/screens/photos_screen.dart';
+import 'package:stableconnect/ui/neu.dart';
 
 import '../tool/send_panel.dart';
 
@@ -318,7 +319,7 @@ void main() {
         ),
       ),
     );
-    await settle(t, () => t.widget<ButtonStyleButton>(find.byKey(const ValueKey('pick-files'))).onPressed != null);
+    await settle(t, () => t.widget<NeuButton>(find.byKey(const ValueKey('pick-files'))).onTap != null);
     expect(find.text('没有等手机来取的文件'), findsOneWidget);
     await t.tap(find.byKey(const ValueKey('pick-files')));
     await t.pump();
