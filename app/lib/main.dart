@@ -9,6 +9,7 @@ import 'ui/neu.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Appearance.load(); // 先读外观，免得一打开先闪一下深色再变浅色
+  await MistBackground.load();
   runApp(const StableConnectApp());
 }
 

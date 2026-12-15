@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'sfx.dart';
@@ -731,20 +732,40 @@ class MistBackground extends StatelessWidget {
   final Widget child;
   final Color? color;
 
-  /// false = 不画那两团光（电脑上的界面编辑器窗口大，左上角那团光像漏光）
-  static bool glows = true;
+  /// 设置页"外观 → 背景光晕"开关（默认开，只在这台手机上，不和电脑共用）。
+  /// 电脑上的界面编辑器一直关着（窗口大，左上、右下两团光看着像漏光）
+  static final glow = ValueNotifier<bool>(true);
+  static const _key = 'glow';
+  static const _storage = FlutterSecureStorage();
+
+  static Future<void> load() async {
+    try {
+      glow.value = await _storage.read(key: _key) != '0';
+    } catch (_) {}
+  }
+
+  static Future<void> set(bool on) async {
+    glow.value = on;
+    try {
+      await _storage.write(key: _key, value: on ? '1' : '0');
+    } catch (_) {}
+  }
 
   @override
   Widget build(BuildContext context) => ColoredBox(
     color: color ?? Neu.bg,
-    child: Stack(
-      children: [
-        if (glows) ...[
-          Positioned(left: -180, top: -120, child: _Glow(size: 420, color: Neu.p.glow1)),
-          Positioned(right: -170, top: 380, child: _Glow(size: 360, color: Neu.p.glow2)),
+    child: ValueListenableBuilder(
+      valueListenable: glow,
+      builder: (context, on, child) => Stack(
+        children: [
+          if (on) ...[
+            Positioned(left: -180, top: -120, child: _Glow(size: 420, color: Neu.p.glow1)),
+            Positioned(right: -170, top: 380, child: _Glow(size: 360, color: Neu.p.glow2)),
+          ],
+          Positioned.fill(child: child!),
         ],
-        Positioned.fill(child: child),
-      ],
+      ),
+      child: child,
     ),
   );
 }

@@ -5,6 +5,8 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'win_sound.dart';
+
 /// 界面音效和震动：按钮按下时轻轻一声（没有松开的回弹声）；滑条拖动时一格一响。
 ///
 /// 声音文件在 assets/sounds/（由 design/make_sounds.py 合成）。
@@ -32,6 +34,10 @@ class Sfx {
   static final List<AudioPool?> _tick = List.filled(5, null);
   static Future<void>? _loading;
 
+  // 电脑上（界面编辑器）用 Windows 自带的放音，见 win_sound.dart
+  static WinSound? _winTap, _winTapSoft;
+  static final List<WinSound?> _winTick = List.filled(5, null);
+
   /// App 启动时调一次：读开关、提前把声音装好（第一次按就不会慢半拍）
   static Future<void> init() async {
     await Future.wait([keys.load(), ticks.load(), haptics.load()]);
@@ -40,6 +46,23 @@ class Sfx {
 
   static Future<void> _load() => _loading ??= () async {
     if (!enabled) return;
+    if (Platform.isWindows) {
+      Future<WinSound?> win(String file, double volume) async {
+        try {
+          final data = await rootBundle.load('assets/sounds/$file');
+          return WinSound.fromWav(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes), volume: volume);
+        } catch (_) {
+          return null;
+        }
+      }
+
+      _winTap = await win(_tapFile, 1);
+      _winTapSoft = await win(_tapFile, 0.7);
+      for (var i = 0; i < _winTick.length; i++) {
+        _winTick[i] = await win('tick-fine-$i.wav', 0.9);
+      }
+      return;
+    }
     final context = AudioContext(
       iOS: AudioContextIOS(category: AVAudioSessionCategory.ambient),
       android: const AudioContextAndroid(
@@ -71,6 +94,7 @@ class Sfx {
   static void press() {
     if (haptics.value) HapticFeedback.lightImpact();
     if (!enabled || !keys.value) return;
+    if (Platform.isWindows) return _winTap?.play();
     _play(_tap);
   }
 
@@ -81,6 +105,7 @@ class Sfx {
   static void toggle(bool on) {
     if (haptics.value) HapticFeedback.selectionClick();
     if (!enabled || !keys.value) return;
+    if (Platform.isWindows) return (on ? _winTap : _winTapSoft)?.play();
     _play(_tap, volume: on ? 1 : 0.7);
   }
 
@@ -89,6 +114,7 @@ class Sfx {
     if (haptics.value) HapticFeedback.selectionClick();
     if (!enabled || !ticks.value) return;
     final i = (position.clamp(0.0, 1.0) * (_tick.length - 1)).round();
+    if (Platform.isWindows) return _winTick[i]?.play();
     _play(_tick[i], volume: 0.9);
   }
 }

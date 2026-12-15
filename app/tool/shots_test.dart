@@ -155,7 +155,7 @@ void main() {
         debugDisableShadows = false;
         Appearance.mode.value = mode;
         _forceAppearance = mode;
-        MistBackground.glows = false; // 和 simulator.dart 的 main() 一样
+        MistBackground.glow.value = false; // 和 simulator.dart 的 main() 一样
         tester.view.physicalSize = const Size(1400, 960);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
@@ -189,7 +189,7 @@ void main() {
         await tester.pump(const Duration(seconds: 20));
         await tester.pump(const Duration(minutes: 2));
         Neu.light = false;
-        MistBackground.glows = true;
+        MistBackground.glow.value = true;
         debugDisableShadows = true;
       });
     }

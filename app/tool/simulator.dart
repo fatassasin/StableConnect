@@ -37,7 +37,7 @@ Future<void> main() async {
   // 打开时就是 iPhone 16 的主页（不再直接跳进"编辑主页"，要改布局点主页右上角的编辑）
   SimBinding();
   await Appearance.load(); // 先读深色 / 浅色，外面这一圈一打开就是对的颜色
-  MistBackground.glows = false; // 编辑器里不要左上角那团光（窗口大，看着像漏光）
+  MistBackground.glow.value = false; // 编辑器里不要左上角那团光（窗口大，看着像漏光）
   runApp(const SimulatorApp());
 }
 

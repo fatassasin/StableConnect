@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../app_mode.dart';
 import '../app_settings_sync.dart';
 import '../live/live_prefs.dart';
 import '../photo_sync.dart';
@@ -383,6 +384,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     key: const ValueKey('mascot-toggle'),
                   ),
                 ),
+                // 电脑上的界面编辑器一直不画光晕，这个开关只给手机
+                if (!AppMode.onServerPc)
+                  ValueListenableBuilder(
+                    valueListenable: MistBackground.glow,
+                    builder: (context, on, _) => _toggle(
+                      '背景光晕',
+                      '背景左上、右下两团淡淡的光；关掉就是纯色底（只在这台设备上）',
+                      on,
+                      MistBackground.set,
+                      key: const ValueKey('glow-toggle'),
+                    ),
+                  ),
               ],
             ),
             _heading('声音和震动'),
