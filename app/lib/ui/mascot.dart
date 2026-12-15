@@ -2,6 +2,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'neu.dart';
+
 /// Reach 吉祥物的 5 个姿态（照 design/mascot-poses.js，用户画的界面图描成的矢量）。
 /// 纯白剪影 + 线条；线条颜色和吉祥物后面的底色一样，看起来像"刻"出来的。
 enum MascotPose {
@@ -22,13 +24,13 @@ enum MascotPose {
 }
 
 class Mascot extends StatelessWidget {
-  const Mascot(this.pose, {super.key, this.width, this.height, this.line = const Color(0xFF15161A)});
+  const Mascot(this.pose, {super.key, this.width, this.height, this.line});
 
   final MascotPose pose;
   final double? width, height;
 
   /// 线条颜色 = 吉祥物身后的底色
-  final Color line;
+  final Color? line;
 
   /// 设置页"外观 → 吉祥物"开关（默认开）
   static final enabled = ValueNotifier<bool>(true);
@@ -64,14 +66,16 @@ class Mascot extends StatelessWidget {
     MascotPose.sleep: '0 30 480 390',
   };
 
-  static String _svg(MascotPose p, String l) {
-    const w = '#f4f4f6';
-    const s = '#c9cad3';
+  static String _svg(MascotPose p, String l, bool light) {
+    // 日间：白身子 + 深色线条（浅底上白线看不见）；夜间：浅灰身子，线条 = 身后底色
+    final w = light ? '#ffffff' : '#f4f4f6';
+    final s = light ? '#c2c4cc' : '#c9cad3';
+    final starFill = light ? '#b5b7c0' : w;
     String ln(String d, num width) =>
         '<path d="$d" fill="none" stroke="$l" stroke-width="$width" stroke-linecap="round" stroke-linejoin="round"/>';
     String star(num x, num y, num k) =>
         '<path transform="translate($x $y) scale($k)" '
-        'd="M0-10C1.2-3 3-1.2 10 0C3 1.2 1.2 3 0 10C-1.2 3-3 1.2-10 0C-3-1.2-1.2-3 0-10Z" fill="$w"/>';
+        'd="M0-10C1.2-3 3-1.2 10 0C3 1.2 1.2 3 0 10C-1.2 3-3 1.2-10 0C-3-1.2-1.2-3 0-10Z" fill="$starFill"/>';
     // 字母 Z（左下角在 x,y），高 60
     String z(num x, num y) => '<path d="M$x ${y - 60}h48v11l-31 38h32v11h-52v-11l31-38h-28z" fill="$s"/>';
 
@@ -119,7 +123,7 @@ class Mascot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SvgPicture.string(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="${_box[pose]}">${_svg(pose, _hex(line))}</svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="${_box[pose]}">${_svg(pose, _hex(Neu.light ? Neu.p.mascotLine : line ?? Neu.p.mascotLine), Neu.light)}</svg>',
     width: width,
     height: height,
     fit: BoxFit.contain,

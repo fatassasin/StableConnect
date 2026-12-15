@@ -32,8 +32,7 @@ import 'send_panel.dart';
 void main() {
   // 模拟器 / 界面编辑器就跑在被遥控的电脑上：不能看自己的实时画面
   AppMode.onServerPc = true;
-  // 从托盘图标打开（遥控器会告诉我们配置文件在哪）：直接进"编辑主页"
-  AppMode.openEditorOnStart = Platform.environment['SC_REMOTE_CONFIG'] != null;
+  // 打开时就是 iPhone 16 的主页（不再直接跳进"编辑主页"，要改布局点主页右上角的编辑）
   SimBinding();
   runApp(const SimulatorApp());
 }
@@ -90,7 +89,7 @@ class SimDevice {
 
 const devices = [
   SimDevice(
-    name: 'iPhone 16 Pro',
+    name: 'iPhone 16',
     icon: Icons.phone_iphone,
     size: Size(393, 852),
     dpr: 3,

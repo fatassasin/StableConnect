@@ -16,6 +16,7 @@ import '../live/live_settings_sheet.dart';
 import '../settings.dart';
 import '../share_bridge.dart';
 import '../update.dart';
+import '../ui/adaptive.dart';
 import '../ui/mascot.dart';
 import '../ui/neu.dart';
 import '../ui/reach_icons.dart';
@@ -343,6 +344,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         builder: (_) => LayoutEditorScreen(
           initial: _layout,
           apps: _apps,
+          api: api,
           onLiveSettings: () => _editLiveSettings(context),
           onSave: (layout) async {
             final msg = await api.saveLayout(layout?.toJson());
@@ -354,6 +356,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ),
       ),
     );
+    unawaited(_loadApps()); // 编辑时可能加了 / 删了程序
   }
 
   /// 按下一个按钮
@@ -516,7 +519,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         children: [
           Row(
             children: [
-              const Text('Reach', style: Neu.title),
+              Text('Reach', style: Neu.title),
               const SizedBox(width: 12),
               Expanded(
                 child: status == null
@@ -612,12 +615,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   duration: const Duration(milliseconds: 180),
                   child: KeyedSubtree(
                     key: ValueKey(_splash ? 'splash' : (page is _LostView ? 'lost' : 'tab$tab')),
-                    child: page,
+                    // 宽屏上主页、画面、设置限定宽度居中；照片页铺满（宽了能多放几列）
+                    child: tab == 2 && !_splash ? page : MaxWidth(child: page),
                   ),
                 ),
               ),
             ),
-            if (!_splash) _Dock(tab: tab, onSelect: api == null ? (_) {} : _select),
+            if (!_splash)
+              MaxWidth(
+                child: _Dock(tab: tab, onSelect: api == null ? (_) {} : _select),
+              ),
           ],
         ),
       ),
@@ -653,14 +660,14 @@ class _Dock extends StatelessWidget {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    ReachIcon(icon, size: 21, color: i == tab ? Colors.white : const Color(0xFF9A9AA2)),
+                    ReachIcon(icon, size: 21, color: i == tab ? Neu.strong : Neu.sub),
                     const SizedBox(height: 4),
                     Text(
                       label,
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: i == tab ? FontWeight.w600 : FontWeight.w400,
-                        color: i == tab ? Colors.white : const Color(0xFF9A9AA2),
+                        color: i == tab ? Neu.strong : Neu.sub,
                       ),
                     ),
                   ],
@@ -686,15 +693,15 @@ class _Splash extends StatelessWidget {
         ValueListenableBuilder(
           valueListenable: Mascot.enabled,
           builder: (_, on, _) => on
-              ? const Padding(
+              ? Padding(
                   padding: EdgeInsets.only(bottom: 36),
                   child: Mascot(MascotPose.wave, width: 190, height: 184, line: Neu.bg),
                 )
               : const SizedBox.shrink(),
         ),
-        const Text(
+        Text(
           'Reach',
-          style: TextStyle(fontSize: 38, fontWeight: FontWeight.w700, color: Colors.white),
+          style: TextStyle(fontSize: 38, fontWeight: FontWeight.w700, color: Neu.strong),
         ),
         const SizedBox(height: 12),
         Row(
@@ -703,14 +710,14 @@ class _Splash extends StatelessWidget {
             Container(
               width: 7,
               height: 7,
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: Neu.green,
                 boxShadow: [BoxShadow(color: Neu.green, blurRadius: 8)],
               ),
             ),
             const SizedBox(width: 8),
-            const Text('正在连接电脑…', style: TextStyle(fontSize: 13, color: Neu.sub)),
+            Text('正在连接电脑…', style: TextStyle(fontSize: 13, color: Neu.sub)),
           ],
         ),
       ],
@@ -735,21 +742,21 @@ class _LostView extends StatelessWidget {
           ValueListenableBuilder(
             valueListenable: Mascot.enabled,
             builder: (_, on, _) => on
-                ? const Mascot(MascotPose.sleep, width: 180, height: 146, line: Neu.bg)
-                : const NeuBox(
+                ? Mascot(MascotPose.sleep, width: 180, height: 146, line: Neu.bg)
+                : NeuBox(
                     radius: 40,
                     width: 80,
                     height: 80,
-                    child: Icon(Icons.desktop_access_disabled_rounded, size: 34, color: Color(0xFFC9C9D0)),
+                    child: Icon(Icons.desktop_access_disabled_rounded, size: 34, color: Neu.sub),
                   ),
           ),
           const SizedBox(height: 24),
-          const Text(
+          Text(
             '暂时连不上电脑',
-            style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: Colors.white),
+            style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: Neu.strong),
           ),
           const SizedBox(height: 10),
-          const Text(
+          Text(
             '请检查电脑是否开机、Tailscale 是否已连接。\n连接恢复后会自动返回。',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 13, color: Neu.sub, height: 1.6),
@@ -760,7 +767,7 @@ class _LostView extends StatelessWidget {
             textAlign: TextAlign.center,
             maxLines: 3,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 11.5, color: Neu.faint),
+            style: TextStyle(fontSize: 11.5, color: Neu.faint),
           ),
           const SizedBox(height: 24),
           NeuButton(
@@ -769,10 +776,10 @@ class _LostView extends StatelessWidget {
             width: 200,
             height: 50,
             radius: 25,
-            child: const Center(
+            child: Center(
               child: Text(
                 '再试一次',
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white),
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Neu.strong),
               ),
             ),
           ),

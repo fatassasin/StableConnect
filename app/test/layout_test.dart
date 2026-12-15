@@ -125,12 +125,7 @@ void main() {
     expect(editor.layout.sections.last.items.single.action, appAction('记事本'));
 
     // 隐藏"锁屏"
-    await tester.tap(
-      find.descendant(
-        of: find.ancestor(of: find.text('锁屏'), matching: find.byType(ListTile)),
-        matching: find.byTooltip('隐藏'),
-      ),
-    );
+    await tester.tap(find.descendant(of: find.byKey(const ValueKey('button-锁屏')), matching: find.byTooltip('隐藏')));
     await tester.pump();
     expect(find.text('已隐藏'), findsOneWidget);
 
@@ -161,7 +156,7 @@ void main() {
     await tester.tap(find.text('静音'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '安静');
-    await tester.tap(find.byIcon(Icons.star));
+    await tester.tap(find.byIcon(Icons.star_outline_rounded));
     await tester.tap(find.text('好'));
     await tester.pumpAndSettle();
     final mute = editor.layout.sections[1].items.firstWhere((i) => i.action == 'mute');
@@ -170,19 +165,14 @@ void main() {
     expect(find.text('原来叫「静音」'), findsOneWidget);
 
     // 删除"电源"分组（里面有按钮，要确认）
-    await tester.tap(
-      find.descendant(
-        of: find.ancestor(of: find.text('电源'), matching: find.byType(ListTile)),
-        matching: find.byTooltip('删除分组'),
-      ),
-    );
+    await tester.tap(find.descendant(of: find.byKey(const ValueKey('section-电源')), matching: find.byTooltip('删除分组')));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, '删除'));
     await tester.pumpAndSettle();
     expect(editor.layout.sections.map((s) => s.title), ['声音和播放', '剪贴板和屏幕', '照片和视频', '打开程序']);
 
     // 有改动时按返回：先问
-    await tester.pageBack();
+    await tester.tap(find.byKey(const ValueKey('editor-back')));
     await tester.pumpAndSettle();
     expect(find.text('不保存就离开？'), findsOneWidget);
     await tester.tap(find.text('不保存'));

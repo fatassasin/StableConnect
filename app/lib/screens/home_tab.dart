@@ -35,7 +35,8 @@ const _reachIconFor = {
 };
 
 /// 按钮的图标：用户没换过图标时用 Reach 的圆角图标
-Widget actionIcon(ShownButton b, {double size = 24, Color color = Colors.white}) {
+Widget actionIcon(ShownButton b, {double size = 24, Color? color}) {
+  color ??= Neu.strong;
   final reach = _reachIconFor[b.def.id];
   if (reach != null && b.icon == iconFor(b.def.icon)) return ReachIcon(reach, size: size, color: color);
   return Icon(b.icon, size: size, color: color);
@@ -134,7 +135,7 @@ class _LivePreviewState extends State<LivePreview> {
                 child: Text(
                   _note!,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 11, color: Neu.sub),
+                  style: TextStyle(fontSize: 11, color: Neu.sub),
                 ),
               ),
           ],
@@ -214,14 +215,14 @@ class LiveCard extends StatelessWidget {
           child: LivePreview(api: api, enabled: preview),
         ),
         const SizedBox(height: 10),
-        const Padding(
+        Padding(
           padding: EdgeInsets.symmetric(horizontal: 4),
           child: Row(
             children: [
               Expanded(
                 child: Text(
                   '实时画面',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white),
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Neu.strong),
                 ),
               ),
               ReachIcon('chev', size: 18, color: Neu.sub),
@@ -358,11 +359,11 @@ class _PlayerCardState extends State<PlayerCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('声音和播放', style: TextStyle(fontSize: 11.5, color: Neu.sub)),
+            Text('声音和播放', style: TextStyle(fontSize: 11.5, color: Neu.sub)),
             const SizedBox(height: 3),
             Text(
               level == null ? '电脑音量' : (_muted ? '已静音' : '音量 $level%'),
-              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white),
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Neu.strong),
             ),
             const Spacer(),
             Row(
@@ -370,15 +371,15 @@ class _PlayerCardState extends State<PlayerCard> {
               children: [
                 NeuIconTap(
                   onTap: () => widget.onKey('prev'),
-                  child: const ReachIcon('prev', size: 22, color: Colors.white),
+                  child: ReachIcon('prev', size: 22, color: Neu.strong),
                 ),
                 NeuIconTap(
                   onTap: () => widget.onKey('playpause'),
-                  child: const ReachIcon('play', size: 34, color: Colors.white),
+                  child: ReachIcon('play', size: 34, color: Neu.strong),
                 ),
                 NeuIconTap(
                   onTap: () => widget.onKey('next'),
-                  child: const ReachIcon('next', size: 22, color: Colors.white),
+                  child: ReachIcon('next', size: 22, color: Neu.strong),
                 ),
               ],
             ),
@@ -388,7 +389,7 @@ class _PlayerCardState extends State<PlayerCard> {
                 GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: () => _step('down', -4),
-                  child: const Padding(
+                  child: Padding(
                     padding: EdgeInsets.all(4),
                     child: ReachIcon('voldown', size: 16, color: Neu.sub),
                   ),
@@ -407,7 +408,7 @@ class _PlayerCardState extends State<PlayerCard> {
                 GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: () => _step('up', 4),
-                  child: const Padding(
+                  child: Padding(
                     padding: EdgeInsets.all(4),
                     child: ReachIcon('volup', size: 16, color: Neu.sub),
                   ),
@@ -452,14 +453,14 @@ class MosaicTile extends StatelessWidget {
                 actionCaption(item.button.def, item.section),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 11, color: Neu.sub),
+                style: TextStyle(fontSize: 11, color: Neu.sub),
               ),
               const SizedBox(height: 3),
               Text(
                 item.button.label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white),
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Neu.strong),
               ),
             ],
           ),
@@ -495,11 +496,11 @@ class TallTile extends StatelessWidget {
           item.button.label,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Colors.white),
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Neu.strong),
         ),
         if (subtitle != null) ...[
           const SizedBox(height: 3),
-          Text(subtitle!, style: const TextStyle(fontSize: 11.5, color: Neu.sub)),
+          Text(subtitle!, style: TextStyle(fontSize: 11.5, color: Neu.sub)),
         ],
       ],
     ),
@@ -548,7 +549,7 @@ class StripTile extends StatelessWidget {
                   item.button.label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white),
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Neu.strong),
                 ),
                 const SizedBox(height: 2),
                 Text(
@@ -557,7 +558,7 @@ class StripTile extends StatelessWidget {
                       : files.isEmpty
                       ? '电脑还没发来'
                       : '电脑发来 ${files.length} 个',
-                  style: const TextStyle(fontSize: 11.5, color: Neu.sub),
+                  style: TextStyle(fontSize: 11.5, color: Neu.sub),
                 ),
               ],
             ),
@@ -581,9 +582,9 @@ class StripTile extends StatelessWidget {
                           final img? => Image(
                             image: img,
                             fit: BoxFit.cover,
-                            errorBuilder: (_, _, _) => const ColoredBox(color: Color(0xFF2B2C31)),
+                            errorBuilder: (_, _, _) => ColoredBox(color: Neu.insetColor),
                           ),
-                          null => const ColoredBox(color: Color(0xFF2B2C31)),
+                          null => ColoredBox(color: Neu.insetColor),
                         },
                       ),
                     ),

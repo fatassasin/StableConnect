@@ -4,7 +4,9 @@ using System.Text.Json;
 namespace StableConnect.Remote;
 
 /// <summary>
-/// "只用虚拟屏"：看虚拟屏幕时，把电脑的其他显示器（主屏、副屏）暂时关掉，
+/// 临时改显示器布局（看完恢复）：
+///   - MakePrimary：看虚拟屏幕时把它设成主屏（任务栏、系统菜单跟过去）；
+///   - Solo（"只用虚拟屏"，现在不用了）：把电脑的其他显示器（主屏、副屏）暂时关掉，
 /// Windows 就会把所有窗口都挪到虚拟屏幕上；停止看之后恢复原来的显示器布局，窗口也会回去。
 ///
 /// 安全设计：
@@ -99,6 +101,56 @@ public static class DisplayTopology
             }
             log($"显示器：只用虚拟屏（暂时关掉其他 {numPaths - 1} 块显示器）");
             return SoloResult.Switched;
+        }
+    }
+
+    /// <summary>
+    /// 把 deviceName 设成主屏（显示器都开着，只是把整个桌面挪一下，让它的左上角在 (0,0)）。
+    /// 任务栏、右下角的系统菜单、新开的窗口（比如 Quota Sidebar 这种贴边小工具）都会跑到这块屏上。
+    /// 和"只用虚拟屏"一样不写进系统设置，原来的布局记在 data\display-layout.json，RestoreNow 恢复。
+    /// 返回 true = 现在它就是主屏
+    /// </summary>
+    public static bool MakePrimary(string deviceName, Action<string> log)
+    {
+        CancelRestore();
+        lock (Lock)
+        {
+            if (!Query(out var paths, out int numPaths, out var modes, out int numModes)) return false;
+            int keep = -1;
+            for (int i = 0; i < numPaths; i++)
+                if (string.Equals(SourceName(paths, i), deviceName, StringComparison.OrdinalIgnoreCase)) keep = i;
+            if (keep < 0) { log("显示器：找不到虚拟屏幕，没设成主屏"); return false; }
+            uint srcIdx = BitConverter.ToUInt32(paths, keep * PathSize + 12);
+            if (srcIdx >= numModes) return false;
+            int dx = BitConverter.ToInt32(modes, (int)srcIdx * ModeSize + 28);
+            int dy = BitConverter.ToInt32(modes, (int)srcIdx * ModeSize + 32);
+            if (dx == 0 && dy == 0) return true; // 已经是主屏
+
+            bool firstTime = saved == null;
+            if (firstTime)
+            {
+                saved = new Saved(numPaths, Convert.ToBase64String(paths, 0, numPaths * PathSize),
+                                  numModes, Convert.ToBase64String(modes, 0, numModes * ModeSize));
+                Persist();
+            }
+            // 每个"显卡输出"模式（infoType 1）的位置都减去虚拟屏幕的位置：它到了 (0,0)，别的屏相对位置不变
+            for (int m = 0; m < numModes; m++)
+            {
+                int o = m * ModeSize;
+                if (BitConverter.ToInt32(modes, o) != 1) continue;
+                BitConverter.GetBytes(BitConverter.ToInt32(modes, o + 28) - dx).CopyTo(modes, o + 28);
+                BitConverter.GetBytes(BitConverter.ToInt32(modes, o + 32) - dy).CopyTo(modes, o + 32);
+            }
+            int r = SetDisplayConfig((uint)numPaths, paths, (uint)numModes, modes,
+                                     SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES);
+            if (r != 0)
+            {
+                log($"显示器：设虚拟屏幕为主屏失败（{r}）");
+                if (firstTime) Forget();
+                return false;
+            }
+            log("显示器：虚拟屏幕设为主屏（任务栏和系统菜单跟过去，看完恢复）");
+            return true;
         }
     }
 

@@ -1,10 +1,16 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../api.dart';
+import '../screens/home_tab.dart' show actionIcon;
+import '../ui/neu.dart';
+import '../ui/reach_icons.dart';
+import '../ui/sfx.dart';
 import 'home_layout.dart';
 
 /// "编辑主页"：所有分组和按钮排成一列，按住右边的 ≡ 上下拖动排序
 /// （按钮拖过分组标题，就换到那个分组里）。
 /// 点按钮改名字、换图标；眼睛 = 隐藏/显示；右上角保存。
+/// "打开程序"分组标题上的"加到列表"图标 = 管理程序：从电脑装的程序里挑、自己填路径，也能删掉默认的记事本、计算器。
 class LayoutEditorScreen extends StatefulWidget {
   const LayoutEditorScreen({
     super.key,
@@ -12,7 +18,11 @@ class LayoutEditorScreen extends StatefulWidget {
     required this.apps,
     required this.onSave,
     this.onLiveSettings,
+    this.api,
   });
+
+  /// 连着的电脑：有的话"打开程序"分组里可以加程序、删程序（马上存到电脑的 config.json）
+  final RemoteApi? api;
 
   final HomeLayout initial;
 
@@ -48,6 +58,7 @@ class _Button extends _Row {
 
 class LayoutEditorScreenState extends State<LayoutEditorScreen> {
   late List<_Row> _rows;
+  late List<String> _apps = widget.apps;
   bool _dirty = false;
   bool _saving = false;
 
@@ -108,7 +119,7 @@ class LayoutEditorScreenState extends State<LayoutEditorScreen> {
   // ── 按钮 ────────────────────────────────────────────────────────────────
 
   Future<void> _editButton(_Button row) async {
-    final def = findAction(row.item.action, widget.apps);
+    final def = findAction(row.item.action, _apps);
     final result = await showModalBottomSheet<_ButtonEdit>(
       context: context,
       isScrollControlled: true,
@@ -139,7 +150,7 @@ class LayoutEditorScreenState extends State<LayoutEditorScreen> {
       isScrollControlled: true,
       showDragHandle: true,
       builder: (_) => _AddSheet(
-        apps: widget.apps,
+        apps: _apps,
         used: layout.referenced,
         sections: [for (final h in headers) h.title],
         onPick: (action, sectionIndex) => (action, headers[sectionIndex]),
@@ -262,10 +273,49 @@ class LayoutEditorScreenState extends State<LayoutEditorScreen> {
     return ok == true;
   }
 
+  // ── 程序（电脑上 config.json 的 Apps）────────────────────────────────────
+
+  Future<void> _manageApps() async {
+    final api = widget.api;
+    if (api == null) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => _AppsSheet(
+        api: api,
+        apps: _apps,
+        onAdded: (name) => _change(() {
+          if (!_apps.contains(name)) _apps = [..._apps, name];
+          final action = appAction(name);
+          if (_rows.any((r) => r is _Button && r.item.action == action)) return;
+          // 放进"打开程序"分组（没有就放最后一个分组）的最后
+          final header =
+              _rows.whereType<_Header>().where((h) => h.apps).firstOrNull ?? _rows.whereType<_Header>().lastOrNull;
+          if (header == null) {
+            _rows.add(_Header('打开程序', apps: true));
+            _rows.add(_Button(LayoutItem(action: action)));
+            return;
+          }
+          var at = _rows.indexOf(header) + 1;
+          while (at < _rows.length && _rows[at] is _Button) {
+            at++;
+          }
+          _rows.insert(at, _Button(LayoutItem(action: action)));
+        }),
+        onRemoved: (name) => _change(() {
+          _apps = [..._apps]..remove(name);
+          _rows.removeWhere((r) => r is _Button && r.item.action == appAction(name));
+        }),
+      ),
+    );
+  }
+
   // ── 界面 ────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
+    final canSave = !_saving && _dirty;
     return PopScope(
       canPop: !_dirty || _saving,
       onPopInvokedWithResult: (didPop, _) async {
@@ -276,93 +326,171 @@ class LayoutEditorScreenState extends State<LayoutEditorScreen> {
         }
       },
       child: Scaffold(
-        appBar: AppBar(
-          title: const Text('编辑主页'),
-          actions: [
-            PopupMenuButton<String>(
-              tooltip: '更多',
-              onSelected: (v) {
-                if (v == 'reset') _resetToDefault();
-              },
-              itemBuilder: (_) => const [PopupMenuItem(value: 'reset', child: Text('恢复默认布局'))],
-            ),
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: FilledButton(
-                onPressed: _saving || !_dirty ? null : _save,
-                child: _saving
-                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Text('保存'),
-              ),
-            ),
-          ],
-        ),
-        body: Column(
-          children: [
-            if (widget.onLiveSettings != null)
-              Card(
-                margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-                child: ListTile(
-                  leading: const Icon(Icons.cast),
-                  title: const Text('实时画面设置'),
-                  subtitle: const Text('看哪块屏幕、分辨率、操作方式、指针和滚动速度…（改了马上保存）'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: widget.onLiveSettings,
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: Text(
-                '按住 ≡ 上下拖动排序，按钮拖过分组标题就换到那个分组。点按钮改名字和图标。',
-                style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 13),
-              ),
-            ),
-            Expanded(
-              child: ReorderableListView.builder(
-                buildDefaultDragHandles: false,
-                padding: const EdgeInsets.only(bottom: 24),
-                itemCount: _rows.length,
-                onReorderItem: reorder,
-                itemBuilder: (context, i) => _buildRow(context, i),
-              ),
-            ),
-            SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _addSection,
-                        icon: const Icon(Icons.create_new_folder_outlined),
-                        label: const Text('添加分组'),
+        backgroundColor: Neu.bg,
+        body: NeuPage(
+          child: SafeArea(
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 10, 18, 6),
+                  child: Row(
+                    children: [
+                      NeuButton(
+                        key: const ValueKey('editor-back'),
+                        onTap: () => Navigator.of(context).maybePop(),
+                        width: 44,
+                        height: 44,
+                        radius: 22,
+                        child: Center(child: Icon(Icons.chevron_left_rounded, size: 26, color: Neu.strong)),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: FilledButton.tonalIcon(
-                        onPressed: _addButton,
-                        icon: const Icon(Icons.add),
-                        label: const Text('添加按钮'),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Text(
+                          '编辑主页',
+                          style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: Neu.text),
+                        ),
                       ),
-                    ),
-                  ],
+                      PopupMenuButton<String>(
+                        tooltip: '更多',
+                        icon: Icon(Icons.more_horiz_rounded, color: Neu.sub),
+                        color: Neu.p.dialog,
+                        onSelected: (v) {
+                          if (v == 'reset') _resetToDefault();
+                        },
+                        itemBuilder: (_) => const [PopupMenuItem(value: 'reset', child: Text('恢复默认布局'))],
+                      ),
+                      const SizedBox(width: 6),
+                      Opacity(
+                        opacity: canSave || _saving ? 1 : 0.45,
+                        child: NeuButton(
+                          key: const ValueKey('editor-save'),
+                          onTap: canSave ? _save : null,
+                          height: 44,
+                          radius: 22,
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          child: Center(
+                            child: _saving
+                                ? SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(strokeWidth: 2, color: Neu.strong),
+                                  )
+                                : Text(
+                                    '保存',
+                                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Neu.strong),
+                                  ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
+                Expanded(
+                  child: ReorderableListView.builder(
+                    buildDefaultDragHandles: false,
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+                    header: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (widget.onLiveSettings != null) ...[
+                          NeuButton(
+                            onTap: widget.onLiveSettings,
+                            radius: 20,
+                            padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+                            child: Row(
+                              children: [
+                                _IconWell(child: ReachIcon('live', size: 20, color: Neu.strong)),
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text('实时画面设置', style: TextStyle(fontSize: 15, color: Neu.text)),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '看哪块屏幕、分辨率、操作方式、指针和滚动速度…（改了马上保存）',
+                                        style: TextStyle(fontSize: 11.5, color: Neu.p.rowSub),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                ReachIcon('chev', size: 18, color: Neu.sub),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                        ],
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
+                          child: Text.rich(
+                            TextSpan(
+                              children: [
+                                const TextSpan(text: '按住右边的 '),
+                                WidgetSpan(
+                                  alignment: PlaceholderAlignment.middle,
+                                  child: Icon(Icons.drag_indicator_rounded, size: 15, color: Neu.faint),
+                                ),
+                                const TextSpan(text: ' 上下拖动排序，按钮拖过分组标题就换到那个分组。点按钮改名字和图标。'),
+                              ],
+                            ),
+                            style: TextStyle(color: Neu.faint, fontSize: 12, height: 1.5),
+                          ),
+                        ),
+                      ],
+                    ),
+                    proxyDecorator: (child, _, anim) => AnimatedBuilder(
+                      animation: anim,
+                      builder: (_, c) => Transform.scale(scale: 1 + 0.03 * anim.value, child: c),
+                      child: Material(type: MaterialType.transparency, child: child),
+                    ),
+                    itemCount: _rows.length,
+                    onReorderStart: (_) => Sfx.press(),
+                    onReorderItem: reorder,
+                    itemBuilder: (context, i) => _buildRow(context, i),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 6, 20, 14),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: NeuButton(
+                          key: const ValueKey('add-section'),
+                          onTap: _addSection,
+                          height: 52,
+                          radius: 20,
+                          child: _ButtonLabel(Icons.create_new_folder_outlined, '添加分组'),
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: NeuButton(
+                          key: const ValueKey('add-button'),
+                          onTap: _addButton,
+                          height: 52,
+                          radius: 20,
+                          child: _ButtonLabel(Icons.add_rounded, '添加按钮'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
   }
 
   Widget _buildRow(BuildContext context, int i) {
-    final scheme = Theme.of(context).colorScheme;
     final row = _rows[i];
     final handle = ReorderableDragStartListener(
       index: i,
-      child: const Padding(padding: EdgeInsets.all(8), child: Icon(Icons.drag_handle)),
+      child: Padding(
+        padding: const EdgeInsets.all(8),
+        child: Icon(Icons.drag_indicator_rounded, size: 20, color: Neu.faint),
+      ),
     );
     switch (row) {
       case _Header():
@@ -370,23 +498,43 @@ class LayoutEditorScreenState extends State<LayoutEditorScreen> {
         for (var j = i + 1; j < _rows.length && _rows[j] is _Button; j++) {
           count++;
         }
-        return Material(
+        return KeyedSubtree(
           key: row.key,
-          color: scheme.surfaceContainerHigh,
-          child: ListTile(
-            contentPadding: const EdgeInsets.only(left: 16, right: 4),
-            title: Text(row.title, style: const TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: Text(row.apps ? '分组 · $count 个按钮 · 电脑上新加的程序会自动放进来' : '分组 · $count 个按钮'),
-            onTap: () => _renameSection(row),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
+          child: Padding(
+            key: ValueKey('section-${row.title}'),
+            padding: EdgeInsets.fromLTRB(4, i == 0 ? 14 : 22, 6, 10),
+            child: Row(
               children: [
-                IconButton(tooltip: '改名', icon: const Icon(Icons.edit_outlined), onPressed: () => _renameSection(row)),
-                IconButton(
-                  tooltip: '删除分组',
-                  icon: const Icon(Icons.delete_outline),
-                  onPressed: () => _deleteSection(row),
+                Expanded(
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: GestureDetector(
+                          onTap: () => _renameSection(row),
+                          child: Text(
+                            row.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: Neu.text),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          '$count 个',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11.5, color: Neu.faint),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
+                if (row.apps && widget.api != null)
+                  _SmallIcon(tooltip: '管理程序', icon: Icons.playlist_add_rounded, onTap: _manageApps),
+                _SmallIcon(tooltip: '改名', icon: Icons.edit_outlined, onTap: () => _renameSection(row)),
+                _SmallIcon(tooltip: '删除分组', icon: Icons.delete_outline_rounded, onTap: () => _deleteSection(row)),
                 handle,
               ],
             ),
@@ -394,7 +542,7 @@ class LayoutEditorScreenState extends State<LayoutEditorScreen> {
         );
       case _Button():
         final item = row.item;
-        final def = findAction(item.action, widget.apps);
+        final def = findAction(item.action, _apps);
         final missing = def == null;
         final label = item.label ?? def?.label ?? item.action.replaceFirst(appPrefix, '');
         final notes = [
@@ -403,30 +551,106 @@ class LayoutEditorScreenState extends State<LayoutEditorScreen> {
           if (item.hidden) '已隐藏',
         ];
         final faded = item.hidden || missing;
-        return Material(
+        final iconColor = faded ? Neu.faint : Neu.strong;
+        final icon = def == null
+            ? Icon(iconFor(item.icon), size: 20, color: iconColor)
+            : actionIcon(ShownButton(def, label, iconFor(item.icon ?? def.icon)), size: 20, color: iconColor);
+        return KeyedSubtree(
           key: row.key,
-          color: scheme.surface,
-          child: ListTile(
-            contentPadding: const EdgeInsets.only(left: 32, right: 4),
-            leading: Icon(iconFor(item.icon ?? def?.icon), color: faded ? scheme.outline : scheme.primary),
-            title: Text(label, style: TextStyle(color: faded ? scheme.outline : null)),
-            subtitle: notes.isEmpty ? null : Text(notes.join(' · ')),
-            onTap: () => _editButton(row),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  tooltip: item.hidden ? '显示' : '隐藏',
-                  icon: Icon(item.hidden ? Icons.visibility_off_outlined : Icons.visibility_outlined),
-                  onPressed: () => _change(() => row.item = item.copyWith(hidden: !item.hidden)),
-                ),
-                handle,
-              ],
+          child: Padding(
+            key: ValueKey('button-$label'),
+            padding: const EdgeInsets.only(bottom: 12),
+            child: NeuButton(
+              onTap: () => _editButton(row),
+              radius: 18,
+              padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+              child: Row(
+                children: [
+                  _IconWell(child: icon),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(label, style: TextStyle(fontSize: 15, color: faded ? Neu.faint : Neu.text)),
+                        if (notes.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(notes.join(' · '), style: TextStyle(fontSize: 11.5, color: Neu.p.rowSub)),
+                        ],
+                      ],
+                    ),
+                  ),
+                  _SmallIcon(
+                    tooltip: item.hidden ? '显示' : '隐藏',
+                    icon: item.hidden ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                    onTap: () => _change(() => row.item = item.copyWith(hidden: !item.hidden)),
+                  ),
+                  handle,
+                ],
+              ),
             ),
           ),
         );
     }
   }
+}
+
+/// 凹进去的小圆底，里面放图标（和主页卡片上的图标一样的感觉）
+class _IconWell extends StatelessWidget {
+  const _IconWell({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => NeuBox(
+    style: NeuStyle.inset,
+    radius: 14,
+    width: 42,
+    height: 42,
+    child: Center(child: child),
+  );
+}
+
+/// 小图标按钮（改名、删除、隐藏……）
+class _SmallIcon extends StatelessWidget {
+  const _SmallIcon({required this.tooltip, required this.icon, required this.onTap});
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: tooltip,
+    visualDensity: VisualDensity.compact,
+    icon: Icon(icon, size: 20, color: Neu.sub),
+    onPressed: () {
+      Sfx.press();
+      onTap();
+    },
+  );
+}
+
+/// 按钮里的"图标 + 字"
+class _ButtonLabel extends StatelessWidget {
+  const _ButtonLabel(this.icon, this.text);
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisAlignment: MainAxisAlignment.center,
+    children: [
+      Icon(icon, size: 20, color: Neu.strong),
+      const SizedBox(width: 8),
+      Text(
+        text,
+        style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: Neu.strong),
+      ),
+    ],
+  );
 }
 
 // ── 改一个按钮：名字、图标、删除 ─────────────────────────────────────────────
@@ -438,6 +662,52 @@ class _ButtonEdit {
   final LayoutItem? item;
   final bool delete;
 }
+
+/// 底部弹出卡片里的小标题
+Widget _sheetLabel(String text) => Padding(
+  padding: const EdgeInsets.only(left: 4, bottom: 10),
+  child: Text(text, style: TextStyle(fontSize: 13, color: Neu.sub)),
+);
+
+/// 凹进去的输入框
+Widget _insetField(TextEditingController c, {String? hint, int? maxLength, ValueChanged<String>? onChanged}) => NeuBox(
+  style: NeuStyle.inset,
+  radius: 16,
+  padding: const EdgeInsets.symmetric(horizontal: 16),
+  child: TextField(
+    controller: c,
+    maxLength: maxLength,
+    onChanged: onChanged,
+    style: TextStyle(fontSize: 15, color: Neu.text),
+    cursorColor: Neu.strong,
+    decoration: InputDecoration(
+      hintText: hint,
+      hintStyle: TextStyle(color: Neu.faint),
+      border: InputBorder.none,
+      counterText: '',
+      contentPadding: const EdgeInsets.symmetric(vertical: 15),
+    ),
+  ),
+);
+
+/// 弹出卡片底部的文字按钮（鼓起来的胶囊）
+Widget _pill(String text, VoidCallback? onTap, {Key? key, Color? color, bool strong = false}) => NeuButton(
+  key: key,
+  onTap: onTap,
+  height: 46,
+  radius: 23,
+  padding: const EdgeInsets.symmetric(horizontal: 20),
+  child: Center(
+    child: Text(
+      text,
+      style: TextStyle(
+        fontSize: 14.5,
+        fontWeight: strong ? FontWeight.w600 : FontWeight.w400,
+        color: color ?? (strong ? Neu.strong : Neu.text),
+      ),
+    ),
+  ),
+);
 
 class _ButtonSheet extends StatefulWidget {
   const _ButtonSheet({required this.item, required this.def});
@@ -464,79 +734,53 @@ class _ButtonSheetState extends State<_ButtonSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final selected = _icon ?? _defaultIcon;
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+          padding: const EdgeInsets.fromLTRB(22, 0, 22, 18),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                widget.def == null ? '这个按钮' : '功能：${widget.def!.category} · ${widget.def!.label}',
-                style: Theme.of(context).textTheme.titleMedium,
+                widget.def == null ? '这个按钮' : '${widget.def!.category} · ${widget.def!.label}',
+                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: Neu.text),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _name,
-                maxLength: 12,
-                decoration: InputDecoration(
-                  labelText: '按钮上的名字',
-                  hintText: widget.def?.label,
-                  border: const OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text('图标', style: Theme.of(context).textTheme.titleSmall),
-              const SizedBox(height: 8),
+              const SizedBox(height: 18),
+              _sheetLabel('按钮上的名字'),
+              _insetField(_name, hint: widget.def?.label, maxLength: 12),
+              const SizedBox(height: 20),
+              _sheetLabel('图标'),
               Wrap(
-                spacing: 6,
-                runSpacing: 6,
+                spacing: 10,
+                runSpacing: 10,
                 children: [
                   for (final e in iconChoices.entries)
-                    InkWell(
-                      borderRadius: BorderRadius.circular(10),
+                    NeuButton(
                       onTap: () => setState(() => _icon = e.key),
-                      child: Container(
-                        width: 44,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: e.key == selected ? scheme.primaryContainer : null,
-                          border: Border.all(color: e.key == selected ? scheme.primary : scheme.outlineVariant),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Icon(
-                          e.value,
-                          color: e.key == selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant,
-                        ),
-                      ),
+                      selected: e.key == selected,
+                      width: 48,
+                      height: 48,
+                      radius: 15,
+                      child: Center(child: Icon(e.value, size: 22, color: e.key == selected ? Neu.strong : Neu.sub)),
                     ),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 24),
               Row(
                 children: [
-                  TextButton.icon(
-                    style: TextButton.styleFrom(foregroundColor: scheme.error),
-                    onPressed: () => Navigator.pop(context, const _ButtonEdit.delete()),
-                    icon: const Icon(Icons.delete_outline),
-                    label: const Text('删除按钮'),
-                  ),
+                  _pill('删除按钮', () => Navigator.pop(context, const _ButtonEdit.delete()), color: Neu.red),
                   const Spacer(),
-                  TextButton(
-                    onPressed: () => setState(() {
+                  _pill(
+                    '还原',
+                    () => setState(() {
                       _name.text = widget.def?.label ?? _name.text;
                       _icon = null;
                     }),
-                    child: const Text('还原'),
                   ),
-                  const SizedBox(width: 8),
-                  FilledButton(
-                    onPressed: () => Navigator.pop(context, _ButtonEdit.save(_result)),
-                    child: const Text('好'),
-                  ),
+                  const SizedBox(width: 12),
+                  _pill('好', () => Navigator.pop(context, _ButtonEdit.save(_result)), strong: true),
                 ],
               ),
             ],
@@ -566,7 +810,6 @@ class _AddSheetState<T> extends State<_AddSheet<T>> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final all = [...builtInActions, for (final a in widget.apps) ActionDef(appAction(a), a, 'apps', '打开程序')];
     final categories = <String>[];
     for (final a in all) {
@@ -578,38 +821,240 @@ class _AddSheetState<T> extends State<_AddSheet<T>> {
       maxChildSize: 0.95,
       builder: (context, controller) => ListView(
         controller: controller,
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+        padding: const EdgeInsets.fromLTRB(22, 0, 22, 24),
         children: [
-          Text('放到哪个分组', style: Theme.of(context).textTheme.titleSmall),
-          const SizedBox(height: 8),
+          Text(
+            '添加按钮',
+            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: Neu.text),
+          ),
+          const SizedBox(height: 16),
+          _sheetLabel('放到哪个分组'),
           Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: 10,
+            runSpacing: 10,
             children: [
               for (var i = 0; i < widget.sections.length; i++)
-                ChoiceChip(
-                  label: Text(widget.sections[i]),
+                NeuButton(
+                  onTap: () => setState(() => _section = i),
                   selected: i == _section,
-                  onSelected: (_) => setState(() => _section = i),
+                  height: 38,
+                  radius: 19,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Center(
+                    widthFactor: 1,
+                    child: Text(
+                      widget.sections[i],
+                      style: TextStyle(fontSize: 13.5, color: i == _section ? Neu.strong : Neu.sub),
+                    ),
+                  ),
                 ),
             ],
           ),
-          const SizedBox(height: 16),
           for (final c in categories) ...[
-            Padding(
-              padding: const EdgeInsets.only(top: 8, bottom: 4),
-              child: Text(c, style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 22),
+            _sheetLabel(c),
+            NeuGroup(
+              children: [
+                for (final a in all.where((a) => a.category == c))
+                  NeuRow(
+                    title: a.label,
+                    subtitle: widget.used.contains(a.id) ? '主页上已经有了（可以再放一个）' : null,
+                    trailing: Icon(iconFor(a.icon), size: 20, color: Neu.sub),
+                    onTap: () => Navigator.pop(context, widget.onPick(a.id, _section)),
+                  ),
+              ],
             ),
-            for (final a in all.where((a) => a.category == c))
-              ListTile(
-                dense: true,
-                leading: Icon(iconFor(a.icon), color: scheme.primary),
-                title: Text(a.label),
-                subtitle: widget.used.contains(a.id) ? const Text('主页上已经有了（可以再放一个）') : null,
-                onTap: () => Navigator.pop(context, widget.onPick(a.id, _section)),
-              ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+// ── 管理程序：从电脑装的程序里挑 / 自己填路径；删掉不要的（包括默认的记事本、计算器）──────
+
+class _AppsSheet extends StatefulWidget {
+  const _AppsSheet({required this.api, required this.apps, required this.onAdded, required this.onRemoved});
+
+  final RemoteApi api;
+  final List<String> apps;
+  final ValueChanged<String> onAdded, onRemoved;
+
+  @override
+  State<_AppsSheet> createState() => _AppsSheetState();
+}
+
+class _AppsSheetState extends State<_AppsSheet> {
+  late final List<String> _apps = [...widget.apps];
+  List<InstalledApp>? _installed;
+  String? _error, _busy;
+  final _search = TextEditingController();
+  final _name = TextEditingController();
+  final _path = TextEditingController();
+  bool _custom = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.api.installedApps().then(
+      (v) => mounted ? setState(() => _installed = v) : null,
+      onError: (Object e) => mounted ? setState(() => _error = '$e') : null,
+    );
+  }
+
+  Future<void> _add(String name, String command) async {
+    name = name.trim();
+    if (name.isEmpty || _busy != null) return;
+    setState(() => _busy = name);
+    try {
+      await widget.api.saveApp(name, command);
+      if (!mounted) return;
+      setState(() {
+        if (!_apps.contains(name)) _apps.add(name);
+        _error = null;
+        _name.clear();
+        _path.clear();
+        _custom = false;
+      });
+      widget.onAdded(name);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  Future<void> _remove(String name) async {
+    if (_busy != null) return;
+    setState(() => _busy = name);
+    try {
+      await widget.api.deleteApp(name);
+      if (!mounted) return;
+      setState(() => _apps.remove(name));
+      widget.onRemoved(name);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _search.text.trim().toLowerCase();
+    final candidates = [
+      for (final a in _installed ?? const <InstalledApp>[])
+        if (!_apps.contains(a.name) && (q.isEmpty || a.name.toLowerCase().contains(q))) a,
+    ];
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.85,
+        maxChildSize: 0.95,
+        builder: (context, controller) => ListView(
+          controller: controller,
+          padding: const EdgeInsets.fromLTRB(22, 0, 22, 24),
+          children: [
+            Text(
+              '打开程序',
+              style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: Neu.text),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '这里的程序会出现在主页"打开程序"里，点一下就在电脑上打开。加和删马上存到电脑上。',
+              style: TextStyle(fontSize: 12, color: Neu.faint, height: 1.5),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(_error!, style: TextStyle(fontSize: 12.5, color: Neu.red)),
+            ],
+            const SizedBox(height: 18),
+            _sheetLabel('现在有的'),
+            if (_apps.isEmpty)
+              Text('  一个都没有', style: TextStyle(fontSize: 13, color: Neu.faint))
+            else
+              NeuGroup(
+                children: [
+                  for (final a in _apps)
+                    NeuRow(
+                      key: ValueKey('app-$a'),
+                      title: a,
+                      trailing: _busy == a
+                          ? SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Neu.sub),
+                            )
+                          : _SmallIcon(
+                              tooltip: '删掉「$a」',
+                              icon: Icons.remove_circle_outline_rounded,
+                              onTap: () => _remove(a),
+                            ),
+                    ),
+                ],
+              ),
+            const SizedBox(height: 24),
+            Row(
+              children: [
+                Expanded(child: _sheetLabel(_custom ? '自己填' : '从电脑上装的程序里挑')),
+                TextButton(
+                  onPressed: () => setState(() => _custom = !_custom),
+                  child: Text(_custom ? '从列表里挑' : '自己填路径', style: TextStyle(color: Neu.sub, fontSize: 13)),
+                ),
+              ],
+            ),
+            if (_custom) ...[
+              _insetField(_name, hint: '按钮上的名字（比如：微信）', maxLength: 20),
+              const SizedBox(height: 12),
+              _insetField(_path, hint: r'程序路径（比如 C:\Program Files\xxx\xxx.exe）'),
+              const SizedBox(height: 14),
+              Align(
+                alignment: Alignment.centerRight,
+                child: _pill(
+                  _busy == null ? '添加' : '正在加…',
+                  () => _add(_name.text, _path.text),
+                  key: const ValueKey('add-custom-app'),
+                  strong: true,
+                ),
+              ),
+            ] else ...[
+              _insetField(_search, hint: '搜索程序', onChanged: (_) => setState(() {})),
+              const SizedBox(height: 14),
+              if (_installed == null && _error == null)
+                Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Center(
+                    child: Text('正在读电脑上的程序…', style: TextStyle(color: Neu.faint)),
+                  ),
+                )
+              else if (candidates.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Center(
+                    child: Text('没找到', style: TextStyle(color: Neu.faint)),
+                  ),
+                )
+              else
+                NeuGroup(
+                  children: [
+                    for (final a in candidates.take(80))
+                      NeuRow(
+                        title: a.name,
+                        trailing: _busy == a.name
+                            ? SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Neu.sub),
+                              )
+                            : Icon(Icons.add_circle_outline_rounded, size: 20, color: Neu.sub),
+                        onTap: () => _add(a.name, a.path),
+                      ),
+                  ],
+                ),
+            ],
+          ],
+        ),
       ),
     );
   }

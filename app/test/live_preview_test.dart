@@ -22,11 +22,11 @@ void main() {
     expect(find.byIcon(Icons.settings), findsOneWidget);
     expect(find.byIcon(Icons.aspect_ratio), findsNothing);
     await t.pump(const Duration(seconds: 4)); // 工具栏自动收起的计时
-    // 工具栏收起后，左上角还留着小小的连接情况
+    // 工具栏收起后，默认左上角不再显示连接情况（设置里"收起工具栏后也显示"才有）
     await t.tap(find.byTooltip('收起工具栏'));
     await t.pump();
     expect(find.byKey(const ValueKey('net-badge')), findsNothing);
-    expect(find.byKey(const ValueKey('net-badge-floating')), findsOneWidget);
+    expect(find.byKey(const ValueKey('net-badge-floating')), findsNothing);
     await t.pumpWidget(const SizedBox());
   });
 

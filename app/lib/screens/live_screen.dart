@@ -294,6 +294,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         solo: want.solo,
         cursor: want.cursor,
         remember: _prefs.rememberRate,
+        adapt: _prefs.autoQuality,
+        primary: _prefs.virtualPrimary,
         codec: _prefs.codec,
         fastRecover: _prefs.fastRecover,
         fec: _prefs.fec,
@@ -663,7 +665,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
             ),
           if (_showBar) _topBar(context, health) else _barHandle(),
           // 工具栏收起时，左上角一直留一个小小的连接情况（点得穿，不挡操作）
-          if (!_showBar && _net != null && _prefs.showNet)
+          if (!_showBar && _net != null && _prefs.showNet && _prefs.netWhenCollapsed)
             Positioned(
               top: 0,
               left: 0,

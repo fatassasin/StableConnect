@@ -63,7 +63,7 @@ class UpdateBanner extends StatelessWidget {
         widthFactor: 1,
         child: Text(
           text,
-          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Colors.white),
+          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Neu.strong),
         ),
       ),
     );
@@ -75,10 +75,10 @@ class UpdateBanner extends StatelessWidget {
         children: [
           Text(
             '有新版本：第 ${info.build} 版',
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white),
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Neu.strong),
           ),
           const SizedBox(height: 3),
-          Text('现在是第 $appBuild 版$mb', style: const TextStyle(fontSize: 12, color: Neu.sub)),
+          Text('现在是第 $appBuild 版$mb', style: TextStyle(fontSize: 12, color: Neu.sub)),
           if (info.title.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 6),
@@ -86,10 +86,10 @@ class UpdateBanner extends StatelessWidget {
                 info.title,
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12.5, color: Neu.text),
+                style: TextStyle(fontSize: 12.5, color: Neu.text),
               ),
             ),
-          const Padding(
+          Padding(
             padding: EdgeInsets.only(top: 4),
             child: Text('点"更新"会打开 AltStore 自动安装（要连着家里的 Wi-Fi）', style: TextStyle(fontSize: 12, color: Neu.sub)),
           ),

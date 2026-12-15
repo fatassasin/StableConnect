@@ -74,3 +74,31 @@ print('ok')
 for i, k in enumerate([0.9, 0.96, 1.02, 1.08, 1.15]):
     save(f'tick-fine-{i}.wav', sound([(1700 * k, 1.0, 1.6), (4200 * k, 0.3, 0.8)], 0.5, 0.5, 6000, 18, 8), 0.45)
 print('ticks ok')
+
+
+# ---------- 轻点音（只有按下一声，没有松开的回弹声）：轻、舒服、不起眼 ----------
+def drop(f0, f1, sweep_ms, decay_ms, total_ms, seed):
+    """音高往下滑一点的软"嘀"：像一小滴水落下（f0 → f1）"""
+    n = int(SR * total_ms / 1000)
+    buf = [0.0] * n
+    ph = 0.0
+    for i in range(n):
+        t = i / SR
+        f = f1 + (f0 - f1) * math.exp(-t / (sweep_ms / 1000))
+        ph += 2 * math.pi * f / SR
+        buf[i] = math.exp(-t / (decay_ms / 1000)) * math.sin(ph)
+    attack = int(SR * 0.0012)  # 1.2 毫秒淡入：没有"啪"的硬边
+    for i in range(attack):
+        buf[i] *= i / attack
+    fade = int(SR * 0.004)
+    for i in range(fade):
+        buf[-1 - i] *= i / fade
+    return buf
+
+# 1 纸：指尖点在厚纸上，几乎只有一点点"沙"，最不起眼
+save('tap-1-paper.wav', sound([(1250, 0.35, 2.5), (2900, 0.12, 1.2)], 3.0, 1.0, 2200, 30, 21), 0.30)
+# 2 木：很小的一声木头"嗒"，短、圆润，比现在的轻一半
+save('tap-2-wood.wav', sound([(980, 1.0, 3.5), (2450, 0.25, 1.5)], 0.8, 0.35, 3000, 30, 22), 0.36)
+# 3 水滴：软软的"嘀"，音高往下滑一点，最圆
+save('tap-3-drop.wav', drop(1150, 720, 6, 9, 40, 23), 0.30)
+print('taps ok')

@@ -91,6 +91,17 @@ public sealed class AppConfig
         File.Move(path + ".tmp", path, overwrite: true);
     }
 
+    /// <summary>只改配置文件里的 Apps（手机 / 界面编辑器里加、删程序）；其他内容保持原样</summary>
+    public static void SaveApps(string path, IReadOnlyDictionary<string, string> apps)
+    {
+        var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))?.AsObject() ?? new System.Text.Json.Nodes.JsonObject();
+        var obj = new System.Text.Json.Nodes.JsonObject();
+        foreach (var (k, v) in apps) obj[k] = v;
+        root["Apps"] = obj;
+        File.WriteAllText(path + ".tmp", root.ToJsonString(JsonOptions));
+        File.Move(path + ".tmp", path, overwrite: true);
+    }
+
     public bool DownloadKeyMatches(string? given) =>
         !string.IsNullOrEmpty(given) && CryptographicOperations.FixedTimeEquals(
             System.Text.Encoding.UTF8.GetBytes(given), System.Text.Encoding.UTF8.GetBytes(DownloadKey));

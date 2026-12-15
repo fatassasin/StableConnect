@@ -6,13 +6,14 @@ import '../app_settings_sync.dart';
 import '../live/live_prefs.dart';
 import '../photo_sync.dart';
 import '../settings.dart';
+import '../ui/appearance.dart';
 import '../ui/mascot.dart';
 import '../ui/neu.dart';
 import '../ui/reach_icons.dart';
 import '../ui/sfx.dart';
 import '../update.dart';
 
-/// 设置页：连接到电脑（地址、端口、令牌，可以先测试再保存）、外观（吉祥物）、
+/// 设置页：连接到电脑（地址、端口、令牌，可以先测试再保存）、外观（日间 / 夜间、吉祥物）、
 /// 声音和震动、照片、其他。
 /// 第一次打开 App 时单独弹出来（只有连接那一块），平时是底部"设置"那一页
 class SettingsScreen extends StatefulWidget {
@@ -55,7 +56,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// 记住实时画面（存在实时画面的设置里，手机和电脑共用）。null = 还在读
   bool? _resumeLive;
   String? _codec;
-  bool? _rememberRate, _fastRecover;
+  bool? _rememberRate, _fastRecover, _autoQuality;
   int? _fec;
 
   RemoteApi? get _api => widget.initial.isComplete ? widget.initial.toApi() : null;
@@ -73,6 +74,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _resumeLive = p.resumeLive;
         _codec = p.codec;
         _rememberRate = p.rememberRate;
+        _autoQuality = p.autoQuality;
         _fastRecover = p.fastRecover;
         _fec = p.fec;
       });
@@ -171,16 +173,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
       keyboardType: keyboard,
       inputFormatters: formatters,
       validator: validator,
-      style: const TextStyle(fontSize: 15, color: Colors.white),
-      cursorColor: Colors.white,
+      style: TextStyle(fontSize: 15, color: Neu.strong),
+      cursorColor: Neu.strong,
       decoration: InputDecoration(
         labelText: label,
         hintText: hint,
-        labelStyle: const TextStyle(color: Neu.sub),
-        floatingLabelStyle: const TextStyle(color: Neu.sub),
-        hintStyle: const TextStyle(color: Neu.faint),
+        labelStyle: TextStyle(color: Neu.sub),
+        floatingLabelStyle: TextStyle(color: Neu.sub),
+        hintStyle: TextStyle(color: Neu.faint),
         border: InputBorder.none,
-        errorStyle: const TextStyle(color: Neu.red),
+        errorStyle: TextStyle(color: Neu.red),
         suffixIcon: suffix,
       ),
     ),
@@ -199,9 +201,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onTap: widget.firstRun ? null : () => setState(() => _open = !_open),
             child: Row(
               children: [
-                const Text(
+                Text(
                   '连接到电脑',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white),
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Neu.strong),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -217,7 +219,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   AnimatedRotation(
                     turns: _open ? 0.25 : 0,
                     duration: const Duration(milliseconds: 160),
-                    child: const ReachIcon('chev', size: 18, color: Neu.sub),
+                    child: ReachIcon('chev', size: 18, color: Neu.sub),
                   ),
                 ],
               ],
@@ -226,7 +228,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           if (_open) ...[
             if (widget.firstRun) ...[
               const SizedBox(height: 10),
-              const Text(
+              Text(
                 '在电脑上打开遥控器，它会显示手机访问地址；令牌在电脑的 data\\config.json 里。',
                 style: TextStyle(fontSize: 12.5, color: Neu.sub, height: 1.5),
               ),
@@ -274,7 +276,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Text(_result!, style: const TextStyle(fontSize: 13, color: Neu.text)),
+                      child: Text(_result!, style: TextStyle(fontSize: 13, color: Neu.text)),
                     ),
                   ],
                 ),
@@ -288,10 +290,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     onTap: _busy ? null : _test,
                     height: 48,
                     radius: 24,
-                    child: const Center(
+                    child: Center(
                       child: Text(
                         '测试连接',
-                        style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: Colors.white),
+                        style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: Neu.strong),
                       ),
                     ),
                   ),
@@ -305,14 +307,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     radius: 24,
                     child: Center(
                       child: _busy
-                          ? const SizedBox(
+                          ? SizedBox(
                               width: 18,
                               height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Neu.strong),
                             )
-                          : const Text(
+                          : Text(
                               '保存',
-                              style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: Colors.white),
+                              style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: Neu.strong),
                             ),
                     ),
                   ),
@@ -358,6 +360,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _heading('外观'),
             NeuGroup(
               children: [
+                const NeuRow(title: '颜色', subtitle: '夜间是碳黑雾面，日间是白灰雾面；跟随系统 = 手机开深色模式时用夜间'),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: ValueListenableBuilder(
+                    valueListenable: Appearance.mode,
+                    builder: (context, mode, _) => NeuSegmented<String>(
+                      key: const ValueKey('appearance-choice'),
+                      items: const [('system', '跟随系统'), ('light', '日间'), ('dark', '夜间')],
+                      value: mode,
+                      onChanged: (v) => _shared(() => Appearance.set(v)),
+                    ),
+                  ),
+                ),
                 ValueListenableBuilder(
                   valueListenable: Mascot.enabled,
                   builder: (context, on, _) => _toggle(
@@ -376,7 +391,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
               valueListenable: AppSettingsSync.revision,
               builder: (context, _, _) => NeuGroup(
                 children: [
-                  _toggle('按键声音', '按按钮时"咔嗒"一声', Sfx.keys.value, (v) => _shared(() => Sfx.keys.set(v))),
+                  _toggle('按键声音', '按按钮时轻轻一声', Sfx.keys.value, (v) => _shared(() => Sfx.keys.set(v))),
+                  if (Sfx.keys.value)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12, top: 2),
+                      child: NeuSegmented<String>(
+                        key: const ValueKey('sfx-sound'),
+                        items: Sfx.sounds,
+                        value: Sfx.sound.value,
+                        onChanged: (v) => _shared(() async {
+                          await Sfx.setSound(v);
+                          Sfx.preview();
+                        }),
+                      ),
+                    ),
                   _toggle('滑条刻度声音', '拖动时一格一响', Sfx.ticks.value, (v) => _shared(() => Sfx.ticks.set(v))),
                   _toggle('震动', null, Sfx.haptics.value, (v) => _shared(() => Sfx.haptics.set(v))),
                 ],
@@ -412,16 +440,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
                 _toggle(
-                  '按线路记住画质',
-                  '电脑记下局域网、直连、中转各自上次稳定在哪一档，下次直接从那一档开始，差网络下开头不用先卡几秒'
-                      '（网络变好会自动往上加）。下次连接时生效',
-                  _rememberRate ?? true,
+                  '网差时自动降低清晰度',
+                  '网变差时电脑先把画面变糊一点，保证不卡；网好了再慢慢变清楚。'
+                      '关掉后一直按选的画质发：网好时一样清楚，网差时会卡、会花，但不会变糊。下次连接时生效',
+                  _autoQuality ?? true,
                   (v) {
-                    setState(() => _rememberRate = v);
-                    _setLive((p) => p.rememberRate = v);
+                    setState(() => _autoQuality = v);
+                    _setLive((p) => p.autoQuality = v);
                   },
-                  key: const ValueKey('remember-rate'),
+                  key: const ValueKey('auto-quality'),
                 ),
+                if (_autoQuality ?? true)
+                  _toggle(
+                    '按线路记住画质',
+                    '电脑记下局域网、直连、中转各自上次稳定在哪一档，下次直接从那一档开始，差网络下开头不用先卡几秒'
+                        '（网络变好会自动往上加）。下次连接时生效',
+                    _rememberRate ?? true,
+                    (v) {
+                      setState(() => _rememberRate = v);
+                      _setLive((p) => p.rememberRate = v);
+                    },
+                    key: const ValueKey('remember-rate'),
+                  ),
                 _toggle(
                   '丢包后恢复更快',
                   '电脑每 1 秒发一个完整画面（平时 2 秒）：网不好把画面弄花后，最多 1 秒就恢复。'
@@ -466,14 +506,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   NeuRow(
                     title: '编辑主页',
                     subtitle: '按钮的顺序、名字、图标（也可以在主页长按任意按钮）',
-                    trailing: const ReachIcon('chev', size: 18, color: Neu.sub),
+                    trailing: ReachIcon('chev', size: 18, color: Neu.sub),
                     onTap: edit,
                   ),
                 NeuRow(
                   title: 'App 版本',
                   trailing: Text(
                     appBuild > 0 ? '第 $appBuild 版' : '开发版',
-                    style: const TextStyle(fontSize: 13, color: Neu.sub),
+                    style: TextStyle(fontSize: 13, color: Neu.sub),
                   ),
                 ),
               ],

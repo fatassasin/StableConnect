@@ -6,12 +6,13 @@ import '../live/live_settings_sheet.dart';
 import '../ui/neu.dart';
 import '../ui/reach_icons.dart';
 import 'home_tab.dart';
+import 'window_order.dart';
 
 /// 画质档位（和实时画面里一样）
 const _qualityNames = ['省流', '流畅', '标准', '清晰'];
 
 /// 底部"画面"页：上面是电脑画面的小预览（点开进实时画面），
-/// 下面是分辨率、画质、全部设置，和"手指怎么用"（触控板 / 直接点）
+/// 下面是分辨率、画质、全部设置，"手指怎么用"（触控板 / 直接点），和窗口叠放顺序
 class ScreenTab extends StatefulWidget {
   const ScreenTab({super.key, required this.api, required this.preview, required this.onOpenLive});
 
@@ -82,7 +83,7 @@ class _ScreenTabState extends State<ScreenTab> {
       children: [
         Row(
           children: [
-            const Expanded(child: Text('画面', style: Neu.title)),
+            Expanded(child: Text('画面', style: Neu.title)),
             if (p != null) NeuPill(text: '画质 ${p.quality}', dot: null),
           ],
         ),
@@ -119,7 +120,7 @@ class _ScreenTabState extends State<ScreenTab> {
           ],
         ),
         const SizedBox(height: 22),
-        const Text('手指怎么用', style: Neu.label),
+        Text('手指怎么用', style: Neu.label),
         const SizedBox(height: 10),
         NeuSegmented<InputMode>(
           items: const [(InputMode.mouse, '触控板'), (InputMode.touch, '直接点')],
@@ -139,7 +140,7 @@ class _ScreenTabState extends State<ScreenTab> {
                 ? '手机屏幕当触控板：单指滑动 = 移动鼠标\n轻点 = 左键 · 双指点 = 右键 · 右边那条上下拖 = 滚动'
                 : '手指点哪里就是哪里，像平板一样\n长按 = 右键 · 双指缩放、拖动都可以',
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 13, color: Neu.sub, height: 1.7),
+            style: TextStyle(fontSize: 13, color: Neu.sub, height: 1.7),
           ),
         ),
         const SizedBox(height: 20),
@@ -147,18 +148,20 @@ class _ScreenTabState extends State<ScreenTab> {
           key: const ValueKey('open-live'),
           onTap: widget.onOpenLive,
           height: 56,
-          child: const Row(
+          child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              ReachIcon('live', size: 22, color: Colors.white),
+              ReachIcon('live', size: 22, color: Neu.strong),
               SizedBox(width: 10),
               Text(
                 '进入实时画面',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Colors.white),
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Neu.strong),
               ),
             ],
           ),
         ),
+        const SizedBox(height: 26),
+        WindowOrderSection(api: widget.api),
       ],
     );
   }
@@ -181,13 +184,13 @@ class _SmallTile extends StatelessWidget {
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          ReachIcon(icon, size: 22, color: Colors.white),
+          ReachIcon(icon, size: 22, color: Neu.strong),
           const SizedBox(height: 7),
           Text(
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 11.5, color: Color(0xFFC9C9D0)),
+            style: TextStyle(fontSize: 11.5, color: Neu.p.pillText),
           ),
         ],
       ),

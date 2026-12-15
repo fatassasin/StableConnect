@@ -79,6 +79,7 @@ class LivePrefs {
     this.mainSize,
     this.mainScale = 0,
     this.virtualOnly = true,
+    this.virtualPrimary = true,
     this.localPointer = false,
     this.pointerSpeed = 1.0,
     this.scrollSpeed = 1.0,
@@ -86,6 +87,8 @@ class LivePrefs {
     this.resumeLive = true,
     this.showNet = true,
     this.rememberRate = true,
+    this.autoQuality = true,
+    this.netWhenCollapsed = false,
     this.codec = 'h264',
     this.fastRecover = false,
     this.fec = 0,
@@ -124,6 +127,9 @@ class LivePrefs {
   /// 窗口都挪到虚拟屏幕：看虚拟屏幕时把电脑上的窗口都挪过去（显示器都不动），停止后放回原处
   bool virtualOnly;
 
+  /// 看虚拟屏幕时把它设成电脑的主屏（任务栏、右下角系统菜单、贴边小工具都跟过去），看完恢复
+  bool virtualPrimary;
+
   /// 鼠标模式下用"模拟指针"：指针画在手机上，手指一动马上跟着走（不用等电脑的画面传回来），
   /// 点击、拖动、滚动时电脑的鼠标先跳到指针的位置再操作
   bool localPointer;
@@ -144,6 +150,12 @@ class LivePrefs {
   /// 按线路记住画质：电脑记下每条线路（局域网、直连、中转）上次稳定在哪一档，下次从那一档开始，
   /// 不用每次从最高画质往下试（差网络下开头那几秒不卡）
   bool rememberRate;
+
+  /// 网差时自动降低清晰度（关掉 = 一直按选的画质发，网差会卡但不变糊）
+  bool autoQuality;
+
+  /// 收起工具栏（三个点）后左上角也显示网络信息小标签
+  bool netWhenCollapsed;
 
   /// 视频格式：'h264'（兼容最好）或 'h265'（同样清晰省 30–40% 流量）
   String codec;
@@ -253,6 +265,7 @@ class LivePrefs {
         mainSize: m['msize'] is List ? ((m['msize'] as List)[0] as int, (m['msize'] as List)[1] as int) : null,
         mainScale: m['mscale'] as int? ?? 0,
         virtualOnly: m['solo'] as bool? ?? true,
+        virtualPrimary: m['vprim'] as bool? ?? true,
         localPointer: m['lptr'] as bool? ?? false,
         pointerSpeed: _speed(m['pspd']),
         scrollSpeed: _speed(m['sspd']),
@@ -260,6 +273,8 @@ class LivePrefs {
         resumeLive: m['resume'] as bool? ?? true,
         showNet: m['net'] as bool? ?? true,
         rememberRate: m['rmem'] as bool? ?? true,
+        autoQuality: m['aq'] as bool? ?? true,
+        netWhenCollapsed: m['netf'] as bool? ?? false,
         codec: m['codec'] == 'h265' ? 'h265' : 'h264',
         fastRecover: m['kf'] as bool? ?? false,
         fec: fecLevels.contains(m['fec']) ? m['fec'] as int : 0,
@@ -313,6 +328,7 @@ class LivePrefs {
     if (mainSize != null) 'msize': [mainSize!.$1, mainSize!.$2],
     'mscale': mainScale,
     'solo': virtualOnly,
+    'vprim': virtualPrimary,
     'lptr': localPointer,
     'pspd': pointerSpeed,
     'sspd': scrollSpeed,
@@ -320,6 +336,8 @@ class LivePrefs {
     'resume': resumeLive,
     'net': showNet,
     'rmem': rememberRate,
+    'aq': autoQuality,
+    'netf': netWhenCollapsed,
     'codec': codec,
     'kf': fastRecover,
     'fec': fec,

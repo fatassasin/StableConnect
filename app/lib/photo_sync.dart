@@ -186,7 +186,7 @@ class _PhotoSyncTileState extends State<PhotoSyncTile> {
       if (_note != null)
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
-          child: Text(_note!, style: const TextStyle(fontSize: 12, color: Neu.red)),
+          child: Text(_note!, style: TextStyle(fontSize: 12, color: Neu.red)),
         ),
     ],
   );

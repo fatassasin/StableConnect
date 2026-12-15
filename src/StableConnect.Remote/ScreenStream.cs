@@ -41,8 +41,11 @@ public static class ScreenStream
     /// FastRecover = 每秒一个完整画面（默认 2 秒）：丢包把画面弄坏后恢复得更快，同样码率下画面稍糊一点。
     /// Fec = 纠错包多发百分之几的流量（0 = 不发；-1 = 自动，按丢包、延迟、线路、码率随时调；手机不支持 FlexFEC 时也不发）。
     /// Codec = "h264" 或 "h265"（手机不支持 H.265 时自动用 H.264）。
+    /// Adapt = 网差时自动降低清晰度（false = 一直按选的码率发，不降也不记线路）。
+    /// Primary = 看虚拟屏幕时把它设成主屏（任务栏、右下角系统菜单、贴边小工具跟过去），看完恢复。
     public sealed record Options(int Fps, int Mbps, bool Virtual, int Width, int Height, int Scale, bool Solo, bool Cursor = true,
-        bool Remember = true, string Codec = "h264", bool FastRecover = false, int Fec = 0);
+        bool Remember = true, string Codec = "h264", bool FastRecover = false, int Fec = 0, bool Adapt = true,
+        bool Primary = true);
 
     static readonly object Gate = new();
     static Session? current;
@@ -295,6 +298,7 @@ public static class ScreenStream
                 }
                 if (ffmpeg == null || changing != 0) continue; // 还没开始发 / 正在换分辨率或画质
                 int step = rate.Tick(pc.VideoRtcpSession?.RoundTripTime ?? TimeSpan.Zero, twcc?.Read() ?? default);
+                if (!options.Adapt) step = 0; // 手机关了"网差时自动降低清晰度"：一直按选的码率发
                 if (fecAuto != null && fec != null && fecSender != null && pc.VideoStream is { } vs
                     && fecAuto.Tick(fec.SeenMedia, rate.RttMs, path.IsRelay, rate.Current.Kbps))
                 {
@@ -506,6 +510,12 @@ public static class ScreenStream
                     // 开屏要好几秒，手机可能已经退出了：这时不能再挪窗口（退出时已经放回过一次，
                     // 再挪过去就没人放回了），刚才"马上关屏"也被开屏取消了，要重新关
                     if (closed != 0) { UndoAfterClose(); return; }
+                    if (options.Primary && DisplayTopology.MakePrimary(screen.DeviceName, log))
+                    {
+                        // 桌面整体挪了位置：重新拿虚拟屏幕的位置和句柄（抓画面、点哪里、挪窗口都要用新的）
+                        screen = await VirtualDisplay.RefreshAfterPrimaryAsync(screen);
+                        if (closed != 0) { UndoAfterClose(); return; }
+                    }
                     ApplyWindows(screen, target.Solo);
                     if (closed != 0) { UndoAfterClose(); return; }
                     SetVirtualScale(screen, target.Scale);
@@ -516,11 +526,12 @@ public static class ScreenStream
                     await Task.Delay(500); // 刚换完分辨率，等显卡切好再开始抓
                 }
                 if (closed != 0) return;
+                if (first) WindowOrder.Apply(log); // 按手机上排好的顺序把窗口叠好（只改前后，不挪位置）
 
                 if (input == null) input = new InputInjector(screen, log);
                 else input.SetTarget(screen);
 
-                if (first)
+                if (first && options.Adapt)
                 {
                     // 走中转：路上只过得去几 Mbps，先从低码率开始保证画面能动，网络顺再慢慢往上加
                     var p = await Task.WhenAny(firstPath, Task.Delay(3000)) == firstPath ? firstPath.Result : NetPath.Unknown;
@@ -658,7 +669,7 @@ public static class ScreenStream
             ChildProcessGuard.Add(p);
             p.BeginErrorReadLine();
             ffmpeg = p;
-            log($"看屏幕：开始（{(o.Virtual ? "虚拟屏幕" : "主屏")} {s.Width}×{s.Height}，{(hevc ? "H.265，" : "")}{level.Text}{(cursorApplied ? "" : "，画面不带鼠标")}{(!o.Virtual ? "" : soloApplied ? "，窗口都挪到虚拟屏幕" : "，窗口不挪")}）");
+            log($"看屏幕：开始（{(o.Virtual ? "虚拟屏幕" : "主屏")} {s.Width}×{s.Height}，{(hevc ? "H.265，" : "")}{level.Text}{(cursorApplied ? "" : "，画面不带鼠标")}{(o.Adapt ? "" : "，不自动降画质")}{(!o.Virtual ? "" : soloApplied ? "，窗口都挪到虚拟屏幕" : "，窗口不挪")}）");
 
             var stdout = p.StandardOutput.BaseStream;
             pump = Task.Run(() => PumpFrames(stdout, fps));
@@ -749,7 +760,7 @@ public static class ScreenStream
                 if (fec != null && fec.FecBytes > 0 && fec.SeenBytes > 0)
                     parts.Add($"纠错包 {fec.FecPackets} 个（多用 {fec.FecBytes * 100.0 / fec.SeenBytes:0}% 流量"
                               + (fecAuto != null ? $"，自动档调了 {fecAuto.Changes} 次，最后 {fecAuto.Percent}%" : "") + "）");
-                if (rate.StableKbps > 0 && path != NetPath.Unknown)
+                if (options.Adapt && rate.StableKbps > 0 && path != NetPath.Unknown)
                 {
                     RateMemory.Set(path.Text, rate.StableKbps);
                     parts.Add($"记下这条线路稳定在 {rate.StableKbps / 1000.0:0.#} Mbps");

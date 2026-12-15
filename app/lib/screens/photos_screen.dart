@@ -432,11 +432,11 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
         children: [
           Row(
             children: [
-              const Expanded(child: Text('照片', style: Neu.title)),
+              Expanded(child: Text('照片', style: Neu.title)),
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: _load,
-                child: const Padding(
+                child: Padding(
                   padding: EdgeInsets.all(8),
                   child: ReachIcon('refresh', size: 20, color: Neu.sub),
                 ),
@@ -444,7 +444,7 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
             ],
           ),
           const SizedBox(height: 6),
-          const Text('传到电脑', style: Neu.label),
+          Text('传到电脑', style: Neu.label),
           const SizedBox(height: 12),
           Row(
             children: [
@@ -476,7 +476,7 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
                 child: Text(files == null || files.isEmpty ? '电脑发来的' : '电脑发来的 · ${files.length} 个', style: Neu.label),
               ),
               if (autoSave != null) ...[
-                const Text('自动存相册', style: Neu.label),
+                Text('自动存相册', style: Neu.label),
                 const SizedBox(width: 10),
                 ValueListenableBuilder(
                   valueListenable: autoSave,
@@ -490,7 +490,7 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
           if (_error != null && files == null)
             _Message(icon: Icons.cloud_off_rounded, text: _error!, action: ('重试', _load))
           else if (files == null)
-            const Padding(
+            Padding(
               padding: EdgeInsets.all(40),
               child: Center(child: CircularProgressIndicator(strokeWidth: 2, color: Neu.sub)),
             )
@@ -523,14 +523,14 @@ class _ReceiveScreenState extends State<ReceiveScreen> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  const ReachIcon('down', size: 20, color: Colors.white),
+                  ReachIcon('down', size: 20, color: Neu.strong),
                   const SizedBox(width: 8),
                   Flexible(
                     child: Text(
                       '全部存到手机（${files.length} 个，$size）',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white),
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Neu.strong),
                     ),
                   ),
                 ],
@@ -560,14 +560,14 @@ class _SendTile extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ReachIcon(icon, size: 24, color: Colors.white),
+        ReachIcon(icon, size: 24, color: Neu.strong),
         const Spacer(),
         Text(
           title,
-          style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: Colors.white),
+          style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w600, color: Neu.strong),
         ),
         const SizedBox(height: 2),
-        Text(subtitle, style: const TextStyle(fontSize: 11.5, color: Neu.sub)),
+        Text(subtitle, style: TextStyle(fontSize: 11.5, color: Neu.sub)),
       ],
     ),
   );
@@ -587,16 +587,16 @@ class _EmptyFrame extends StatelessWidget {
         ValueListenableBuilder(
           valueListenable: Mascot.enabled,
           builder: (context, on, _) => on
-              ? const Mascot(MascotPose.photo, width: 150, height: 146, line: Neu.insetColor)
+              ? Mascot(MascotPose.photo, width: 150, height: 146, line: Neu.insetColor)
               : const SizedBox(width: 110, height: 72, child: CustomPaint(painter: _FramePainter())),
         ),
         const SizedBox(height: 18),
-        const Text(
+        Text(
           '电脑还没发来照片',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Colors.white),
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Neu.strong),
         ),
         const SizedBox(height: 6),
-        const Text(
+        Text(
           '在电脑上点托盘里的图标打开界面编辑器，点左上角 ≡，把照片、视频拖进去，就会显示在这里',
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 12, color: Neu.sub, height: 1.5),

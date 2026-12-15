@@ -79,6 +79,7 @@ ThreadPool.RegisterWaitForSingleObject(quitSignal, (_, _) =>
 // 上次看主屏时改过分辨率/缩放、没来得及改回来（比如遥控器被强行关掉）：先改回原样
 MainDisplay.Init(dataDir, Log);
 DisplayTopology.Init(dataDir, Log);
+WindowOrder.Init(dataDir);
 // 手机 App 的新版：自动从 GitHub 下载打包好的安装包
 AppUpdates.Init(dataDir, config.UpdateRepo, Log);
 TailscaleHttps.Init(config.Port, Log);
@@ -252,11 +253,51 @@ api.MapGet("/screenshot", (double? scale, long? quality) =>
     }
 });
 
-api.MapGet("/apps", () => Results.Ok(config.Apps.Keys));
+api.MapGet("/apps", () => { lock (config.Apps) return Results.Ok(config.Apps.Keys.ToList()); });
+
+// 电脑上装了哪些程序（开始菜单里的快捷方式）：手机 / 界面编辑器"添加程序"时从这里挑
+api.MapGet("/apps/installed", () => Results.Json(new { apps = InstalledApps.List() }));
+
+// 加一个（或改一个）能从手机打开的程序：{"command": "C:\\...\\xxx.exe 或 .lnk"}
+api.MapPut("/apps/{name}", async (string name, HttpRequest req) =>
+{
+    name = name.Trim();
+    if (name.Length is 0 or > 20 || name.IndexOfAny(['/', '\\', '?', '#']) >= 0)
+        return Results.BadRequest(new { error = "名字要 1–20 个字，不能有 / \\ ? #" });
+    string? command;
+    try
+    {
+        using var doc = await JsonDocument.ParseAsync(req.Body);
+        command = doc.RootElement.TryGetProperty("command", out var c) ? c.GetString()?.Trim().Trim('"') : null;
+    }
+    catch (JsonException) { return Results.BadRequest(new { error = "格式不对" }); }
+    if (!InstalledApps.IsLaunchable(command))
+        return Results.BadRequest(new { error = "找不到这个程序：要填 .exe / .lnk 的完整路径（或者从列表里选）" });
+    lock (config.Apps)
+    {
+        config.Apps[name] = command!;
+        AppConfig.SaveApps(configPath, config.Apps);
+    }
+    Log($"程序：加了「{name}」");
+    return Ok($"加好了「{name}」");
+});
+
+api.MapDelete("/apps/{name}", (string name) =>
+{
+    lock (config.Apps)
+    {
+        if (!config.Apps.Remove(name)) return Results.NotFound(new { error = $"没有「{name}」" });
+        AppConfig.SaveApps(configPath, config.Apps);
+    }
+    Log($"程序：删了「{name}」");
+    return Ok($"删掉了「{name}」");
+});
 
 api.MapPost("/apps/{name}", (string name) =>
 {
-    if (!config.Apps.TryGetValue(name, out var command))
+    string? command;
+    lock (config.Apps) config.Apps.TryGetValue(name, out command);
+    if (command == null)
         return Results.NotFound(new { error = $"没有名为「{name}」的程序，请在 config.json 的 Apps 里添加" });
     PcActions.Launch(command);
     return Ok($"已打开 {name}");
@@ -300,6 +341,9 @@ api.MapDelete("/layout", () =>
     File.Delete(layoutPath);
     return Ok("已恢复默认布局");
 });
+
+// 现在开着的程序窗口（按程序归在一起，从最前到最后）：手机"画面"页排窗口顺序用
+api.MapGet("/windows", () => Results.Json(new { windows = WindowOrder.List() }));
 
 // 存在电脑上的一组设置（比如 live = 实时画面设置），各设备共用：data\prefs-名字.json
 static bool PrefsName(string name) => name.Length is > 0 and <= 20 && name.All(c => c is >= 'a' and <= 'z');
@@ -379,7 +423,9 @@ api.MapGet("/ipa", () =>
 //   加 &kf=1：每秒一个完整画面（丢包后恢复更快，画面稍糊）
 //   加 &fec=15：多发 15% 的纠错包（丢了包手机自己补，不用等电脑重发；手机不支持 FlexFEC 时不发）
 //   加 &fec=auto：纠错包自动（按路上丢包、延迟、线路、码率在 0 / 15 / 30 / 50% 之间调）
-api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @virtual, int? w, int? h, int? scale, int? solo, int? cursor, int? remember, string? codec, int? kf, string? fec) =>
+//   加 &adapt=0：网差时也不自动降低清晰度（一直按 mbps 发）
+//   加 &primary=0：看虚拟屏幕时不把它设成主屏
+api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @virtual, int? w, int? h, int? scale, int? solo, int? cursor, int? remember, string? codec, int? kf, string? fec, int? adapt, int? primary) =>
 {
     var body = await JsonSerializer.DeserializeAsync<Dictionary<string, string>>(req.Body);
     if (body == null || !body.TryGetValue("sdp", out var offer) || string.IsNullOrWhiteSpace(offer))
@@ -401,7 +447,9 @@ api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @
         Remember: remember != 0,
         Codec: codec == "h265" ? "h265" : "h264",
         FastRecover: kf == 1,
-        Fec: fec == "auto" ? -1 : int.TryParse(fec, out var fp) ? Math.Clamp(fp, 0, 50) : 0); // &fec=15 = 多发 15%；&fec=auto = 自动
+        Fec: fec == "auto" ? -1 : int.TryParse(fec, out var fp) ? Math.Clamp(fp, 0, 50) : 0, // &fec=15 = 多发 15%；&fec=auto = 自动
+        Adapt: adapt != 0, // &adapt=0 = 网差时也不自动降低清晰度
+        Primary: primary != 0); // &primary=0 = 虚拟屏幕不设成主屏
     try
     {
         var answer = await ScreenStream.StartAsync(offer, tailscaleIp, req.HttpContext.Connection.RemoteIpAddress, options, Log);

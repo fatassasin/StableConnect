@@ -133,6 +133,41 @@ class RemoteApi {
 
   Future<String> launchApp(String name) => _postAction(['apps', name]);
 
+  /// 电脑上装的程序（开始菜单里的快捷方式），"添加程序"时从这里挑
+  Future<List<InstalledApp>> installedApps() async {
+    final res = await _send(() => _client.get(_uri(['apps', 'installed']), headers: _headers));
+    final list = (_decode(res) as Map<String, dynamic>)['apps'] as List;
+    return [
+      for (final a in list.cast<Map<String, dynamic>>())
+        InstalledApp(a['name'] as String? ?? '', a['path'] as String? ?? ''),
+    ];
+  }
+
+  /// 加一个（或改一个）能从手机打开的程序。command = .exe / .lnk 的完整路径
+  Future<String> saveApp(String name, String command) async {
+    final res = await _send(
+      () => _client.put(
+        _uri(['apps', name]),
+        headers: {..._headers, 'Content-Type': 'application/json'},
+        body: jsonEncode({'command': command}),
+      ),
+    );
+    return (_decode(res)['message'] as String?) ?? '好';
+  }
+
+  /// 删掉一个程序（包括默认的记事本、计算器）
+  Future<String> deleteApp(String name) async {
+    final res = await _send(() => _client.delete(_uri(['apps', name]), headers: _headers));
+    return (_decode(res)['message'] as String?) ?? '好';
+  }
+
+  /// 电脑上现在开着的程序窗口（按程序归在一起，从最前到最后）
+  Future<List<PcWindow>> windows() async {
+    final res = await _send(() => _client.get(_uri(['windows']), headers: _headers));
+    final list = (_decode(res) as Map<String, dynamic>)['windows'] as List;
+    return [for (final w in list) PcWindow.fromJson(w as Map<String, dynamic>)];
+  }
+
   /// 主页布局（JSON）。电脑上还没保存过 = null
   Future<Object?> layout() async {
     final res = await _send(
@@ -196,6 +231,8 @@ class RemoteApi {
   /// remember：按线路记住画质（电脑从这条线路上次稳定的那一档开始）。
   /// codec：'h264' 或 'h265'（手机不支持 H.265 时电脑自动用 H.264）。
   /// fastRecover：每 1 秒一个完整画面（默认 2 秒），丢包后恢复更快。
+  /// primary：看虚拟屏幕时把它设成电脑的主屏（看完恢复）。
+  /// adapt：网差时自动降低清晰度（false = 一直按选的码率发）。
   /// fec：纠错包多发百分之几的流量（0 = 不发，-1 = 自动）。
   Future<String> streamOffer(
     String sdp, {
@@ -207,6 +244,8 @@ class RemoteApi {
     bool solo = false,
     bool cursor = true,
     bool remember = true,
+    bool adapt = true,
+    bool primary = true,
     String codec = 'h264',
     bool fastRecover = false,
     int fec = 0,
@@ -221,6 +260,8 @@ class RemoteApi {
     if (solo && virtualSize != null) query['solo'] = '1';
     if (!cursor) query['cursor'] = '0';
     if (!remember) query['remember'] = '0';
+    if (!adapt) query['adapt'] = '0';
+    if (!primary && virtualSize != null) query['primary'] = '0';
     if (codec == 'h265') query['codec'] = 'h265';
     if (fastRecover) query['kf'] = '1';
     if (fec != 0) query['fec'] = fec < 0 ? 'auto' : '$fec';
@@ -564,4 +605,36 @@ class PcStatus {
   final double cpuPercent;
   final int memoryPercent;
   final double memoryTotalGB;
+}
+
+/// 电脑上开着的一个程序（可能有几个窗口）
+class PcWindow {
+  const PcWindow({required this.app, required this.name, required this.title, required this.count});
+
+  factory PcWindow.fromJson(Map<String, dynamic> m) => PcWindow(
+    app: m['app'] as String? ?? '',
+    name: m['name'] as String? ?? '',
+    title: m['title'] as String? ?? '',
+    count: m['count'] as int? ?? 1,
+  );
+
+  /// 程序名（不带 .exe），保存顺序时用它认程序
+  final String app;
+
+  /// 好看的名字（比如"Google Chrome"）
+  final String name;
+
+  /// 最前面那个窗口的标题
+  final String title;
+
+  /// 有几个窗口
+  final int count;
+}
+
+/// 电脑上装的一个程序（开始菜单里的快捷方式）
+class InstalledApp {
+  const InstalledApp(this.name, this.path);
+
+  final String name;
+  final String path;
 }

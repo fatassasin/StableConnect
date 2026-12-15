@@ -178,7 +178,7 @@ public static class WindowMover
     internal static Func<IntPtr, bool>? OnlyForTest { get; set; }
 
     /// <summary>要不要挪：用户能看到的普通程序窗口（不挪桌面、任务栏、弹出菜单、隐藏窗口、其他虚拟桌面上的窗口）</summary>
-    static bool IsCandidate(IntPtr h)
+    internal static bool IsCandidate(IntPtr h)
     {
         if (OnlyForTest != null && !OnlyForTest(h)) return false;
         if (!IsWindowVisible(h)) return false;
@@ -196,7 +196,7 @@ public static class WindowMover
     }
 
     /// <summary>所有顶层窗口，从最上面到最下面</summary>
-    static IEnumerable<IntPtr> ZOrder()
+    internal static IEnumerable<IntPtr> ZOrder()
     {
         var list = new List<IntPtr>();
         EnumWindows((h, _) => { list.Add(h); return true; }, IntPtr.Zero);

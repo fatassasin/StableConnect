@@ -399,6 +399,27 @@ public static class VirtualDisplay
         return right;
     }
 
+    /// <summary>虚拟屏幕刚被设成主屏：等它挪到 (0,0) 再拿新的位置和句柄（最多 3 秒）</summary>
+    public static async Task<Screen> RefreshAfterPrimaryAsync(Screen old)
+    {
+        Screen now;
+        try { now = await WaitForScreenAsync(TimeSpan.FromSeconds(3), s => s.X == 0 && s.Y == 0); }
+        catch (TimeoutException) { return Find() ?? old; }
+        // 换主屏后 Windows 还要一会儿才全部换好（任务栏搬家、屏幕句柄重建），这时马上抓屏会失败一次、
+        // 画面卡一下。等位置和句柄连着 0.6 秒不变再开始（最多再等 2 秒）
+        var deadline = DateTime.UtcNow.AddSeconds(2);
+        var stable = 0;
+        while (stable < 2 && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(300);
+            var s = Find();
+            if (s == null) continue;
+            stable = s == now ? stable + 1 : 0;
+            now = s;
+        }
+        return now;
+    }
+
     /// <summary>主显示器的位置和大小（看"电脑主屏"时用来把手机上的点换算成屏幕坐标）</summary>
     public static Screen PrimaryScreen()
     {

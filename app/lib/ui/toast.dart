@@ -83,16 +83,16 @@ class _ToastViewState extends State<_ToastView> with SingleTickerProviderStateMi
       ToastKind.success => ValueListenableBuilder(
         valueListenable: Mascot.enabled,
         builder: (_, on, _) => on
-            ? const SizedBox(width: 54, height: 50, child: Mascot(MascotPose.cheer, line: Color(0xFF202126)))
-            : const NeuBox(
+            ? SizedBox(width: 54, height: 50, child: Mascot(MascotPose.cheer, line: Neu.raisedColor))
+            : NeuBox(
                 style: NeuStyle.inset,
                 radius: 18,
                 width: 36,
                 height: 36,
-                child: Icon(Icons.check_rounded, size: 20, color: Colors.white),
+                child: Icon(Icons.check_rounded, size: 20, color: Neu.strong),
               ),
       ),
-      ToastKind.error => const NeuBox(
+      ToastKind.error => NeuBox(
         style: NeuStyle.inset,
         radius: 18,
         width: 36,
@@ -132,13 +132,15 @@ class _ToastViewState extends State<_ToastView> with SingleTickerProviderStateMi
                             style: TextStyle(
                               fontSize: 14.5,
                               fontWeight: FontWeight.w600,
-                              color: error ? const Color(0xFFFFB4AA) : Colors.white,
+                              color: error
+                                  ? (Neu.light ? const Color(0xFFC8402E) : const Color(0xFFFFB4AA))
+                                  : Neu.strong,
                               height: 1.3,
                             ),
                           ),
                           if (widget.subtitle != null) ...[
                             const SizedBox(height: 2),
-                            Text(widget.subtitle!, style: const TextStyle(fontSize: 12, color: Neu.sub)),
+                            Text(widget.subtitle!, style: TextStyle(fontSize: 12, color: Neu.sub)),
                           ],
                         ],
                       ),

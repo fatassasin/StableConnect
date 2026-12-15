@@ -184,6 +184,16 @@ Future<void> showLiveSettings(
                       value: prefs.virtualOnly,
                       onChanged: (v) => change(() => prefs.virtualOnly = v),
                     ),
+                    SwitchListTile(
+                      key: const ValueKey('virtual-primary'),
+                      title: const Text('虚拟屏幕当主屏'),
+                      subtitle: const Text(
+                        '看的时候把虚拟屏幕设成电脑的主屏：任务栏、右下角的系统菜单、贴边的小工具都在手机上能看到。'
+                        '停止看后恢复原来的主屏。下次连接时生效',
+                      ),
+                      value: prefs.virtualPrimary,
+                      onChanged: (v) => change(() => prefs.virtualPrimary = v),
+                    ),
                     section('方向'),
                     SwitchListTile(
                       title: const Text('跟随手机方向'),
@@ -418,10 +428,18 @@ Future<void> showLiveSettings(
                   SwitchListTile(
                     key: const ValueKey('hide-net'),
                     title: const Text('隐藏网络信息'),
-                    subtitle: const Text('工具栏第二行和收起后左上角的连接情况都不显示（画面传不过来时仍会说明原因）'),
+                    subtitle: const Text('工具栏第二行的连接情况不显示（画面传不过来时仍会说明原因）'),
                     value: !prefs.showNet,
                     onChanged: (v) => change(() => prefs.showNet = !v),
                   ),
+                  if (prefs.showNet)
+                    SwitchListTile(
+                      key: const ValueKey('net-collapsed'),
+                      title: const Text('收起工具栏后也显示'),
+                      subtitle: const Text('点三个点把工具栏收起来以后，左上角留一个小标签显示网络情况'),
+                      value: prefs.netWhenCollapsed,
+                      onChanged: (v) => change(() => prefs.netWhenCollapsed = v),
+                    ),
                 ],
               ),
             ),

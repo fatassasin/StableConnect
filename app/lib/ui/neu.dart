@@ -13,35 +13,174 @@ import 'sfx.dart';
 class Neu {
   Neu._();
 
-  static const bg = Color(0xFF1A1B1F);
-  static const text = Color(0xFFE8E8EA);
-  static const sub = Color(0xFF8E8E96);
-  static const faint = Color(0xFF6F6F77);
-  static const green = Color(0xFF5EE08A);
-  static const red = Color(0xFFFF7A6B);
+  /// true = 日间（白灰）；false = 夜间（碳黑）。由 App 最外层按设置切换，切换后整个界面重画
+  static bool light = false;
+
+  static NeuPalette get p => light ? NeuPalette.light : NeuPalette.dark;
+
+  static Color get bg => p.bg;
+  static Color get text => p.text;
+  static Color get sub => p.sub;
+  static Color get faint => p.faint;
+  static Color get green => p.green;
+  static Color get red => p.red;
+
+  /// 最醒目的字和图标（夜间是白，日间是近黑）
+  static Color get strong => p.strong;
 
   /// 鼓起来的面（按钮、卡片）
-  static const raisedColor = Color(0xFF1F2024);
+  static Color get raisedColor => p.raised;
 
   /// 凹进去的面（显示区、输入框、滑条槽）
-  static const insetColor = Color(0xFF16171A);
+  static Color get insetColor => p.inset;
 
   /// 按下去的面
-  static const pressedColor = Color(0xFF1C1D21);
+  static Color get pressedColor => p.pressed;
 
-  static const raisedShadows = [
-    BoxShadow(color: Color(0x0BFFFFFF), offset: Offset(-6, -6), blurRadius: 14),
-    BoxShadow(color: Color(0x9E000000), offset: Offset(8, 9), blurRadius: 20),
-  ];
+  /// 凸起：左上一道亮光 + 右下一道暗影。日间的光更大更软（和底色同色的面只靠光影显出凸起来）
+  static List<BoxShadow> get raisedShadows => light
+      ? [
+          BoxShadow(color: p.highlight, offset: const Offset(-9, -9), blurRadius: 20),
+          BoxShadow(color: p.shadow, offset: const Offset(10, 10), blurRadius: 24),
+        ]
+      : [
+          BoxShadow(color: p.highlight, offset: const Offset(-6, -6), blurRadius: 14),
+          BoxShadow(color: p.shadow, offset: const Offset(8, 9), blurRadius: 20),
+        ];
 
-  static const raisedGradient = LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-    colors: [Color(0xFF242529), Color(0xFF1B1C20)],
+  static LinearGradient get raisedGradient =>
+      LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [p.raisedTop, p.raisedBottom]);
+
+  static TextStyle get title => TextStyle(fontSize: 32, fontWeight: FontWeight.w700, color: p.text, height: 1.15);
+  static TextStyle get label => TextStyle(fontSize: 13, color: p.label);
+}
+
+/// 一套配色。夜间：碳黑雾面；日间：白灰雾面（同样的鼓起 / 凹进，只是亮影更亮、暗影是淡淡的蓝灰）
+class NeuPalette {
+  const NeuPalette({
+    required this.bg,
+    required this.text,
+    required this.sub,
+    required this.faint,
+    required this.green,
+    required this.red,
+    required this.strong,
+    required this.label,
+    required this.raised,
+    required this.raisedTop,
+    required this.raisedBottom,
+    required this.raisedBorder,
+    required this.highlight,
+    required this.shadow,
+    required this.inset,
+    required this.insetDark,
+    required this.insetLight,
+    required this.pressed,
+    required this.pressedDark,
+    required this.pressedLight,
+    required this.toggleOn,
+    required this.knobOn,
+    required this.knobOff,
+    required this.knobShadow,
+    required this.fill,
+    required this.groupFill,
+    required this.groupBorder,
+    required this.divider,
+    required this.rowSub,
+    required this.pillText,
+    required this.glow1,
+    required this.glow2,
+    required this.dialog,
+    required this.sheet,
+    required this.card,
+    required this.mascotLine,
+  });
+
+  final Color bg, text, sub, faint, green, red, strong, label;
+  final Color raised, raisedTop, raisedBottom, raisedBorder, highlight, shadow;
+  final Color inset, insetDark, insetLight, pressed, pressedDark, pressedLight;
+  final Color toggleOn, knobShadow;
+  final List<Color> knobOn, knobOff, fill;
+  final Color groupFill, groupBorder, divider, rowSub, pillText, glow1, glow2, dialog, sheet, card, mascotLine;
+
+  static const dark = NeuPalette(
+    bg: Color(0xFF1A1B1F),
+    text: Color(0xFFE8E8EA),
+    sub: Color(0xFF8E8E96),
+    faint: Color(0xFF6F6F77),
+    green: Color(0xFF5EE08A),
+    red: Color(0xFFFF7A6B),
+    strong: Color(0xFFFFFFFF),
+    label: Color(0xFF8D8D95),
+    raised: Color(0xFF1F2024),
+    raisedTop: Color(0xFF242529),
+    raisedBottom: Color(0xFF1B1C20),
+    raisedBorder: Color(0x0AFFFFFF),
+    highlight: Color(0x0BFFFFFF),
+    shadow: Color(0x9E000000),
+    inset: Color(0xFF16171A),
+    insetDark: Color(0x99000000),
+    insetLight: Color(0x0AFFFFFF),
+    pressed: Color(0xFF1C1D21),
+    pressedDark: Color(0x9E000000),
+    pressedLight: Color(0x0BFFFFFF),
+    toggleOn: Color(0x33FFFFFF),
+    knobOn: [Color(0xFFFFFFFF), Color(0xFFD5D5DA)],
+    knobOff: [Color(0xFF3A3B41), Color(0xFF26272C)],
+    knobShadow: Color(0x99000000),
+    fill: [Color(0xFFCFCFD5), Color(0xFFFFFFFF)],
+    groupFill: Color(0x06FFFFFF),
+    groupBorder: Color(0x0AFFFFFF),
+    divider: Color(0x0DFFFFFF),
+    rowSub: Color(0xFF85858D),
+    pillText: Color(0xFFC9C9D0),
+    glow1: Color(0x2AA0AAC8),
+    glow2: Color(0x1F788CBE),
+    dialog: Color(0xFF222328),
+    sheet: Color(0xFF1E1F23),
+    card: Color(0xFF1F2024),
+    mascotLine: Color(0xFF15161A),
   );
 
-  static const title = TextStyle(fontSize: 32, fontWeight: FontWeight.w700, color: text, height: 1.15);
-  static const label = TextStyle(fontSize: 13, color: Color(0xFF8D8D95));
+  /// 日间：中性浅灰，凸起的面和底色几乎一样，只靠光影（左上白光、右下柔和灰影）显出形状，没有描边
+  static const light = NeuPalette(
+    bg: Color(0xFFE0E0E3),
+    text: Color(0xFF3A3A3F),
+    sub: Color(0xFF85858B),
+    faint: Color(0xFFA5A5AB),
+    green: Color(0xFF2EAA5E),
+    red: Color(0xFFD9503D),
+    strong: Color(0xFF2A2A2E),
+    label: Color(0xFF8A8A90),
+    raised: Color(0xFFE0E0E3),
+    raisedTop: Color(0xFFE5E5E8),
+    raisedBottom: Color(0xFFDDDDE0),
+    raisedBorder: Color(0x00FFFFFF),
+    highlight: Color(0xFFFFFFFF),
+    shadow: Color(0x99A3A3AA),
+    inset: Color(0xFFDCDCDF),
+    insetDark: Color(0x99A3A3AA),
+    insetLight: Color(0xFFFFFFFF),
+    pressed: Color(0xFFDDDDE0),
+    pressedDark: Color(0xA6A3A3AA),
+    pressedLight: Color(0xF2FFFFFF),
+    toggleOn: Color(0xFF3A3A3F),
+    knobOn: [Color(0xFFF4F4F5), Color(0xFFE3E3E5)],
+    knobOff: [Color(0xFFEDEDEF), Color(0xFFDCDCDE)],
+    knobShadow: Color(0x66A3A3AA),
+    fill: [Color(0xFF6A6A70), Color(0xFF3A3A3F)],
+    groupFill: Color(0x26FFFFFF),
+    groupBorder: Color(0x59FFFFFF),
+    divider: Color(0x0F000000),
+    rowSub: Color(0xFF8A8A90),
+    pillText: Color(0xFF55555B),
+    glow1: Color(0x33FFFFFF),
+    glow2: Color(0x00FFFFFF),
+    dialog: Color(0xFFE6E6E8),
+    sheet: Color(0xFFE0E0E3),
+    card: Color(0xFFE0E0E3),
+    mascotLine: Color(0xFF3A3A3F),
+  );
 }
 
 enum NeuStyle { raised, inset, pressed }
@@ -76,7 +215,7 @@ class NeuBox extends StatelessWidget {
           borderRadius: r,
           gradient: Neu.raisedGradient,
           boxShadow: Neu.raisedShadows,
-          border: Border.all(color: const Color(0x0AFFFFFF), width: 0.8),
+          border: Border.all(color: Neu.p.raisedBorder, width: 0.8),
         ),
         child: content,
       ),
@@ -85,8 +224,8 @@ class NeuBox extends StatelessWidget {
         height: height,
         radius: radius,
         color: Neu.insetColor,
-        dark: const _Shade(Offset(4, 4), 9, Color(0x99000000)),
-        light: const _Shade(Offset(-3, -3), 8, Color(0x0AFFFFFF)),
+        dark: _Shade(const Offset(4, 4), 9, Neu.p.insetDark),
+        light: _Shade(const Offset(-3, -3), 8, Neu.p.insetLight),
         child: content,
       ),
       NeuStyle.pressed => _Inset(
@@ -94,8 +233,8 @@ class NeuBox extends StatelessWidget {
         height: height,
         radius: radius,
         color: Neu.pressedColor,
-        dark: const _Shade(Offset(5, 5), 11, Color(0x9E000000)),
-        light: const _Shade(Offset(-4, -4), 9, Color(0x0BFFFFFF)),
+        dark: _Shade(const Offset(5, 5), 11, Neu.p.pressedDark),
+        light: _Shade(const Offset(-4, -4), 9, Neu.p.pressedLight),
         child: content,
       ),
     };
@@ -164,7 +303,8 @@ class _InsetPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_InsetPainter old) => old.radius != radius || old.color != color;
+  bool shouldRepaint(_InsetPainter old) =>
+      old.radius != radius || old.color != color || old.dark.color != dark.color || old.light.color != light.color;
 }
 
 /// 鼓起来的按钮：手指一碰就凹进去、"咔"一声（+ 轻震），松开弹回、轻一声。
@@ -309,10 +449,7 @@ class NeuToggle extends StatelessWidget {
               Positioned.fill(
                 child: value
                     ? DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: const Color(0x33FFFFFF),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
+                        decoration: BoxDecoration(color: Neu.p.toggleOn, borderRadius: BorderRadius.circular(16)),
                       )
                     : const NeuBox(style: NeuStyle.inset, radius: 16),
               ),
@@ -330,11 +467,9 @@ class NeuToggle extends StatelessWidget {
                     gradient: LinearGradient(
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
-                      colors: value
-                          ? const [Color(0xFFFFFFFF), Color(0xFFD5D5DA)]
-                          : const [Color(0xFF3A3B41), Color(0xFF26272C)],
+                      colors: value ? Neu.p.knobOn : Neu.p.knobOff,
                     ),
-                    boxShadow: const [BoxShadow(color: Color(0x99000000), offset: Offset(2, 3), blurRadius: 6)],
+                    boxShadow: [BoxShadow(color: Neu.p.knobShadow, offset: const Offset(2, 3), blurRadius: 6)],
                   ),
                 ),
               ),
@@ -375,11 +510,11 @@ class NeuSegmented<T> extends StatelessWidget {
                   ? NeuBox(
                       radius: 17,
                       child: Center(
-                        child: Text(text, style: const TextStyle(fontSize: 14, color: Colors.white)),
+                        child: Text(text, style: TextStyle(fontSize: 14, color: Neu.strong)),
                       ),
                     )
                   : Center(
-                      child: Text(text, style: const TextStyle(fontSize: 14, color: Neu.sub)),
+                      child: Text(text, style: TextStyle(fontSize: 14, color: Neu.sub)),
                     ),
             ),
           ),
@@ -447,7 +582,7 @@ class _NeuSliderState extends State<NeuSlider> {
                 height: 8,
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(4),
-                  gradient: const LinearGradient(colors: [Color(0xFFCFCFD5), Colors.white]),
+                  gradient: LinearGradient(colors: Neu.p.fill),
                 ),
               ),
               Positioned(
@@ -455,14 +590,14 @@ class _NeuSliderState extends State<NeuSlider> {
                 child: Container(
                   width: 18,
                   height: 18,
-                  decoration: const BoxDecoration(
+                  decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      colors: [Colors.white, Color(0xFFD8D8DD)],
+                      colors: Neu.p.knobOn,
                     ),
-                    boxShadow: [BoxShadow(color: Color(0x80000000), offset: Offset(0, 2), blurRadius: 4)],
+                    boxShadow: [BoxShadow(color: Neu.p.knobShadow, offset: const Offset(0, 2), blurRadius: 4)],
                   ),
                 ),
               ),
@@ -485,15 +620,15 @@ class NeuGroup extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: padding ?? const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
     decoration: BoxDecoration(
-      color: const Color(0x06FFFFFF),
+      color: Neu.p.groupFill,
       borderRadius: BorderRadius.circular(22),
-      border: Border.all(color: const Color(0x0AFFFFFF)),
+      border: Border.all(color: Neu.p.groupBorder),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (var i = 0; i < children.length; i++) ...[
-          if (i > 0) const Divider(height: 1, thickness: 1, color: Color(0x0DFFFFFF)),
+          if (i > 0) Divider(height: 1, thickness: 1, color: Neu.p.divider),
           children[i],
         ],
       ],
@@ -530,10 +665,10 @@ class NeuRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(title, style: const TextStyle(fontSize: 15, color: Neu.text)),
+                  Text(title, style: TextStyle(fontSize: 15, color: Neu.text)),
                   if (subtitle != null) ...[
                     const SizedBox(height: 2),
-                    Text(subtitle!, style: const TextStyle(fontSize: 11.5, color: Color(0xFF85858D))),
+                    Text(subtitle!, style: TextStyle(fontSize: 11.5, color: Neu.p.rowSub)),
                   ],
                 ],
               ),
@@ -548,7 +683,9 @@ class NeuRow extends StatelessWidget {
 
 /// 小标签：绿点 + 文字（"DESKTOP 已连接"）
 class NeuPill extends StatelessWidget {
-  const NeuPill({super.key, required this.text, this.dot = Neu.green});
+  const NeuPill({super.key, required this.text, this.dot = _green});
+
+  static const _green = Color(0x00000001); // 记号：用当前配色的绿
 
   final String text;
   final Color? dot;
@@ -562,14 +699,14 @@ class NeuPill extends StatelessWidget {
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (dot != null) ...[
+        if (dot case final dot?) ...[
           Container(
             width: 7,
             height: 7,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: dot,
-              boxShadow: [BoxShadow(color: dot!, blurRadius: 8)],
+              color: dot == _green ? Neu.green : dot,
+              boxShadow: [BoxShadow(color: dot == _green ? Neu.green : dot, blurRadius: 8)],
             ),
           ),
           const SizedBox(width: 7),
@@ -579,7 +716,7 @@ class NeuPill extends StatelessWidget {
             text,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12.5, color: Color(0xFFC9C9D0)),
+            style: TextStyle(fontSize: 12.5, color: Neu.p.pillText),
           ),
         ),
       ],
@@ -589,18 +726,18 @@ class NeuPill extends StatelessWidget {
 
 /// 雾面背景：碳黑底 + 两团模糊的灰蓝光
 class MistBackground extends StatelessWidget {
-  const MistBackground({super.key, required this.child, this.color = Neu.bg});
+  const MistBackground({super.key, required this.child, this.color});
 
   final Widget child;
-  final Color color;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) => ColoredBox(
-    color: color,
+    color: color ?? Neu.bg,
     child: Stack(
       children: [
-        const Positioned(left: -180, top: -120, child: _Glow(size: 420, color: Color(0x2AA0AAC8))),
-        const Positioned(right: -170, top: 380, child: _Glow(size: 360, color: Color(0x1F788CBE))),
+        Positioned(left: -180, top: -120, child: _Glow(size: 420, color: Neu.p.glow1)),
+        Positioned(right: -170, top: 380, child: _Glow(size: 360, color: Neu.p.glow2)),
         Positioned.fill(child: child),
       ],
     ),
@@ -628,16 +765,16 @@ class _Glow extends StatelessWidget {
 
 /// 一个页面的统一外壳：雾面背景 + 默认文字样式（白字）
 class NeuPage extends StatelessWidget {
-  const NeuPage({super.key, required this.child, this.color = Neu.bg});
+  const NeuPage({super.key, required this.child, this.color});
 
   final Widget child;
-  final Color color;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) => Material(
     type: MaterialType.transparency,
     child: DefaultTextStyle.merge(
-      style: const TextStyle(color: Neu.text),
+      style: TextStyle(color: Neu.text),
       child: MistBackground(color: color, child: child),
     ),
   );
