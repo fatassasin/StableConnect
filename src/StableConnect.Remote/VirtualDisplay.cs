@@ -36,6 +36,11 @@ public static class VirtualDisplay
 
     static readonly SemaphoreSlim Gate = new(1, 1);
     static CancellationTokenSource? offTimer;
+    static CancellationTokenSource? driverOffTimer;
+
+    /// 看完后虚拟屏幕马上从桌面拿掉，驱动再留这么久：这段时间里再看，直接接回桌面（一瞬间），
+    /// 不用等管理员小帮手开驱动（要 3–5 秒，偶尔更久）
+    static readonly TimeSpan Standby = TimeSpan.FromMinutes(15);
 
     public static bool IsInstalled => File.Exists(XmlPath);
 
@@ -52,6 +57,16 @@ public static class VirtualDisplay
             CancelOff(); // 排队时可能有人（提前准备那边）又定了"过一会儿关"，这里有人要用，取消掉
             bool tableChanged = UpdateModeTable(width, height);
             var screen = Find();
+            if (screen == null && !tableChanged && FindAdapter(attachedOnly: false) is { } standby && SetMode(standby, width, height) == 0)
+            {
+                // 驱动还开着（上次看完只是从桌面拿掉了）：直接接回桌面，不用等管理员小帮手
+                try
+                {
+                    screen = await WaitForScreenAsync(TimeSpan.FromSeconds(3));
+                    log("虚拟屏幕：接回桌面（驱动还开着，不用等）");
+                }
+                catch (TimeoutException) { }
+            }
             if (screen == null || tableChanged)
             {
                 log(screen == null ? "虚拟屏幕：打开" : $"虚拟屏幕：新分辨率 {width}×{height}，重启驱动");
@@ -97,10 +112,32 @@ public static class VirtualDisplay
                 if (cts.IsCancellationRequested || Find() == null) return;
                 DisplayTopology.RestoreNow(log); // 先把其他显示器开回来，免得一块屏都不剩
                 log("虚拟屏幕：没人看了，关闭");
-                Detach(log); // 先马上从桌面上拿掉（瞬间），驱动再慢慢关
-                await RunHelperAsync("off");
+                // 先马上从桌面上拿掉（瞬间）；驱动留一会儿，期间再看不用重新开
+                if (Detach(log)) ScheduleDriverOff(log);
+                else await RunHelperAsync("off");
             }
             catch (Exception e) { log("虚拟屏幕：关闭失败 " + e.Message); }
+            finally { Gate.Release(); }
+        });
+    }
+
+    /// <summary>从桌面拿掉之后，驱动过 Standby 再关（这期间又有人看就取消）</summary>
+    static void ScheduleDriverOff(Action<string> log)
+    {
+        var cts = new CancellationTokenSource();
+        Interlocked.Exchange(ref driverOffTimer, cts)?.Cancel();
+        _ = Task.Run(async () =>
+        {
+            try { await Task.Delay(Standby, cts.Token); } catch { return; }
+            await Gate.WaitAsync();
+            try
+            {
+                // 又接回桌面在用了 / 驱动已经关了：不用管
+                if (cts.IsCancellationRequested || Find() != null || FindAdapter(attachedOnly: false) == null) return;
+                log($"虚拟屏幕：{Standby.TotalMinutes:0} 分钟没人看，关掉驱动");
+                await RunHelperAsync("off");
+            }
+            catch (Exception e) { log("虚拟屏幕：关驱动失败 " + e.Message); }
             finally { Gate.Release(); }
         });
     }
@@ -111,7 +148,7 @@ public static class VirtualDisplay
         CancelOff();
         try
         {
-            if (!IsInstalled || Find() == null) return;
+            if (!IsInstalled || FindAdapter(attachedOnly: false) == null) return; // 驱动没开（只是从桌面拿掉的也要关驱动）
             DisplayTopology.RestoreNow(log);
             log("虚拟屏幕：遥控器要退出了，关闭");
             Detach(log);
@@ -126,7 +163,8 @@ public static class VirtualDisplay
     /// 这段时间电脑上会一直多出一块屏、窗口和鼠标都可能跑过去。拿掉之后再关驱动，慢一点也看不出来。
     /// 只有还有别的显示器开着、虚拟屏幕又不是主屏时才拿（不能让电脑一块屏都不剩）。
     /// </summary>
-    static void Detach(Action<string> log)
+    /// 返回 true = 拿掉了
+    static bool Detach(Action<string> log)
     {
         try
         {
@@ -140,17 +178,22 @@ public static class VirtualDisplay
                 if (dd.DeviceString == AdapterName) { virt = dd.DeviceName; virtPrimary = (dd.StateFlags & 4) != 0; }
                 else if ((dd.StateFlags & 8) == 0) otherAttached = true; // 8 = 镜像用的假设备，不算
             }
-            if (virt == null || virtPrimary || !otherAttached) return;
+            if (virt == null || virtPrimary || !otherAttached) return false;
             var dm = NewDevMode();
             dm.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT; // 宽高都是 0 = 从桌面拿掉
             int r = ChangeDisplaySettingsExW(virt, ref dm, IntPtr.Zero, CDS_UPDATEREGISTRY | CDS_NORESET, IntPtr.Zero);
             if (r == 0) r = ChangeDisplaySettingsExW(null, IntPtr.Zero, IntPtr.Zero, 0, IntPtr.Zero);
             log(r == 0 ? "虚拟屏幕：已从桌面拿掉" : $"虚拟屏幕：从桌面拿掉失败（{r}），等驱动关掉");
+            return r == 0;
         }
-        catch (Exception e) { log("虚拟屏幕：从桌面拿掉失败 " + e.Message); }
+        catch (Exception e) { log("虚拟屏幕：从桌面拿掉失败 " + e.Message); return false; }
     }
 
-    static void CancelOff() => Interlocked.Exchange(ref offTimer, null)?.Cancel();
+    static void CancelOff()
+    {
+        Interlocked.Exchange(ref offTimer, null)?.Cancel();
+        Interlocked.Exchange(ref driverOffTimer, null)?.Cancel();
+    }
 
     /// <summary>宽高取偶数（视频编码要求），限制在合理范围</summary>
     public static (int W, int H) Normalize(int w, int h) =>

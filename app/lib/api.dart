@@ -248,6 +248,16 @@ class RemoteApi {
   /// 刚点进实时画面：让电脑先把虚拟屏幕开好（和建连接同时做，画面早出来几秒）。不等结果
   Future<void> streamWarm(int w, int h) => _postAction(['stream', 'warm'], {'w': '$w', 'h': '$h'});
 
+  /// 看实时画面时一直连着电脑（几乎不传东西）。App 被划掉时手机系统会马上断开它，
+  /// 电脑据此马上放回窗口、关虚拟屏幕，不用等心跳超时。abort 完成 = 自己断开。
+  /// 连接结束时返回电脑的回应码（404 = 电脑端是老版本，没有这个功能）
+  Future<int> streamAlive(Future<void> abort) async {
+    final req = http.AbortableRequest('GET', _uri(['stream', 'alive']), abortTrigger: abort)..headers.addAll(_headers);
+    final res = await _client.send(req);
+    await res.stream.drain<void>();
+    return res.statusCode;
+  }
+
   /// now = 马上把窗口放回原处、关掉虚拟屏幕（退出实时画面时）；不填 = 过几秒再收拾（方便马上重连）
   Future<void> streamStop({bool now = false}) => _postAction(['stream', 'stop'], now ? {'now': '1'} : null);
 

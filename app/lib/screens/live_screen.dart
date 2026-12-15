@@ -61,7 +61,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   bool _keyboard = false;
   int? _lastBytes;
   int? _lastFramesDecoded;
-  double? _lastTimestamp;
+  double? _lastTimestamp; // 毫秒
+  Completer<void>? _aliveAbort; // 断开"在线"连接（/api/stream/alive）用
 
   LivePrefs _prefs = LivePrefs();
   StreamInfo? _info;
@@ -299,6 +300,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       );
       if (pc != _pc) return;
       await pc.setRemoteDescription(RTCSessionDescription(answer, 'answer'));
+      _startAlive();
 
       _lastBytes = null;
       _lastFramesDecoded = null;
@@ -327,12 +329,38 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       _send({'t': 'bye'});
       unawaited(widget.api.streamStop(now: true).catchError((_) {}));
     }
+    if (leaving) _stopAlive();
     _pc = null;
     _channel = null;
     if (pc != null) {
       _renderer.srcObject = null;
       await pc.close();
     }
+  }
+
+  /// 和电脑保持一条"在线"连接，直到真的不看了（换画质重连时不断）。
+  /// 网络闪断把它断了就过 2 秒再连（电脑那边断了会再等 1.5 秒看有没有心跳，App 还活着就不收拾）
+  void _startAlive() {
+    if (_aliveAbort != null || widget.preview) return;
+    final abort = _aliveAbort = Completer<void>();
+    unawaited(() async {
+      while (mounted && !abort.isCompleted) {
+        int? code;
+        try {
+          code = await widget.api.streamAlive(abort.future);
+        } catch (_) {
+          // 断了（或者是自己断开的）
+        }
+        if (code == 404 || abort.isCompleted) break; // 404 = 电脑端是老版本
+        await Future<void>.delayed(const Duration(seconds: 2));
+      }
+    }());
+  }
+
+  void _stopAlive() {
+    final abort = _aliveAbort;
+    _aliveAbort = null;
+    if (abort != null && !abort.isCompleted) abort.complete();
   }
 
   void _onServerMessage(String text) {
@@ -433,26 +461,30 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     for (final r in reports) {
       if (r.type != 'inbound-rtp' || r.values['kind'] != 'video') continue;
       final v = r.values;
+      // 视频库给的时间是微秒（苹果、Windows 都是），换成毫秒。
+      // 以前直接当毫秒用，算出的"每秒解出几帧"小了 1000 倍，手机一直以为视频卡住、拿每秒一张的截图盖在画面上
+      final now = r.timestamp / 1000;
       final parts = <String>[];
       if (v['frameWidth'] != null) parts.add('${v['frameWidth']}×${v['frameHeight']}');
       final fps = v['framesPerSecond'];
       if (fps != null) parts.add('${(fps as num).round()} 帧/秒');
       final bytes = (v['bytesReceived'] as num?)?.toInt();
-      if (bytes != null && _lastBytes != null && _lastTimestamp != null && r.timestamp > _lastTimestamp!) {
-        final mbps = (bytes - _lastBytes!) * 8 / ((r.timestamp - _lastTimestamp!) * 1000);
+      if (bytes != null && _lastBytes != null && _lastTimestamp != null && now > _lastTimestamp!) {
+        final mbps = (bytes - _lastBytes!) * 8 / ((now - _lastTimestamp!) * 1000);
         parts.add('${mbps.toStringAsFixed(1)} Mbps');
       }
       parts.add('丢包 ${v['packetsLost'] ?? 0}');
       // 手机这一秒实际解出来几帧（画面卡住时是 0，比 framesPerSecond 可靠：没帧时它干脆不给）
       final decoded = (v['framesDecoded'] as num?)?.toInt();
-      if (decoded != null && _lastFramesDecoded != null && _lastTimestamp != null && r.timestamp > _lastTimestamp!) {
-        _receivedFps = max(0, decoded - _lastFramesDecoded!) * 1000 / (r.timestamp - _lastTimestamp!);
+      if (decoded != null && _lastFramesDecoded != null && _lastTimestamp != null && now > _lastTimestamp!) {
+        _receivedFps = max(0, decoded - _lastFramesDecoded!) * 1000 / (now - _lastTimestamp!);
       }
       _lastFramesDecoded = decoded;
       _lastBytes = bytes;
-      _lastTimestamp = r.timestamp;
+      _lastTimestamp = now;
       if (kDebugMode) debugPrint('实时画面：${parts.join(' · ')}');
       if (mounted) setState(() => _stats = parts.join(' · '));
+      break; // 只有一路视频
     }
   }
 

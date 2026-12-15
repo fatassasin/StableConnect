@@ -443,6 +443,28 @@ api.MapGet("/stream/snapshot", (int? max, long? quality) =>
     }
 });
 
+// 手机看实时画面时一直连着这个（几乎不传东西）。App 被划掉时手机系统会马上断开它，电脑据此马上
+// 放回窗口、关虚拟屏幕，比等心跳超时（4 秒）快。每 15 秒写一个空行，免得路上的设备当它闲着掐掉
+api.MapGet("/stream/alive", async Task<IResult> (HttpContext ctx) =>
+{
+    var abort = ctx.RequestAborted;
+    ctx.Response.ContentType = "text/plain; charset=utf-8";
+    ctx.Response.Headers.CacheControl = "no-store";
+    try
+    {
+        while (true)
+        {
+            await ctx.Response.WriteAsync("\n", abort);
+            await ctx.Response.Body.FlushAsync(abort);
+            await Task.Delay(TimeSpan.FromSeconds(15), abort);
+        }
+    }
+    catch (OperationCanceledException) { }
+    catch (IOException) { }
+    if (!app.Lifetime.ApplicationStopping.IsCancellationRequested) await ScreenStream.AliveClosedAsync();
+    return Results.Empty;
+});
+
 // now=1：手机退出实时画面，窗口马上放回原处、虚拟屏幕马上关；不带 = 过几秒再收拾（方便重连）
 api.MapPost("/stream/stop", (int? now) => { ScreenStream.StopAll(now == 1); return Ok("已停止"); });
 

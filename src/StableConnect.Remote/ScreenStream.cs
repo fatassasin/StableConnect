@@ -24,6 +24,7 @@ namespace StableConnect.Remote;
 ///      这里换好分辨率后重启 FFmpeg，视频不断线。
 ///   5. 手机每秒发一个心跳 {"t":"hb"}；4 秒收不到（App 在后台被划掉、手机锁屏）就马上结束，
 ///      窗口立刻放回原处、虚拟屏幕立刻关掉。手机自己退出时发 {"t":"bye"}，同样马上收拾。
+///      手机还一直连着 /api/stream/alive：App 被划掉时系统马上断开它，1.5 秒内没心跳就收拾，不用等满 4 秒。
 ///
 /// 同一时间只允许一个人看；新的连接进来会关掉旧的。
 /// 网络端口只开在 Tailscale 地址上（和遥控器本身一样），视频和操作都经过 WebRTC 自带的加密（DTLS）。
@@ -104,6 +105,22 @@ public static class ScreenStream
         Session? s;
         lock (Gate) { s = current; current = null; }
         s?.Close(now ? "手机退出了实时画面" : "手机要求停止", now);
+    }
+
+    /// <summary>
+    /// 手机的"在线"连接（/api/stream/alive）断了。App 被划掉时手机系统会马上断开它，比等心跳 4 秒快得多。
+    /// 网络抖一下也可能断，所以再等 1.5 秒：这段时间还收到心跳（每秒一个）就说明 App 还活着，不收拾
+    /// </summary>
+    public static async Task AliveClosedAsync()
+    {
+        Session? s;
+        lock (Gate) s = current;
+        if (s == null) return;
+        long since = Environment.TickCount64;
+        await Task.Delay(1500);
+        if (!s.SilentSince(since)) return;
+        lock (Gate) { if (current != s) return; current = null; }
+        s.Close("手机 App 被关掉了", now: true);
     }
 
     static void Stop(Session s)
@@ -408,6 +425,9 @@ public static class ScreenStream
             }
             return sdp;
         }
+
+        /// 手机会发心跳，而且从 since 以后一个消息都没来过
+        public bool SilentSince(long since) => heartbeats && Interlocked.Read(ref lastSeen) < since;
 
         void OnMessage(string json)
         {
@@ -745,6 +765,8 @@ public static class ScreenStream
         {
             if (Interlocked.Exchange(ref closed, 1) != 0) return;
             log($"看屏幕：结束（{reason}）");
+            // 手机确实不看了：窗口最先放回（关视频、关连接有时要一秒多，别让窗口等着）
+            if (now && options.Virtual) WindowMover.RestoreNow(log);
             LogNetSummary();
             var p = ffmpeg;
             ffmpeg = null;
@@ -756,11 +778,7 @@ public static class ScreenStream
             // 虚拟屏幕过半分钟再关：手机切到后台再回来、或者换画质重连时，不用重新开屏
             if (options.Virtual)
             {
-                if (now)
-                {
-                    WindowMover.RestoreNow(log);
-                    VirtualDisplay.ScheduleOff(TimeSpan.Zero, log);
-                }
+                if (now) VirtualDisplay.ScheduleOff(TimeSpan.Zero, log);
                 else
                 {
                     // 挪过去的窗口 5 秒后放回原处（这几秒内重连就接着用）；虚拟屏幕半分钟后再关
