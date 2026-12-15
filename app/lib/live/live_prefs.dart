@@ -101,6 +101,9 @@ class LivePrefs {
     this.pointerSize = 1.0,
     this.handleX = 1.0,
     this.handleY = 0.0,
+    this.handleSize = 1.0,
+    this.handleAutoHide = false,
+    this.handleHideSecs = 5,
     Set<String>? hiddenPresets,
   }) : hiddenPresets = hiddenPresets ?? {},
        barOrder = barOrder ?? [...barItems.keys],
@@ -247,6 +250,17 @@ class LivePrefs {
   /// 工具栏收起后"三个点"按钮的位置（0–1：左→右、上→下，在安全区里算），默认右上角
   double handleX, handleY;
 
+  /// "三个点"的大小倍数
+  double handleSize;
+
+  /// 一段时间不操作（不点、不移动鼠标）"三个点"自动淡出，一碰屏幕又出来
+  bool handleAutoHide;
+
+  /// 不操作多少秒后淡出
+  int handleHideSecs;
+  static const handleHideChoices = [3, 5, 10, 30];
+  static const handleSizeMin = 0.6, handleSizeMax = 2.0;
+
   /// 不想看到的预设方案（"长×短"）
   Set<String> hiddenPresets;
 
@@ -360,6 +374,9 @@ class LivePrefs {
         pointerSize: range(m['ptsz'], pointerSizeMin, pointerSizeMax, 1.0),
         handleX: range(m['hx'], 0, 1, 1.0),
         handleY: range(m['hy'], 0, 1, 0.0),
+        handleSize: range(m['hsz'], handleSizeMin, handleSizeMax, 1.0),
+        handleAutoHide: m['hhide'] as bool? ?? false,
+        handleHideSecs: handleHideChoices.contains(m['hsec']) ? m['hsec'] as int : 5,
         hiddenPresets: {
           for (final h in (m['hide'] as List? ?? []))
             if (h is String) h,
@@ -427,6 +444,9 @@ class LivePrefs {
     'ptsz': pointerSize,
     'hx': handleX,
     'hy': handleY,
+    'hsz': handleSize,
+    'hhide': handleAutoHide,
+    'hsec': handleHideSecs,
     'hide': hiddenPresets.toList(),
   };
 

@@ -410,6 +410,42 @@ Future<void> showLiveSettings(
                         ),
                     ],
                   ),
+                  _label('收起后的三个点'),
+                  NeuGroup(
+                    children: [
+                      rangeSlider(
+                        title: '大小',
+                        value: prefs.handleSize,
+                        min: LivePrefs.handleSizeMin,
+                        max: LivePrefs.handleSizeMax,
+                        divisions: 14,
+                        low: '小',
+                        high: '大',
+                        onChanged: (v) => setSheet(() => prefs.handleSize = v),
+                      ),
+                      toggle(
+                        '不操作时自动隐藏',
+                        '一段时间不点、不移动鼠标，三个点就慢慢淡出；碰一下屏幕或动一下鼠标又出来'
+                            '（那一下照常操作电脑）',
+                        prefs.handleAutoHide,
+                        (v) => change(() => prefs.handleAutoHide = v),
+                        key: const ValueKey('handle-autohide'),
+                      ),
+                      if (prefs.handleAutoHide)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 14),
+                          child: _chips([
+                            for (final sec in LivePrefs.handleHideChoices)
+                              _Chip(
+                                '$sec 秒',
+                                key: ValueKey('handle-secs-$sec'),
+                                selected: prefs.handleHideSecs == sec,
+                                onTap: () => change(() => prefs.handleHideSecs = sec),
+                              ),
+                          ]),
+                        ),
+                    ],
+                  ),
                   _label('顶部工具栏'),
                   ToolbarStrip(
                     key: const ValueKey('toolbar-strip'),

@@ -1,8 +1,10 @@
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stableconnect/api.dart';
 import 'package:stableconnect/screens/live_screen.dart';
 import 'package:stableconnect/ui/line_icons.dart';
+import 'package:stableconnect/ui/neu.dart';
 
 void main() {
   testWidgets('电脑上的预览：有工具栏、黑屏、不连画面', (t) async {
@@ -138,6 +140,89 @@ void main() {
     expect(find.byIcon(Icons.mic), findsOneWidget);
     expect(find.byIcon(Icons.volume_off), findsOneWidget);
     expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('三个点：打开自动隐藏后，不操作几秒淡出，碰一下屏幕或动鼠标又出来', (t) async {
+    t.view.physicalSize = const Size(1179, 2556);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    final api = RemoteApi(host: '127.0.0.1', port: 1, token: 'x');
+    await t.runAsync(() async {
+      await t.pumpWidget(MaterialApp(home: LiveScreen(api: api, preview: true)));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await t.pump();
+    double opacity() => t.widget<AnimatedOpacity>(find.byKey(const ValueKey('bar-handle-fade'))).opacity;
+
+    // 设置里打开自动隐藏，选 3 秒
+    await t.tap(find.byKey(const ValueKey('bar-settings')));
+    await t.pumpAndSettle();
+    final auto = find.byKey(const ValueKey('handle-autohide'));
+    await t.scrollUntilVisible(auto, 300, scrollable: find.byType(Scrollable).first);
+    await t.tap(auto);
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('handle-secs-3')));
+    await t.pumpAndSettle();
+    Navigator.of(t.element(auto)).pop();
+    await t.pumpAndSettle();
+
+    await t.tap(find.byTooltip('收起工具栏'));
+    await t.pump();
+    expect(opacity(), 1);
+    await t.pump(const Duration(seconds: 2));
+    expect(opacity(), 1);
+    await t.pump(const Duration(seconds: 2));
+    expect(opacity(), 0); // 3 秒没操作：淡出
+    // 淡出时三个点点不到：点那里不会打开工具栏，只是让它露出来
+    await t.tap(find.byKey(const ValueKey('bar-handle')), warnIfMissed: false);
+    await t.pump();
+    expect(opacity(), 1);
+    expect(find.byTooltip('收起工具栏'), findsNothing);
+    // 移动鼠标也算操作
+    await t.pump(const Duration(seconds: 4));
+    expect(opacity(), 0);
+    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(200, 400));
+    await mouse.moveTo(const Offset(220, 420));
+    await t.pump();
+    expect(opacity(), 1);
+    await mouse.removePointer();
+    await t.pump(const Duration(seconds: 4));
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('三个点可以调大小；默认不自动隐藏', (t) async {
+    t.view.physicalSize = const Size(1179, 2556);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    final api = RemoteApi(host: '127.0.0.1', port: 1, token: 'x');
+    await t.runAsync(() async {
+      await t.pumpWidget(MaterialApp(home: LiveScreen(api: api, preview: true)));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await t.pump();
+    await t.tap(find.byTooltip('收起工具栏'));
+    await t.pump();
+    final before = t.getSize(find.byKey(const ValueKey('bar-handle')));
+    await t.tap(find.byKey(const ValueKey('bar-handle')));
+    await t.pump();
+    await t.tap(find.byKey(const ValueKey('bar-settings')));
+    await t.pumpAndSettle();
+    final slider = find.ancestor(of: find.text('大小'), matching: find.byType(Column)).first;
+    await t.scrollUntilVisible(slider, 300, scrollable: find.byType(Scrollable).first);
+    await t.pumpAndSettle();
+    final track = find.descendant(of: slider, matching: find.byType(NeuSlider));
+    await t.tapAt(t.getTopRight(track) + const Offset(-4, 4)); // 拖到最大
+    await t.pumpAndSettle();
+    Navigator.of(t.element(slider)).pop();
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('收起工具栏'));
+    await t.pump();
+    final after = t.getSize(find.byKey(const ValueKey('bar-handle')));
+    expect(after.width, greaterThan(before.width * 1.5));
+    await t.pump(const Duration(seconds: 40));
+    expect(t.widget<AnimatedOpacity>(find.byKey(const ValueKey('bar-handle-fade'))).opacity, 1);
     await t.pumpWidget(const SizedBox());
   });
 }

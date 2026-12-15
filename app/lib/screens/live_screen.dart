@@ -59,6 +59,11 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   bool _snapshotOn = false;
   DateTime? _connectedAt;
   bool _showBar = true;
+
+  // "三个点"不操作时自动淡出
+  bool _handleHidden = false;
+  Timer? _handleTimer;
+  DateTime _handlePoked = DateTime(0);
   bool _connected = false;
   bool _keyboard = false;
   int? _lastBytes;
@@ -135,6 +140,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     _orientationDebounce.cancel();
     DeviceShell.setImmersive(false);
     DeviceShell.setPreferredOrientations([]);
+    _handleTimer?.cancel();
     _stopMic(tell: false);
     _audioSession(leaving: true);
     _screenScale.dispose();
@@ -383,7 +389,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
               _status = '';
               // 连上后几秒自动收起工具栏，画面更大
               Future.delayed(const Duration(seconds: 3), () {
-                if (mounted && _connected && !_keyboard) setState(() => _showBar = false);
+                if (mounted && _connected && !_keyboard) _collapseBar();
               });
             case RTCPeerConnectionState.RTCPeerConnectionStateFailed:
             case RTCPeerConnectionState.RTCPeerConnectionStateDisconnected:
@@ -596,7 +602,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       _applyPreviewSize();
     });
     Future.delayed(const Duration(seconds: 3), () {
-      if (mounted && !_keyboard) setState(() => _showBar = false);
+      if (mounted && !_keyboard) _collapseBar();
     });
   }
 
@@ -683,6 +689,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         _prefs.save(api: widget.api);
         _applyOrientationLock();
         _applySound();
+        _pokeHandle();
         setState(() {
           if (_prefs.inputMode == InputMode.touch) _resetZoom();
         });
@@ -748,127 +755,135 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     return Scaffold(
       backgroundColor: Colors.black,
       resizeToAvoidBottomInset: false,
-      body: Stack(
-        children: [
-          Positioned.fill(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                _area = constraints.biggest;
-                final rect = _videoRect(_area);
-                final screenW = _screenW > 0 ? _screenW : max(_renderer.videoWidth, 1);
-                return Stack(
-                  children: [
-                    Positioned.fill(
-                      child: ClipRect(
-                        child: Transform(
-                          transform: Matrix4.identity()
-                            ..translateByDouble(_pan.dx, _pan.dy, 0, 1)
-                            ..scaleByDouble(_zoom, _zoom, 1, 1),
-                          child: widget.preview
-                              ? _PreviewScreen(rect: rect)
-                              : Stack(
-                                  children: [
-                                    Positioned.fill(child: RTCVideoView(_renderer)),
-                                    if (_snapshot != null)
-                                      Positioned.fromRect(
-                                        rect: rect,
-                                        child: Image.memory(
-                                          _snapshot!,
-                                          key: const ValueKey('live-snapshot'),
-                                          fit: BoxFit.contain,
-                                          gaplessPlayback: true, // 换下一张时不闪黑
+      // 只听不抢：点、拖、移动鼠标、滚轮都照常给画面，顺便让淡出的"三个点"露出来
+      body: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: _pokeHandle,
+        onPointerMove: _pokeHandle,
+        onPointerHover: _pokeHandle,
+        onPointerSignal: _pokeHandle,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  _area = constraints.biggest;
+                  final rect = _videoRect(_area);
+                  final screenW = _screenW > 0 ? _screenW : max(_renderer.videoWidth, 1);
+                  return Stack(
+                    children: [
+                      Positioned.fill(
+                        child: ClipRect(
+                          child: Transform(
+                            transform: Matrix4.identity()
+                              ..translateByDouble(_pan.dx, _pan.dy, 0, 1)
+                              ..scaleByDouble(_zoom, _zoom, 1, 1),
+                            child: widget.preview
+                                ? _PreviewScreen(rect: rect)
+                                : Stack(
+                                    children: [
+                                      Positioned.fill(child: RTCVideoView(_renderer)),
+                                      if (_snapshot != null)
+                                        Positioned.fromRect(
+                                          rect: rect,
+                                          child: Image.memory(
+                                            _snapshot!,
+                                            key: const ValueKey('live-snapshot'),
+                                            fit: BoxFit.contain,
+                                            gaplessPlayback: true, // 换下一张时不闪黑
+                                          ),
                                         ),
-                                      ),
-                                  ],
+                                    ],
+                                  ),
+                          ),
+                        ),
+                      ),
+                      if (_connected && _ready)
+                        Positioned.fill(
+                          child: _prefs.inputMode == InputMode.touch
+                              ? TouchInputLayer(videoRect: rect, send: _send)
+                              : MouseInputLayer(
+                                  videoRect: rect,
+                                  screenWidth: screenW,
+                                  zoom: _zoom,
+                                  pan: _pan,
+                                  localPointer: _prefs.localPointer,
+                                  pointerSpeed: _prefs.pointerSpeed,
+                                  scrollSpeed: _prefs.scrollSpeed,
+                                  scrollStrip: _prefs.scrollStrip,
+                                  stripInvert: _prefs.stripInvert,
+                                  stripLeft: _prefs.stripLeft,
+                                  stripPos: _prefs.stripPos,
+                                  stripSize: _prefs.stripSize,
+                                  pointerSize: _prefs.pointerSize,
+                                  send: _send,
+                                  onPinch: _onPinch,
                                 ),
                         ),
-                      ),
-                    ),
-                    if (_connected && _ready)
-                      Positioned.fill(
-                        child: _prefs.inputMode == InputMode.touch
-                            ? TouchInputLayer(videoRect: rect, send: _send)
-                            : MouseInputLayer(
-                                videoRect: rect,
-                                screenWidth: screenW,
-                                zoom: _zoom,
-                                pan: _pan,
-                                localPointer: _prefs.localPointer,
-                                pointerSpeed: _prefs.pointerSpeed,
-                                scrollSpeed: _prefs.scrollSpeed,
-                                scrollStrip: _prefs.scrollStrip,
-                                stripInvert: _prefs.stripInvert,
-                                stripLeft: _prefs.stripLeft,
-                                stripPos: _prefs.stripPos,
-                                stripSize: _prefs.stripSize,
-                                pointerSize: _prefs.pointerSize,
-                                send: _send,
-                                onPinch: _onPinch,
-                              ),
-                      ),
-                  ],
-                );
-              },
-            ),
-          ),
-          if (waiting != null)
-            IgnorePointer(
-              ignoring: _error == null,
-              child: Center(
-                child: Container(
-                  margin: const EdgeInsets.all(24),
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(12)),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (_error == null) const CircularProgressIndicator(),
-                      const SizedBox(height: 16),
-                      Text(
-                        waiting,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.white70),
-                      ),
-                      if (_error != null) ...[
-                        const SizedBox(height: 12),
-                        FilledButton.tonalIcon(
-                          key: const ValueKey('reconnect'),
-                          onPressed: _connect,
-                          icon: const Icon(Icons.refresh),
-                          label: const Text('重新连接'),
-                        ),
-                      ],
                     ],
-                  ),
-                ),
+                  );
+                },
               ),
             ),
-          if (_showBar) _topBar(context, health) else _barHandle(),
-          // 工具栏收起时，左上角一直留一个小小的连接情况（点得穿，不挡操作）
-          if (!_showBar && _net != null && _prefs.showNet && _prefs.netWhenCollapsed)
-            Positioned(
-              top: 0,
-              left: 0,
-              child: SafeArea(
-                child: IgnorePointer(
+            if (waiting != null)
+              IgnorePointer(
+                ignoring: _error == null,
+                child: Center(
                   child: Container(
-                    key: const ValueKey('net-badge-floating'),
-                    margin: const EdgeInsets.all(8),
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(color: Colors.black45, borderRadius: BorderRadius.circular(10)),
-                    child: NetBadge(text: netSummary(_net!, compact: true), health: health, fontSize: 11),
+                    margin: const EdgeInsets.all(24),
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(12)),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_error == null) const CircularProgressIndicator(),
+                        const SizedBox(height: 16),
+                        Text(
+                          waiting,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Colors.white70),
+                        ),
+                        if (_error != null) ...[
+                          const SizedBox(height: 12),
+                          FilledButton.tonalIcon(
+                            key: const ValueKey('reconnect'),
+                            onPressed: _connect,
+                            icon: const Icon(Icons.refresh),
+                            label: const Text('重新连接'),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-          if (_keyboard)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: MediaQuery.viewInsetsOf(context).bottom,
-              child: KeyboardPanel(send: _send, api: widget.api, onClose: () => setState(() => _keyboard = false)),
-            ),
-        ],
+            if (_showBar) _topBar(context, health) else _barHandle(),
+            // 工具栏收起时，左上角一直留一个小小的连接情况（点得穿，不挡操作）
+            if (!_showBar && _net != null && _prefs.showNet && _prefs.netWhenCollapsed)
+              Positioned(
+                top: 0,
+                left: 0,
+                child: SafeArea(
+                  child: IgnorePointer(
+                    child: Container(
+                      key: const ValueKey('net-badge-floating'),
+                      margin: const EdgeInsets.all(8),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(color: Colors.black45, borderRadius: BorderRadius.circular(10)),
+                      child: NetBadge(text: netSummary(_net!, compact: true), health: health, fontSize: 11),
+                    ),
+                  ),
+                ),
+              ),
+            if (_keyboard)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: MediaQuery.viewInsetsOf(context).bottom,
+                child: KeyboardPanel(send: _send, api: widget.api, onClose: () => setState(() => _keyboard = false)),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -936,8 +951,37 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
 
   /// 工具栏收起后留一个"三个点"小按钮：没有底色，三个灰点的颜色跟着下面的画面变（像 iOS：画面亮时偏黑、
   /// 暗时偏白）。点它把工具栏叫回来；按住拖动可以放到任意位置，松手后记住（和电脑上的界面编辑器共用）
+  /// 收起工具栏（只剩"三个点"）
+  void _collapseBar() {
+    setState(() => _showBar = false);
+    _handleTimer?.cancel();
+    _handleTimer = null;
+    _pokeHandle();
+  }
+
+  /// 有操作（点、拖、移动鼠标、滚轮）："三个点"露出来，重新开始计时
+  void _pokeHandle([Object? _]) {
+    if (!_prefs.handleAutoHide || _showBar) {
+      _handleTimer?.cancel();
+      if (_handleHidden) setState(() => _handleHidden = false);
+      return;
+    }
+    if (_handleHidden) setState(() => _handleHidden = false);
+    // 移动时事件很多，最多每 0.2 秒重新计时一次
+    final now = DateTime.now();
+    if ((_handleTimer?.isActive ?? false) && now.difference(_handlePoked) < const Duration(milliseconds: 200)) return;
+    _handlePoked = now;
+    _handleTimer?.cancel();
+    _handleTimer = Timer(Duration(seconds: _prefs.handleHideSecs), () {
+      if (mounted && _prefs.handleAutoHide && !_showBar) setState(() => _handleHidden = true);
+    });
+  }
+
   Widget _barHandle() {
-    const size = 48.0;
+    final scale = _prefs.handleSize;
+    // 点得到的范围：至少 40，点越大范围越大
+    final size = max(40.0, 48.0 * scale);
+    final hidden = _handleHidden && _prefs.handleAutoHide;
     return Positioned.fill(
       child: SafeArea(
         child: Padding(
@@ -950,20 +994,29 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                   Positioned(
                     left: _prefs.handleX * w,
                     top: _prefs.handleY * h,
-                    child: GestureDetector(
-                      key: const ValueKey('bar-handle'),
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => setState(() => _showBar = true),
-                      onPanUpdate: (d) => setState(() {
-                        if (w > 0) _prefs.handleX = (_prefs.handleX + d.delta.dx / w).clamp(0.0, 1.0);
-                        if (h > 0) _prefs.handleY = (_prefs.handleY + d.delta.dy / h).clamp(0.0, 1.0);
-                      }),
-                      onPanEnd: (_) => _prefs.save(api: widget.api),
-                      child: const Tooltip(
-                        message: '显示工具栏（按住可拖动）',
-                        child: SizedBox.square(
-                          dimension: size,
-                          child: Center(child: _AdaptiveDots()),
+                    // 淡出后点不到：那里的点击照常给电脑，同时三个点重新露出来
+                    child: IgnorePointer(
+                      ignoring: hidden,
+                      child: AnimatedOpacity(
+                        key: const ValueKey('bar-handle-fade'),
+                        opacity: hidden ? 0 : 1,
+                        duration: Duration(milliseconds: hidden ? 600 : 150),
+                        child: GestureDetector(
+                          key: const ValueKey('bar-handle'),
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => setState(() => _showBar = true),
+                          onPanUpdate: (d) => setState(() {
+                            if (w > 0) _prefs.handleX = (_prefs.handleX + d.delta.dx / w).clamp(0.0, 1.0);
+                            if (h > 0) _prefs.handleY = (_prefs.handleY + d.delta.dy / h).clamp(0.0, 1.0);
+                          }),
+                          onPanEnd: (_) => _prefs.save(api: widget.api),
+                          child: Tooltip(
+                            message: '显示工具栏（按住可拖动）',
+                            child: SizedBox.square(
+                              dimension: size,
+                              child: Center(child: _AdaptiveDots(scale: scale)),
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -1164,7 +1217,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                     IconButton(
                       icon: const Icon(Icons.expand_less, color: white),
                       tooltip: '收起工具栏',
-                      onPressed: () => setState(() => _showBar = false),
+                      onPressed: _collapseBar,
                     ),
                   ],
                 ),
@@ -1209,7 +1262,9 @@ class _PreviewScreen extends StatelessWidget {
 /// 三个灰点：每个点只显示它正下方那一小块画面"去色 → 反色 → 往中灰拉"后的样子，
 /// 所以画面白的地方点是深灰、黑的地方是浅灰，本身没有底色
 class _AdaptiveDots extends StatelessWidget {
-  const _AdaptiveDots();
+  const _AdaptiveDots({this.scale = 1});
+
+  final double scale;
 
   // 亮度 L（0–255）→ 204 − 0.6·L：白底约 51（深灰），黑底约 204（浅灰）
   static const _filter = ColorFilter.matrix(<double>[
@@ -1222,8 +1277,11 @@ class _AdaptiveDots extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     Widget dot() => ClipOval(
-      child: BackdropFilter(filter: _filter, child: const SizedBox.square(dimension: 7)),
+      child: BackdropFilter(
+        filter: _filter,
+        child: SizedBox.square(dimension: 7 * scale),
+      ),
     );
-    return Row(mainAxisSize: MainAxisSize.min, spacing: 5, children: [dot(), dot(), dot()]);
+    return Row(mainAxisSize: MainAxisSize.min, spacing: 5 * scale, children: [dot(), dot(), dot()]);
   }
 }
