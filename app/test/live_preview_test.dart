@@ -60,15 +60,15 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 500));
     });
     await t.pump();
-    expect(find.descendant(of: find.byKey(const ValueKey('bar-quality')), matching: find.text('标准')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('bar-quality')), matching: find.text('自动')), findsOneWidget);
     await t.tap(find.byIcon(Icons.settings));
     await t.pumpAndSettle();
     final choice = find.byKey(const ValueKey('quality-choice'));
     await t.scrollUntilVisible(choice, 300, scrollable: find.byType(Scrollable).last);
-    expect(find.textContaining('最多 12 Mbps'), findsOneWidget);
+    expect(find.textContaining('在家 Wi-Fi 最高 20 Mbps'), findsOneWidget);
     await t.tap(find.descendant(of: choice, matching: find.text('清晰')));
     await t.pump();
-    expect(find.textContaining('最多 20 Mbps'), findsOneWidget);
+    expect(find.textContaining('一直按 20 Mbps 发'), findsOneWidget);
     Navigator.of(t.element(choice)).pop();
     await t.pumpAndSettle();
     expect(find.descendant(of: find.byKey(const ValueKey('bar-quality')), matching: find.text('清晰')), findsOneWidget);
@@ -123,7 +123,7 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('实时画面设置：画质在分辨率上面；下面有"手机放声音时电脑静音"', (t) async {
+  testWidgets('实时画面设置：画质在分辨率上面，帧率在分辨率下面；下面有"手机放声音时电脑静音"', (t) async {
     t.view.physicalSize = const Size(1179, 2556);
     t.view.devicePixelRatio = 3;
     addTearDown(t.view.reset);
@@ -138,6 +138,16 @@ void main() {
     final quality = find.byKey(const ValueKey('quality-choice'));
     final screen = find.text('看哪块屏幕');
     expect(t.getTopLeft(quality).dy, greaterThan(t.getTopLeft(screen).dy));
+    // 帧率在分辨率下面，选了就记住
+    final fps = find.byKey(const ValueKey('fps-choice'));
+    await t.scrollUntilVisible(fps, 300, scrollable: find.byType(Scrollable).last);
+    expect(t.getTopLeft(fps).dy, greaterThan(t.getTopLeft(quality).dy));
+    expect(t.getTopLeft(fps).dy, lessThan(t.getTopLeft(find.text('操作方式')).dy));
+    expect((t.state(find.byType(LiveScreen)) as dynamic).prefsForTest.fps, 0); // 默认自动
+    expect(find.textContaining('自动：网快时 60 帧'), findsOneWidget);
+    await t.tap(find.descendant(of: fps, matching: find.text('30')));
+    await t.pump();
+    expect((t.state(find.byType(LiveScreen)) as dynamic).prefsForTest.fps, 30);
     final mute = find.byKey(const ValueKey('pc-mute'));
     await t.scrollUntilVisible(mute, 300, scrollable: find.byType(Scrollable).last);
     expect(find.text('手机放声音时电脑静音'), findsOneWidget);

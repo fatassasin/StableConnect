@@ -182,15 +182,21 @@ Future<void> showLiveSettings(
                   NeuSegmented<String>(
                     key: const ValueKey('quality-choice'),
                     items: [for (final q in LivePrefs.qualities.keys) (q, q)],
-                    value: LivePrefs.qualities.containsKey(prefs.quality) ? prefs.quality : '标准',
+                    value: LivePrefs.qualities.containsKey(prefs.quality) ? prefs.quality : '自动',
                     onChanged: (v) {
                       if (v != prefs.quality) change(() => prefs.quality = v, reconnect: true);
                     },
                   ),
                   _hint(() {
-                    final mbps = LivePrefs.qualities[prefs.quality] ?? 12;
-                    final gb = (mbps * 0.45).toStringAsFixed(mbps * 0.45 < 1 ? 1 : 0);
-                    return '最多 $mbps Mbps，满速时每小时约 $gb GB（画面不动时少得多）。换了马上重新连接。';
+                    final mbps = LivePrefs.qualities[prefs.quality] ?? 20;
+                    String gb(int m) => (m * 0.45).toStringAsFixed(m * 0.45 < 1 ? 1 : 0);
+                    if (prefs.autoQuality) {
+                      const away = LivePrefs.autoAwayMbps;
+                      return '按网速自己调：网差时先变糊一点保证不卡，网好了再变清楚。在家 Wi-Fi 最高 $mbps Mbps；'
+                          '不在家最高 $away Mbps，满速每小时约 ${gb(away)} GB（画面不动时少得多）。换了马上重新连接。';
+                    }
+                    return '一直按 $mbps Mbps 发：网好时最清楚，网差时会卡、会花，但不会变糊。'
+                        '满速时每小时约 ${gb(mbps)} GB（画面不动时少得多）。换了马上重新连接。';
                   }()),
                   if (useVirtual) ...[
                     _label('分辨率方案（现在：$w×$h）'),
@@ -283,6 +289,20 @@ Future<void> showLiveSettings(
                     ),
                     _hint('只是临时改：停止看画面几秒后、或者关掉电脑上的遥控器时，会自动改回原样。'),
                   ],
+                  _label('帧率（每秒几帧）'),
+                  NeuSegmented<int>(
+                    key: const ValueKey('fps-choice'),
+                    items: [for (final f in LivePrefs.fpsChoices) (f, f == 0 ? '自动' : '$f')],
+                    value: LivePrefs.fpsChoices.contains(prefs.fps) ? prefs.fps : 0,
+                    onChanged: (v) {
+                      if (v != prefs.fps) change(() => prefs.fps = v, reconnect: true);
+                    },
+                  ),
+                  _hint(
+                    prefs.fps == 0
+                        ? '自动：网快时 60 帧；画质选"自动"、网慢变糊时，帧数跟着降到 30、20、15，每一帧更清楚。换了马上重新连接。'
+                        : '一直按 ${prefs.fps} 帧（网慢时只降清晰度，帧数不变）。帧数多动起来更顺；帧数少，同样的流量每一帧更清楚，也更省电。换了马上重新连接。',
+                  ),
                   _label('操作方式'),
                   NeuSegmented<InputMode>(
                     items: const [(InputMode.touch, '直接触控'), (InputMode.mouse, '鼠标')],

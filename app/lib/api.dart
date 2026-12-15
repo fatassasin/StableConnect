@@ -233,10 +233,13 @@ class RemoteApi {
   /// fastRecover：每 1 秒一个完整画面（默认 2 秒），丢包后恢复更快。
   /// primary：看虚拟屏幕时把它设成电脑的主屏（看完恢复）。
   /// adapt：网差时自动降低清晰度（false = 一直按选的码率发）。
+  /// autoTop：画质"自动"——电脑看线路封顶：在家按 mbps，不在家最高 6 Mbps。
   /// fec：纠错包多发百分之几的流量（0 = 不发，-1 = 自动）。
   Future<String> streamOffer(
     String sdp, {
     int fps = 60,
+    bool fixedFps = false,
+    bool autoTop = false,
     int mbps = 12,
     (int, int)? virtualSize,
     (int, int)? mainSize,
@@ -252,6 +255,9 @@ class RemoteApi {
     int audio = 0,
   }) async {
     final query = {'fps': '$fps', 'mbps': '$mbps'};
+    // 固定帧数：网慢自动降画质时只降码率，不降帧数（不带 = 帧数跟着码率降）
+    if (fixedFps) query['fpsfix'] = '1';
+    if (autoTop) query['qauto'] = '1';
     if (virtualSize != null) {
       query.addAll({'virtual': '1', 'w': '${virtualSize.$1}', 'h': '${virtualSize.$2}'});
     } else if (mainSize != null) {

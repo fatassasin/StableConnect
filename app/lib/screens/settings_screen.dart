@@ -462,18 +462,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     onChanged: _setCodec,
                   ),
                 ),
-                _toggle(
-                  '网差时自动降低清晰度',
-                  '网变差时电脑先把画面变糊一点，保证不卡；网好了再慢慢变清楚。'
-                      '关掉后一直按选的画质发：网好时一样清楚，网差时会卡、会花，但不会变糊。下次连接时生效',
-                  _autoQuality ?? true,
-                  (v) {
-                    setState(() => _autoQuality = v);
-                    _setLive((p) => p.autoQuality = v);
-                  },
-                  key: const ValueKey('auto-quality'),
-                ),
-                if (_autoQuality ?? true)
+                if (_autoQuality ?? true) // 只在画质"自动"时有用
                   _toggle(
                     '按线路记住画质',
                     '电脑记下局域网、直连、中转各自上次稳定在哪一档，下次直接从那一档开始，差网络下开头不用先卡几秒'

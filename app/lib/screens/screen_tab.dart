@@ -9,7 +9,7 @@ import 'home_tab.dart';
 import 'window_order.dart';
 
 /// 画质档位（和实时画面里一样）
-const _qualityNames = ['省流', '流畅', '标准', '清晰'];
+const _qualityNames = ['自动', '省流', '流畅', '标准', '清晰'];
 
 /// 底部"画面"页：上面是电脑画面的小预览（点开进实时画面），
 /// 下面是分辨率、画质、全部设置，"手指怎么用"（触控板 / 直接点），和窗口叠放顺序
@@ -104,7 +104,7 @@ class _ScreenTabState extends State<ScreenTab> {
             const SizedBox(width: 12),
             _SmallTile(
               icon: 'hq',
-              label: '画质 ${p?.quality ?? '标准'}',
+              label: '画质 ${p?.quality ?? '自动'}',
               onTap: p == null
                   ? null
                   : () {

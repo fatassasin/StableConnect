@@ -73,7 +73,8 @@ class LivePrefs {
     this.portrait = false,
     this.followPhone = true,
     this.inputMode = InputMode.touch,
-    this.quality = '标准',
+    this.quality = '自动',
+    this.fps = 0,
     this.customs = const [],
     this.virtualScale = 0,
     this.mainSize,
@@ -85,7 +86,6 @@ class LivePrefs {
     this.resumeLive = true,
     this.showNet = true,
     this.rememberRate = true,
-    this.autoQuality = true,
     this.pcAudio = true,
     this.mic = false,
     this.pcMute = false,
@@ -122,6 +122,10 @@ class LivePrefs {
   InputMode inputMode;
   String quality;
 
+  /// 帧率：0 = 自动（网快 60 帧，网慢自动降帧率时一起降到 30 / 20 / 15）；
+  /// 其他 = 一直按这个帧数（网慢时只降清晰度，帧数不变）
+  int fps;
+
   /// 用户输入过的自定义分辨率（最多记 5 个）
   List<Resolution> customs;
 
@@ -154,9 +158,6 @@ class LivePrefs {
   /// 按线路记住画质：电脑记下每条线路（局域网、直连、中转）上次稳定在哪一档，下次从那一档开始，
   /// 不用每次从最高画质往下试（差网络下开头那几秒不卡）
   bool rememberRate;
-
-  /// 网差时自动降低清晰度（关掉 = 一直按选的画质发，网差会卡但不变糊）
-  bool autoQuality;
 
   /// 喇叭：电脑正在放的声音也在手机上放（多用约 0.1 Mbps）。按钮藏起来也记着开没开
   bool pcAudio;
@@ -263,8 +264,18 @@ class LivePrefs {
   /// 不操作多少秒后淡出
   int handleHideSecs;
 
-  /// 画质档位 → 码率上限（Mbps）
-  static const qualities = {'省流': 2, '流畅': 6, '标准': 12, '清晰': 20};
+  /// 画质档位 → 码率上限（Mbps）。
+  /// "自动"：按网速自己调（网差先变糊一点保证不卡），在家最高 20 Mbps，不在家最高 6 Mbps（电脑那边封顶，省流量）；
+  /// 其他档：一直按这个码率发（网好时最清楚，网差会卡、会花，但不会变糊）
+  static const qualities = {'自动': 20, '省流': 2, '流畅': 6, '标准': 12, '清晰': 20};
+
+  /// 画质"自动"不在家时最高几 Mbps（和电脑端 StreamRate.AwayTopKbps 一致）
+  static const autoAwayMbps = 6;
+
+  bool get autoQuality => quality == '自动';
+
+  /// 能选的帧率
+  static const fpsChoices = [0, 15, 20, 30, 45, 60];
 
   static const handleHideChoices = [3, 5, 10, 30];
   static const handleSizeMin = 0.6, handleSizeMax = 2.0;
@@ -349,7 +360,9 @@ class LivePrefs {
         portrait: m['portrait'] as bool? ?? false,
         followPhone: m['follow'] as bool? ?? true,
         inputMode: m['input'] == 'mouse' ? InputMode.mouse : InputMode.touch,
-        quality: m['quality'] as String? ?? '标准',
+        // 以前的"网差时自动降低清晰度"开关（aq）开着 = 现在的"自动"（只换一次：新存的设置里没有 aq）
+        quality: m.containsKey('aq') && m['aq'] != false ? '自动' : m['quality'] as String? ?? '自动',
+        fps: fpsChoices.contains(m['fps']) ? m['fps'] as int : 0,
         customs: [for (final c in (m['customs'] as List? ?? [])) ?Resolution.fromJson(c)],
         virtualScale: m['vscale'] as int? ?? 0,
         mainSize: m['msize'] is List ? ((m['msize'] as List)[0] as int, (m['msize'] as List)[1] as int) : null,
@@ -361,7 +374,6 @@ class LivePrefs {
         resumeLive: m['resume'] as bool? ?? true,
         showNet: m['net'] as bool? ?? true,
         rememberRate: m['rmem'] as bool? ?? true,
-        autoQuality: m['aq'] as bool? ?? true,
         pcAudio: m['audio'] as bool? ?? true,
         mic: m['mic'] as bool? ?? false,
         pcMute: m['pcmute'] as bool? ?? false,
@@ -461,6 +473,7 @@ class LivePrefs {
     'follow': followPhone,
     'input': inputMode.name,
     'quality': quality,
+    'fps': fps,
     'customs': [for (final c in customs) c.toJson()],
     'vscale': virtualScale,
     if (mainSize != null) 'msize': [mainSize!.$1, mainSize!.$2],
@@ -472,7 +485,6 @@ class LivePrefs {
     'resume': resumeLive,
     'net': showNet,
     'rmem': rememberRate,
-    'aq': autoQuality,
     'audio': pcAudio,
     'mic': mic,
     'pcmute': pcMute,

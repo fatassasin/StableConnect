@@ -220,44 +220,33 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   bool _micStarting = false; // 正在等麦克风权限 / 打开
 
   /// iPhone / iPad 的声音模式：
-  ///   开着麦克风：边录边放（扬声器外放，不走听筒）；
-  ///   没开麦克风：只放（侧边静音开关拨下也响，和手机上别的声音混着放）；
+  ///   在实时画面里：一直是"边录边放"（扬声器外放，不走听筒；静音开关拨下也响）。
+  ///     手机上的 WebRTC 声音模块（AudioEngine）只有在这个模式下才启动得了——以前没开麦克风时用"只放"模式，
+  ///     模块根本没起来，电脑的声音收不到、麦克风也发不出去（电脑那边一直是 0 包）。
+  ///     喇叭、麦克风开关都不换模式（中途换会把声音模块弄断），喇叭关 = 电脑不发、手机这边静音；
   ///   离开实时画面：换回界面音效用的"环境音"（静音开关拨下时不响）
   Future<void> _audioSession({bool leaving = false}) async {
     if (widget.preview || !Platform.isIOS) return;
-    // 喇叭关着也留在"播放"模式（声音通道一直连着，中途换模式会把它弄断），只是不出声
-    final mode = leaving
-        ? 'ambient'
-        : _micStream != null
-        ? 'talk'
-        : 'play';
+    final mode = leaving ? 'ambient' : 'call';
     if (mode == _sessionMode) return;
     _sessionMode = mode;
     try {
-      switch (mode) {
-        case 'talk':
-          await Helper.setAppleAudioConfiguration(
-            AppleAudioConfiguration(
-              appleAudioCategory: AppleAudioCategory.playAndRecord,
-              appleAudioCategoryOptions: {
-                AppleAudioCategoryOption.defaultToSpeaker,
-                AppleAudioCategoryOption.allowBluetooth,
-                AppleAudioCategoryOption.allowBluetoothA2DP,
-                AppleAudioCategoryOption.mixWithOthers,
-              },
-              appleAudioMode: AppleAudioMode.videoChat,
-            ),
-          );
-        case 'play':
-          await Helper.setAppleAudioConfiguration(
-            AppleAudioConfiguration(
-              appleAudioCategory: AppleAudioCategory.playback,
-              appleAudioCategoryOptions: {AppleAudioCategoryOption.mixWithOthers},
-              appleAudioMode: AppleAudioMode.moviePlayback,
-            ),
-          );
-        default:
-          await Sfx.restoreSession();
+      if (mode == 'call') {
+        await Helper.setAppleAudioConfiguration(
+          AppleAudioConfiguration(
+            appleAudioCategory: AppleAudioCategory.playAndRecord,
+            appleAudioCategoryOptions: {
+              AppleAudioCategoryOption.defaultToSpeaker,
+              AppleAudioCategoryOption.allowBluetooth,
+              AppleAudioCategoryOption.allowBluetoothA2DP,
+            },
+            appleAudioMode: AppleAudioMode.videoChat,
+          ),
+        );
+        // 顺便把声音通道打开（外放；连着蓝牙耳机时走耳机）
+        await Helper.setSpeakerphoneOnButPreferBluetooth();
+      } else {
+        await Sfx.restoreSession();
       }
     } catch (_) {
       // 设不了就用系统默认的，不影响画面
@@ -289,7 +278,6 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       _stopMic();
     } else {
       _sendSound();
-      _audioSession();
     }
   }
 
@@ -313,7 +301,6 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       }
       _micStream = stream;
       await tx.sender.replaceTrack(stream.getAudioTracks().first);
-      await _audioSession();
       _sendSound();
       if (mounted) setState(() {});
     } catch (e) {
@@ -337,10 +324,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       await t.stop();
     }
     await stream.dispose();
-    if (tell) {
-      _sendSound();
-      await _audioSession();
-    }
+    if (tell) _sendSound();
     if (mounted) setState(() {});
   }
 
@@ -364,6 +348,9 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     });
 
     try {
+      // 声音模块启动前先设好"边录边放"（每次连接都重新设：上一个连接关掉时插件可能把声音通道关了）
+      _sessionMode = null;
+      await _audioSession();
       final pc = await createPeerConnection({'sdpSemantics': 'unified-plan', 'iceServers': []});
       _pc = pc;
 
@@ -427,7 +414,6 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         kind: RTCRtpMediaType.RTCRtpMediaTypeAudio,
         init: RTCRtpTransceiverInit(direction: TransceiverDirection.SendRecv),
       );
-      await _audioSession();
 
       // 生成请求，并等手机的网络地址收集完（最多 2 秒），一次性发给电脑。
       // 电脑只认 Tailscale 的地址（100.x），收到它再稍等一下（同一批的其他地址）就不用干等了
@@ -452,6 +438,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       final answer = await widget.api.streamOffer(
         offer!.sdp!,
         mbps: _qualities[_prefs.quality] ?? 12,
+        fps: _prefs.fps == 0 ? 60 : _prefs.fps,
+        fixedFps: _prefs.fps != 0,
         virtualSize: _useVirtual ? (want.w, want.h) : null,
         mainSize: !_useVirtual && want.w > 0 ? (want.w, want.h) : null,
         scale: want.scale,
@@ -459,6 +447,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         cursor: want.cursor,
         remember: _prefs.rememberRate,
         adapt: _prefs.autoQuality,
+        autoTop: _prefs.autoQuality,
         primary: true, // 看虚拟屏幕时总是把它设成主屏、窗口都挪过去（看完恢复）
         codec: _prefs.codec,
         fastRecover: _prefs.fastRecover,
@@ -576,6 +565,9 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     setState(() => _notice = text);
   }
 
+  @visibleForTesting
+  LivePrefs get prefsForTest => _prefs;
+
   /// 自动测试用：假装电脑那边来了一条出错提示
   @visibleForTesting
   Future<void> showNoticeForTest(String text) => _showMessage(text);
@@ -652,6 +644,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     final pc = _pc;
     if (pc == null) return;
     final reports = await pc.getStats();
+    _reportAudio(reports);
     for (final r in reports) {
       if (r.type != 'inbound-rtp' || r.values['kind'] != 'video') continue;
       final v = r.values;
@@ -680,6 +673,28 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       if (mounted) setState(() => _stats = parts.join(' · '));
       break; // 只有一路视频
     }
+  }
+
+  int _audioStatTick = 0;
+
+  /// 每 3 秒告诉电脑手机这边的声音情况（电脑看完写进运行记录，排查"没声音"）：
+  /// 收到电脑声音多少包、放出来多少秒、最近音量，麦克风发出多少包
+  void _reportAudio(List<StatsReport> reports) {
+    if (++_audioStatTick % 3 != 0) return;
+    final m = <String, Object>{'t': 'astat'};
+    for (final r in reports) {
+      final v = r.values;
+      if (v['kind'] != 'audio') continue;
+      if (r.type == 'inbound-rtp') {
+        if (v['packetsReceived'] is num) m['rx'] = v['packetsReceived'] as num;
+        if (v['totalSamplesDuration'] is num) m['play'] = v['totalSamplesDuration'] as num;
+        if (v['audioLevel'] is num) m['lvl'] = v['audioLevel'] as num;
+      } else if (r.type == 'outbound-rtp') {
+        if (v['packetsSent'] is num) m['tx'] = v['packetsSent'] as num;
+      }
+    }
+    if (_sessionMode != null) m['mode'] = _sessionMode!;
+    _send(m);
   }
 
   // ── 设置 ───────────────────────────────────────────────────────────────
@@ -1207,7 +1222,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
           initialValue: _prefs.quality,
           onSelected: _changeQuality,
           itemBuilder: (_) => [
-            for (final q in _qualities.keys) PopupMenuItem(value: q, child: Text('$q（${_qualities[q]} Mbps）')),
+            for (final q in _qualities.keys)
+              PopupMenuItem(value: q, child: Text(q == '自动' ? '自动（按网速调）' : '$q（${_qualities[q]} Mbps）')),
           ],
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),

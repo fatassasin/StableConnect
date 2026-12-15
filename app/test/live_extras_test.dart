@@ -230,6 +230,14 @@ void main() {
     expect(back.pointerSize, LivePrefs.pointerSizeMin);
   });
 
+  test('画质默认"自动"；以前开着"网差时自动降低清晰度"的换成"自动"，关着的保留原来的画质', () {
+    expect(LivePrefs().quality, '自动');
+    expect(LivePrefs.fromJson({'quality': '标准', 'aq': true}).quality, '自动');
+    expect(LivePrefs.fromJson({'quality': '标准'}).quality, '标准');
+    expect(LivePrefs.fromJson({'quality': '清晰', 'aq': false}).quality, '清晰');
+    expect(LivePrefs.fromJson(LivePrefs(quality: '流畅').toJson()).quality, '流畅');
+  });
+
   test('按线路记住画质默认开；视频格式默认 H.264，只认 h264/h265', () {
     final d = LivePrefs.fromJson({});
     expect(d.rememberRate, isTrue);
