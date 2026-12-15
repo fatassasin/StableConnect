@@ -78,8 +78,6 @@ class LivePrefs {
     this.virtualScale = 0,
     this.mainSize,
     this.mainScale = 0,
-    this.virtualOnly = true,
-    this.virtualPrimary = true,
     this.localPointer = false,
     this.pointerSpeed = 1.0,
     this.scrollSpeed = 1.0,
@@ -123,12 +121,6 @@ class LivePrefs {
 
   /// 看电脑主屏时临时换成的缩放（百分比）。0 = 保持原样
   int mainScale;
-
-  /// 窗口都挪到虚拟屏幕：看虚拟屏幕时把电脑上的窗口都挪过去（显示器都不动），停止后放回原处
-  bool virtualOnly;
-
-  /// 看虚拟屏幕时把它设成电脑的主屏（任务栏、右下角系统菜单、贴边小工具都跟过去），看完恢复
-  bool virtualPrimary;
 
   /// 鼠标模式下用"模拟指针"：指针画在手机上，手指一动马上跟着走（不用等电脑的画面传回来），
   /// 点击、拖动、滚动时电脑的鼠标先跳到指针的位置再操作
@@ -264,8 +256,6 @@ class LivePrefs {
         virtualScale: m['vscale'] as int? ?? 0,
         mainSize: m['msize'] is List ? ((m['msize'] as List)[0] as int, (m['msize'] as List)[1] as int) : null,
         mainScale: m['mscale'] as int? ?? 0,
-        virtualOnly: m['solo'] as bool? ?? true,
-        virtualPrimary: m['vprim'] as bool? ?? true,
         localPointer: m['lptr'] as bool? ?? false,
         pointerSpeed: _speed(m['pspd']),
         scrollSpeed: _speed(m['sspd']),
@@ -327,8 +317,6 @@ class LivePrefs {
     'vscale': virtualScale,
     if (mainSize != null) 'msize': [mainSize!.$1, mainSize!.$2],
     'mscale': mainScale,
-    'solo': virtualOnly,
-    'vprim': virtualPrimary,
     'lptr': localPointer,
     'pspd': pointerSpeed,
     'sspd': scrollSpeed,

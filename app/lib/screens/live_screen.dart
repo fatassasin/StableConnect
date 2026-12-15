@@ -295,7 +295,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         cursor: want.cursor,
         remember: _prefs.rememberRate,
         adapt: _prefs.autoQuality,
-        primary: _prefs.virtualPrimary,
+        primary: true, // 看虚拟屏幕时总是把它设成主屏、窗口都挪过去（看完恢复）
         codec: _prefs.codec,
         fastRecover: _prefs.fastRecover,
         fec: _prefs.fec,
@@ -405,7 +405,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   _Display get _wantedDisplay {
     if (_useVirtual) {
       final (w, h) = _targetSize;
-      return (w: w, h: h, scale: _prefs.virtualScale, solo: _prefs.virtualOnly, cursor: _prefs.showRemoteCursor);
+      return (w: w, h: h, scale: _prefs.virtualScale, solo: true, cursor: _prefs.showRemoteCursor);
     }
     final size = _prefs.mainSize ?? (0, 0);
     return (w: size.$1, h: size.$2, scale: _prefs.mainScale, solo: false, cursor: _prefs.showRemoteCursor);

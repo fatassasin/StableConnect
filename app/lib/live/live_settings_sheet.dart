@@ -161,32 +161,12 @@ Future<void> showLiveSettings(
                     !virtualAvailable
                         ? '电脑上还没装虚拟屏幕驱动，只能看主屏。'
                         : prefs.virtualScreen
-                        ? '电脑会多出一块专门给手机用的屏幕，分辨率按下面的设置来；不看时自动关掉。'
+                        ? '电脑会多出一块专门给手机用的屏幕，看的时候它当主屏、窗口都挪过去，分辨率按下面的设置来；不看时自动关掉、窗口放回原处。'
                         : main != null
                         ? '直接看电脑的主屏。分辨率和缩放可以在下面临时改。'
                         : '直接看电脑现在的主屏，分辨率不变。',
                   ),
                   if (useVirtual) ...[
-                    const SizedBox(height: 16),
-                    NeuGroup(
-                      children: [
-                        toggle(
-                          '窗口都挪到虚拟屏幕',
-                          '看的时候把电脑上的窗口都挪到虚拟屏幕上（之后新打开的也会挪过去），'
-                              '电脑前的显示器不动、不关；停止看约 5 秒后，窗口放回原来的位置。',
-                          prefs.virtualOnly,
-                          (v) => change(() => prefs.virtualOnly = v),
-                        ),
-                        toggle(
-                          '虚拟屏幕当主屏',
-                          '看的时候把虚拟屏幕设成电脑的主屏：任务栏、右下角的系统菜单、贴边的小工具都在手机上能看到。'
-                              '停止看后恢复原来的主屏。下次连接时生效。',
-                          prefs.virtualPrimary,
-                          (v) => change(() => prefs.virtualPrimary = v),
-                          key: const ValueKey('virtual-primary'),
-                        ),
-                      ],
-                    ),
                     _label('方向'),
                     NeuGroup(
                       children: [
