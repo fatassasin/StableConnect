@@ -23,8 +23,8 @@ class Sfx {
   /// 震动
   static final haptics = _Pref('sfxHaptics');
 
-  /// 点击音：'paper' 纸 / 'wood' 木 / 'drop' 水滴（设置里选，手机和界面编辑器共用）
-  static const sounds = [('paper', '纸'), ('wood', '木'), ('drop', '水滴')];
+  /// 点击音：'paper' 纸 / 'wood' 木珠（默认）/ 'drop' 水滴（设置里选，手机和界面编辑器共用）
+  static const sounds = [('paper', '纸'), ('wood', '木珠'), ('drop', '水滴')];
   static final sound = ValueNotifier<String>('wood');
   static const _soundKey = 'sfxSound';
   static const _files = {'paper': 'tap-1-paper.wav', 'wood': 'tap-2-wood.wav', 'drop': 'tap-3-drop.wav'};
