@@ -247,6 +247,7 @@ public sealed class InputInjector : IDisposable
             if (touchDevice == IntPtr.Zero) { log("触摸：系统不支持合成触摸 " + Marshal.GetLastWin32Error()); return; }
             touchKeepAlive = new Timer(_ => KeepAlive(), null, 100, 100);
         }
+        if (contacts.Count == 0 && touchMode == "abs") CheckDevice(); // 每次新的一下（没有手指按着时）核对一次
 
         var frame = new List<(Contact C, uint Flags)>();
         var seen = new HashSet<long>();
@@ -297,6 +298,103 @@ public sealed class InputInjector : IDisposable
 
     const uint MaxContacts = 10;
 
+    // ── 触摸设备对应桌面的哪一块 ──────────────────────────────────────────────
+    // Windows 把合成触摸的坐标先按"这个触摸设备对应的桌面范围"换算，再放到现在的桌面上。
+    // 换主屏后整个桌面挪了位置，这个范围有时还是旧的（甚至落后好几步），手指就落到别的显示器上。
+    // 所以每次手指按下前核对：对不上就重建触摸设备；重建后还对不上，就按它记着的范围换算坐标。
+
+    RECT devRect, deskRect; // Windows 记着的范围、现在的整个桌面
+    bool remap;             // 两者对不上：坐标要换算
+    RECT? rebuiltFor;       // 已经为这个桌面重建过一次（还对不上就不再重建，只换算）
+
+    void CheckDevice()
+    {
+        var desk = Desktop();
+        var r = DeviceRect();
+        if (r is { } bad && !Same(bad, desk) && !(rebuiltFor is { } done && Same(done, desk)))
+        {
+            rebuiltFor = desk;
+            log($"触摸：Windows 记着的桌面是 {Fmt(bad)}，现在是 {Fmt(desk)}，重建触摸设备");
+            DestroySyntheticPointerDevice(touchDevice);
+            touchDevice = CreateSyntheticPointerDevice(PT_TOUCH, MaxContacts, 1);
+            if (touchDevice == IntPtr.Zero) { log("触摸：重建失败 " + Marshal.GetLastWin32Error()); return; }
+            r = DeviceRect();
+            log(r is { } again && !Same(again, desk) ? $"触摸：重建后还是 {Fmt(again)}，按它换算坐标" : "触摸：重建后对上了");
+        }
+        var dev = r ?? desk;
+        bool need = !Same(dev, desk);
+        if (need && (!remap || !Same(dev, devRect) || !Same(desk, deskRect)))
+            log($"触摸：按 Windows 记着的 {Fmt(dev)} 换算坐标（现在桌面 {Fmt(desk)}）");
+        else if (!need && remap) log("触摸：Windows 记着的桌面已和现在一致，不再换算");
+        deskRect = desk;
+        devRect = dev;
+        remap = need;
+    }
+
+    /// <summary>现在的整个桌面（所有显示器拼起来）</summary>
+    static RECT Desktop()
+    {
+        int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77);
+        return new RECT { Left = vx, Top = vy, Right = vx + GetSystemMetrics(78), Bottom = vy + GetSystemMetrics(79) };
+    }
+
+    static bool Same(RECT a, RECT b) => a.Left == b.Left && a.Top == b.Top && a.Right == b.Right && a.Bottom == b.Bottom;
+    static string Fmt(RECT r) => $"({r.Left},{r.Top}) {r.Right - r.Left}×{r.Bottom - r.Top}";
+
+    /// <summary>
+    /// 我们的合成触摸设备在 Windows 眼里对应桌面的哪一块。系统列表里它叫"Microsoft HID RID\…\编号"（建一次编号加一，
+    /// 取编号最大的那个 = 最新建的）；找不到就看系统的虚拟触摸板（VIRTUAL_DIGITIZER）
+    /// </summary>
+    static RECT? DeviceRect()
+    {
+        uint n = 0;
+        if (!GetPointerDevices(ref n, null) || n == 0) return null;
+        var all = new POINTER_DEVICE_INFO[n];
+        if (!GetPointerDevices(ref n, all)) return null;
+        IntPtr best = IntPtr.Zero, fallback = IntPtr.Zero;
+        long bestNo = -1;
+        foreach (var d in all.Take((int)n))
+        {
+            if (d.pointerDeviceType != 3 /* 触摸 */ || d.maxActiveContacts != MaxContacts) continue;
+            var name = d.productString ?? "";
+            if (name.Contains("VIRTUAL_DIGITIZER")) { fallback = d.device; continue; }
+            if (!name.Contains("HID RID")) continue;
+            var tail = name[(name.LastIndexOf('\\') + 1)..];
+            if (long.TryParse(tail, out var no) && no > bestNo) { bestNo = no; best = d.device; }
+        }
+        var h = best != IntPtr.Zero ? best : fallback;
+        if (h == IntPtr.Zero || !GetPointerDeviceRects(h, out _, out var disp)) return null;
+        return disp;
+    }
+
+    /// <summary>桌面坐标 → 送给 Windows 的坐标（范围对得上时原样）</summary>
+    POINT Map(int x, int y)
+    {
+        if (!remap) return new POINT { X = x, Y = y };
+        double sx = (double)(devRect.Right - devRect.Left) / Math.Max(1, deskRect.Right - deskRect.Left);
+        double sy = (double)(devRect.Bottom - devRect.Top) / Math.Max(1, deskRect.Bottom - deskRect.Top);
+        return new POINT
+        {
+            X = devRect.Left + (int)Math.Round((x - deskRect.Left) * sx),
+            Y = devRect.Top + (int)Math.Round((y - deskRect.Top) * sy),
+        };
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct POINTER_DEVICE_INFO
+    {
+        public uint displayOrientation;
+        public IntPtr device;
+        public uint pointerDeviceType;
+        public IntPtr monitor;
+        public uint startingCursorId;
+        public ushort maxActiveContacts;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 520)] public string productString;
+    }
+
+    [DllImport("user32", SetLastError = true)] static extern bool GetPointerDevices(ref uint count, [Out] POINTER_DEVICE_INFO[]? devices);
+    [DllImport("user32", SetLastError = true)] static extern bool GetPointerDeviceRects(IntPtr device, out RECT deviceRect, out RECT displayRect);
+
     uint? FreeSlot()
     {
         for (uint i = 0; i < MaxContacts; i++)
@@ -334,9 +432,10 @@ public sealed class InputInjector : IDisposable
             t.touch.pointerInfo.pointerType = PT_TOUCH;
             t.touch.pointerInfo.pointerId = c.Slot;
             t.touch.pointerInfo.pointerFlags = flags;
-            t.touch.pointerInfo.ptPixelLocation = new POINT { X = c.X, Y = c.Y };
+            var at = Map(c.X, c.Y);
+            t.touch.pointerInfo.ptPixelLocation = at;
             t.touch.touchMask = 0x1 | 0x4; // 接触面积 + 压力
-            t.touch.rcContact = new RECT { Left = c.X - 2, Top = c.Y - 2, Right = c.X + 2, Bottom = c.Y + 2 };
+            t.touch.rcContact = new RECT { Left = at.X - 2, Top = at.Y - 2, Right = at.X + 2, Bottom = at.Y + 2 };
             t.touch.pressure = (flags & POINTER_FLAG_UP) != 0 ? 0u : 512u;
         }
         if (!InjectSyntheticPointerInput(touchDevice, arr, (uint)arr.Length))
