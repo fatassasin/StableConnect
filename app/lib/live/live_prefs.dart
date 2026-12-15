@@ -79,7 +79,7 @@ class LivePrefs {
     this.mainSize,
     this.mainScale = 0,
     this.virtualOnly = true,
-    this.virtualPrimary = false, // 默认关：这个模式下手机点击还不灵，修好前不默认打开
+    this.virtualPrimary = true,
     this.localPointer = false,
     this.pointerSpeed = 1.0,
     this.scrollSpeed = 1.0,
@@ -265,7 +265,7 @@ class LivePrefs {
         mainSize: m['msize'] is List ? ((m['msize'] as List)[0] as int, (m['msize'] as List)[1] as int) : null,
         mainScale: m['mscale'] as int? ?? 0,
         virtualOnly: m['solo'] as bool? ?? true,
-        virtualPrimary: m['vprim'] as bool? ?? false,
+        virtualPrimary: m['vprim'] as bool? ?? true,
         localPointer: m['lptr'] as bool? ?? false,
         pointerSpeed: _speed(m['pspd']),
         scrollSpeed: _speed(m['sspd']),

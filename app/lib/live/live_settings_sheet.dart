@@ -180,7 +180,7 @@ Future<void> showLiveSettings(
                         toggle(
                           '虚拟屏幕当主屏',
                           '看的时候把虚拟屏幕设成电脑的主屏：任务栏、右下角的系统菜单、贴边的小工具都在手机上能看到。'
-                              '停止看后恢复原来的主屏。下次连接时生效。（试验中：打开后手机上点击可能没反应）',
+                              '停止看后恢复原来的主屏。下次连接时生效。',
                           prefs.virtualPrimary,
                           (v) => change(() => prefs.virtualPrimary = v),
                           key: const ValueKey('virtual-primary'),
