@@ -46,7 +46,7 @@ public static class ScreenStream
     /// Primary = 看虚拟屏幕时把它设成主屏（任务栏、右下角系统菜单、贴边小工具跟过去），看完恢复。
     public sealed record Options(int Fps, int Mbps, bool Virtual, int Width, int Height, int Scale, bool Solo, bool Cursor = true,
         bool Remember = true, string Codec = "h264", bool FastRecover = false, int Fec = 0, bool Adapt = true,
-        bool Primary = true, int Audio = 0); // Audio：0 = 不要声音，1 = 带声音、电脑声音开着，2 = 带声音、先不放电脑声音
+        bool Primary = true, int Audio = 0, bool FixedFps = false, bool AutoTop = false); // Audio：0 = 不要声音，1 = 带声音、电脑声音开着，2 = 带声音、先不放电脑声音
 
     static readonly object Gate = new();
     static Session? current;
@@ -193,6 +193,7 @@ public static class ScreenStream
         readonly Task<NetPath.Info> firstPath;
         NetPath.Info path = NetPath.Unknown;
         int keyframeRequests;   // 手机说"画面坏了，要一张完整画面"的次数（只记下来看）
+        string? phoneAudioStat; // 手机最近一次报的声音情况（{"t":"astat",...}）
         int levelChanges;
         int changing;           // 正在换画质
         readonly SendPacer pacer; // 视频包匀速发（不一口气倒出去，经过 Clash 时不会被挤掉）
@@ -217,7 +218,7 @@ public static class ScreenStream
             this.log = log;
             this.phoneIp = phoneIp;
             wanted = (options.Width, options.Height, options.Scale, options.Solo, options.Cursor);
-            rate = new StreamRate(options.Mbps, options.Fps);
+            rate = new StreamRate(options.Mbps, options.Fps, options.FixedFps);
             pacer = new SendPacer(rate.Current.Kbps);
             firstPath = NetPath.LookupAsync(phoneIp);
             // 虚拟屏幕现在就开始准备，不等连接建好（建连接时手机和电脑来回几趟，这段时间正好用来开屏）
@@ -401,7 +402,7 @@ public static class ScreenStream
                 path = path.Text,
                 kbps = level.Kbps,
                 fps = level.Fps,
-                top = rate.Levels[0].Kbps,
+                top = rate.TopKbps,
                 loss = rate.Loss < 0 ? -1 : (int)Math.Round(rate.Loss * 100),
                 rtt = rate.RttMs,
                 codec = hevc ? "H.265" : "H.264",
@@ -536,6 +537,12 @@ public static class ScreenStream
                 Close("手机退出了实时画面", now: true);
                 return;
             }
+            if (json.StartsWith("{\"t\":\"astat\""))
+            {
+                // 手机每几秒报一次它那边的声音：收到电脑声音多少包、放出来多少秒、发出麦克风多少包（看完写进运行记录）
+                phoneAudioStat = json;
+                return;
+            }
             if (json.StartsWith("{\"t\":\"sound\""))
             {
                 // 手机上点了喇叭 / 麦克风：{"t":"sound","pc":true,"mic":false}
@@ -648,21 +655,30 @@ public static class ScreenStream
                 if (input == null) input = new InputInjector(screen, log);
                 else input.SetTarget(screen);
 
-                if (first && options.Adapt)
+                if (first && (options.Adapt || options.AutoTop))
                 {
                     // 走中转：路上只过得去几 Mbps，先从低码率开始保证画面能动，网络顺再慢慢往上加
                     var p = await Task.WhenAny(firstPath, Task.Delay(3000)) == firstPath ? firstPath.Result : NetPath.Unknown;
-                    // 按线路记住画质：这条线路上次稳定在哪一档，就从那一档开始（网络顺的话之后照样往上试）
-                    int? remembered = options.Remember && p != NetPath.Unknown ? RateMemory.Get(p.Text) : null;
-                    if (remembered is { } k && k < rate.Current.Kbps)
+                    // 画质"自动"：在家（局域网）最高用到手机给的上限；不在家（多半用流量）最高 6 Mbps，省流量
+                    if (options.AutoTop && p.Kind != "lan" && rate.Current.Kbps > StreamRate.AwayTopKbps)
                     {
-                        rate.StartAtMost(k);
-                        log($"看屏幕：{p.Text}上次稳定在 {k / 1000.0:0.#} Mbps，这次从 {rate.Current.Text} 开始");
+                        rate.CapAt(StreamRate.AwayTopKbps);
+                        log($"看屏幕：画质自动，{p.Text}不是家里的网，最高 {rate.Current.Text}");
                     }
-                    else if (remembered == null && p.IsRelay && rate.Current.Kbps > StreamRate.RelayStartKbps)
+                    if (options.Adapt)
                     {
-                        rate.StartAtMost(StreamRate.RelayStartKbps);
-                        log($"看屏幕：走的是{p.Text}，先用 {rate.Current.Text}");
+                        // 按线路记住画质：这条线路上次稳定在哪一档，就从那一档开始（网络顺的话之后照样往上试）
+                        int? remembered = options.Remember && p != NetPath.Unknown ? RateMemory.Get(p.Text) : null;
+                        if (remembered is { } k && k < rate.Current.Kbps)
+                        {
+                            rate.StartAtMost(k, fastUp: true);
+                            log($"看屏幕：{p.Text}上次稳定在 {k / 1000.0:0.#} Mbps，这次从 {rate.Current.Text} 开始");
+                        }
+                        else if (remembered == null && p.IsRelay && rate.Current.Kbps > StreamRate.RelayStartKbps)
+                        {
+                            rate.StartAtMost(StreamRate.RelayStartKbps);
+                            log($"看屏幕：走的是{p.Text}，先用 {rate.Current.Text}");
+                        }
                     }
                 }
 
@@ -859,6 +875,34 @@ public static class ScreenStream
         }
 
         /// <summary>这一次看画面的网络情况写进运行记录（下次出门卡了，回来能查是怎么回事）</summary>
+        /// <summary>手机那边的声音：收到 / 放出电脑的声音没有、麦克风发出去没有（排查"没声音"用）</summary>
+        void LogPhoneAudio()
+        {
+            var json = phoneAudioStat;
+            if (!audioTrack || json == null) return;
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                var m = doc.RootElement;
+                long Num(string k) => m.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? (long)v.GetDouble() : -1;
+                double Dbl(string k) => m.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : -1;
+                string Txt(string k) => m.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+                var parts = new List<string>();
+                long rx = Num("rx");
+                parts.Add(rx < 0 ? "没有收电脑声音的通道" : $"收到电脑声音 {rx} 包");
+                double play = Dbl("play");
+                if (play >= 0) parts.Add($"放出来 {play:0.#} 秒");
+                double lvl = Dbl("lvl");
+                if (lvl >= 0) parts.Add($"最近音量 {lvl:0.###}");
+                long tx = Num("tx");
+                parts.Add(tx < 0 ? "麦克风没在发" : $"麦克风发出 {tx} 包");
+                string mode = Txt("mode");
+                if (mode != "") parts.Add($"声音模式 {mode}");
+                log("声音：手机那边 " + string.Join("，", parts));
+            }
+            catch { }
+        }
+
         void LogNetSummary()
         {
             try
@@ -877,7 +921,7 @@ public static class ScreenStream
                 if (fec != null && fec.FecBytes > 0 && fec.SeenBytes > 0)
                     parts.Add($"纠错包 {fec.FecPackets} 个（多用 {fec.FecBytes * 100.0 / fec.SeenBytes:0}% 流量"
                               + (fecAuto != null ? $"，自动档调了 {fecAuto.Changes} 次，最后 {fecAuto.Percent}%" : "") + "）");
-                if (options.Adapt && rate.StableKbps > 0 && path != NetPath.Unknown)
+                if (options.Adapt && rate.StableKbps > 0 && rate.HadReports && path != NetPath.Unknown)
                 {
                     RateMemory.Set(path.Text, rate.StableKbps);
                     parts.Add($"记下这条线路稳定在 {rate.StableKbps / 1000.0:0.#} Mbps");
@@ -896,6 +940,7 @@ public static class ScreenStream
             // 手机确实不看了：窗口最先放回（关视频、关连接有时要一秒多，别让窗口等着）
             if (now && options.Virtual) WindowMover.RestoreNow(log);
             LogNetSummary();
+            LogPhoneAudio();
             if (input != null) log(input.Summary());
             var p = ffmpeg;
             ffmpeg = null;

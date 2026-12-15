@@ -29,6 +29,9 @@ public sealed class StreamRate
     /// <summary>走中转时从这一档（或更低）开始，先保证能动起来，再慢慢往上试</summary>
     public const int RelayStartKbps = 1500;
 
+    /// <summary>画质"自动"时，手机不在家（不是局域网直连，多半用流量）最高用到这一档，省流量</summary>
+    public const int AwayTopKbps = 6000;
+
     public IReadOnlyList<Level> Levels { get; }
     public int Index { get; private set; }
     public Level Current => Levels[Index];
@@ -58,12 +61,13 @@ public sealed class StreamRate
     /// <summary>上一次说"该降档"的原因（写进运行记录）</summary>
     public string Why { get; private set; } = "";
 
-    public StreamRate(int topMbps, int topFps)
+    /// <param name="fixedFps">true = 每一档都用 topFps（手机选了固定帧数）</param>
+    public StreamRate(int topMbps, int topFps, bool fixedFps = false)
     {
         int top = Math.Max(600, topMbps * 1000);
         var list = new List<Level> { new(top, topFps) };
         foreach (var k in Ladder)
-            if (k < top) list.Add(new(k, FpsFor(k, topFps)));
+            if (k < top) list.Add(new(k, fixedFps ? topFps : FpsFor(k, topFps)));
         Levels = list;
         failures = new int[list.Count];
     }
@@ -72,13 +76,38 @@ public sealed class StreamRate
     static int FpsFor(int kbps, int top) => Math.Min(top, kbps >= 4000 ? 60 : kbps >= 1500 ? 30 : kbps >= 1000 ? 20 : 15);
 
     /// <summary>从不高于 kbps 的那一档开始（走中转时用）</summary>
-    public void StartAtMost(int kbps)
+    public void StartAtMost(int kbps, bool fastUp = false)
     {
         int i = 0;
         while (i < Levels.Count - 1 && Levels[i].Kbps > kbps) i++;
-        Index = i;
+        Index = Math.Max(i, floor);
         lastChange = Environment.TickCount64;
+        boost = fastUp && Index > floor;
     }
+
+    /// <summary>最高只用到第几档（画质"自动"在外面时封顶，省流量）。0 = 不封顶</summary>
+    int floor;
+
+    /// <summary>现在能用的最高码率（kbps）：没封顶时就是手机选的画质</summary>
+    public int TopKbps => Levels[floor].Kbps;
+
+    /// <summary>最高不超过 kbps（画质"自动"、手机不在家时用）</summary>
+    public void CapAt(int kbps)
+    {
+        int i = 0;
+        while (i < Levels.Count - 1 && Levels[i].Kbps > kbps) i++;
+        floor = i;
+        if (Index < floor) Index = floor;
+    }
+
+    /// <summary>
+    /// 从记住的低档开始（fastUp）：网顺的话 3 秒一次、一次升两档，很快回到选的画质。
+    /// 记下的那一档可能是很久以前网不好时的，不能让人一直看着糊画面慢慢爬。第一次降档后恢复正常的慢慢升
+    /// </summary>
+    bool boost;
+
+    /// <summary>收到过手机的接收报告没有（一份都没收到 = 降档是因为没报告，不是网差，这次的结果不该记住）</summary>
+    public bool HadReports { get { lock (gate) return reportCount > 0; } }
 
     /// <summary>线路从中转换成直连：之前在中转上失败的记录作废，尽快往上试</summary>
     public void PathImproved()
@@ -163,9 +192,11 @@ public sealed class StreamRate
             Why = string.Join("，", why);
             // 刚升上来不到 15 秒就扛不住：记下这一档失败过，下次等更久再试
             if (now - lastUp < 15000) failures[Index] = Math.Min(failures[Index] + 1, 4);
+            boost = false;
             return -StepsDown(severe ? 2 : 1, twcc);
         }
-        if (Index > 0 && goodSeconds >= UpWaitSeconds(Index - 1)) return +1;
+        if (boost && Index > floor && goodSeconds >= 3) return Math.Min(2, Index - floor);
+        if (Index > floor && goodSeconds >= UpWaitSeconds(Index - 1)) return +1;
         return 0;
     }
 
@@ -194,7 +225,7 @@ public sealed class StreamRate
     /// <summary>真的换了档之后调用</summary>
     public void Changed(int step)
     {
-        Index = Math.Clamp(Index - step, 0, Levels.Count - 1); // step < 0 = 降画质 = 往后面的档走
+        Index = Math.Clamp(Index - step, floor, Levels.Count - 1); // step < 0 = 降画质 = 往后面的档走
         long now = Environment.TickCount64;
         lastChange = now;
         if (step > 0) lastUp = now;

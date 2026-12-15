@@ -428,9 +428,11 @@ api.MapGet("/ipa", () =>
 //   加 &fec=auto：纠错包自动（按路上丢包、延迟、线路、码率在 0 / 15 / 30 / 50% 之间调）
 //   加 &adapt=0：网差时也不自动降低清晰度（一直按 mbps 发）
 //   加 &primary=1：看虚拟屏幕时把它设成主屏（看完恢复）。不带 = 不设：老版本 App 不知道这个设置，按老样子来
+//   加 &qauto=1：画质"自动"——在家（局域网）最高按 mbps，不在家最高 6 Mbps（省流量），具体按网速自动调
+//   加 &fpsfix=1：一直按 fps 发（网差自动降画质时只降码率，不降帧数）。不带 = 码率低的档帧数跟着降
 //   加 &audio=1：带声音，电脑正在放的声音传给手机（Opus，约 96 kbps）；&audio=2：带声音但先不放电脑声音。
 //     两种都能收手机的麦克风（放进虚拟麦克风 VB-CABLE）。之后手机点喇叭 / 麦克风按钮时用数据通道 {"t":"sound",...} 开关
-api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @virtual, int? w, int? h, int? scale, int? solo, int? cursor, int? remember, string? codec, int? kf, string? fec, int? adapt, int? primary, int? audio) =>
+api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? fpsfix, int? qauto, int? mbps, int? @virtual, int? w, int? h, int? scale, int? solo, int? cursor, int? remember, string? codec, int? kf, string? fec, int? adapt, int? primary, int? audio) =>
 {
     var body = await JsonSerializer.DeserializeAsync<Dictionary<string, string>>(req.Body);
     if (body == null || !body.TryGetValue("sdp", out var offer) || string.IsNullOrWhiteSpace(offer))
@@ -456,7 +458,9 @@ api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? mbps, int? @
         Adapt: adapt != 0, // &adapt=0 = 网差时也不自动降低清晰度
         // &primary=1 = 虚拟屏幕设成主屏（换主屏后触摸坐标的换算见 InputInjector.CheckShift）
         Primary: primary == 1,
-        Audio: audio is 1 or 2 ? audio.Value : 0);
+        Audio: audio is 1 or 2 ? audio.Value : 0,
+        FixedFps: fpsfix == 1,
+        AutoTop: qauto == 1);
     try
     {
         var answer = await ScreenStream.StartAsync(offer, tailscaleIp, req.HttpContext.Connection.RemoteIpAddress, options, Log);
