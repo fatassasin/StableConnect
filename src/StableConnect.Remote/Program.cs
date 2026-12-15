@@ -83,6 +83,7 @@ VirtualDisplay.KeepPath = Path.Combine(dataDir, "prefs-pc.json"); // 界面编�
 WindowOrder.Init(dataDir);
 // 手机 App 的新版：自动从 GitHub 下载打包好的安装包
 AppUpdates.Init(dataDir, config.UpdateRepo, Log);
+PcMute.Init(dataDir, Log); // 手机放声音时电脑静音；上次没恢复的先恢复
 TailscaleHttps.Init(config.Port, Log);
 PhoneFiles.Init(config, configPath);
 

@@ -207,7 +207,7 @@ public static class ScreenStream
         readonly bool audioTrack;  // 这次连接带声音（手机要了、请求里也有 Opus）
         PcAudio? audio;            // 正在录电脑的声音（手机上喇叭开着）
         PhoneMic? mic;             // 正在把手机的声音放进虚拟麦克风（手机上麦克风开着）
-        bool speakerWanted, micWanted;
+        bool speakerWanted, micWanted, pcMuteWanted; // pcMuteWanted：喇叭开着时电脑静音
         readonly object soundGate = new();
 
         public Session(IPAddress? bindIp, IPAddress? phoneIp, Options options, string ffmpegPath, Action<string> log, string offerSdp)
@@ -305,19 +305,23 @@ public static class ScreenStream
                     Close("连接断开");
             };
 
-            // 手机大约每秒报一次收到了多少、丢了多少；丢的包库会自己补发（手机发 NACK 时）
+            // 手机大约每秒报一次收到了多少、丢了多少；丢的包库会自己补发（手机发 NACK 时）。
+            // 手机也有声音通道时，它的报告常常挂在"声音"名下（库按报告发出人的编号分），
+            // 所以这里不看库分到哪条，只认报告里写着画面编号的那几条
             pc.OnReceiveReport += (_, media, report) =>
             {
-                if (media != SDPMediaTypesEnum.video) return;
+                uint mine = pc.VideoStream?.LocalTrack?.Ssrc ?? pc.VideoRtcpSession?.Ssrc ?? 0;
+                bool video = media == SDPMediaTypesEnum.video;
                 var samples = report.ReceiverReport?.ReceptionReports ?? report.SenderReport?.ReceptionReports;
                 if (samples is { Count: > 0 })
                 {
-                    uint mine = pc.VideoRtcpSession?.Ssrc ?? 0;
-                    var s = samples.FirstOrDefault(r => r.SSRC == mine) ?? samples[0];
-                    rate.OnReport(s.PacketsLost, s.ExtendedHighestSequenceNumber);
+                    var s = samples.FirstOrDefault(r => r.SSRC == mine) ?? (video && mine == 0 ? samples[0] : null);
+                    if (s != null) rate.OnReport(s.PacketsLost, s.ExtendedHighestSequenceNumber);
                 }
                 foreach (var fb in report.FeedbackMessages ?? [])
                 {
+                    bool aboutVideo = fb.MediaSSRC == mine || (fb.MediaSSRC == 0 && (video || fb.FeedbackSSRCs?.Contains(mine) == true));
+                    if (!aboutVideo) continue;
                     if (fb.Header.PacketType == RTCPReportTypesEnum.RTPFB && fb.Header.FeedbackMessageType == RTCPFeedbackTypesEnum.NACK)
                         fecAuto?.OnNack(fb.LostSequenceNumbers);
                     if (fb.Header.PayloadFeedbackMessageType is PSFBFeedbackTypesEnum.PLI or PSFBFeedbackTypesEnum.FIR)
@@ -463,10 +467,12 @@ public static class ScreenStream
                     mic.Dispose();
                     mic = null;
                 }
+                // 录得到电脑声音、喇叭开着、设置里要静音：电脑自己不出声
+                PcMute.Want(this, audio != null && speakerWanted && pcMuteWanted);
             }
             // 告诉手机麦克风能不能用（没装虚拟麦克风时手机上提示，按钮变回关）
             if (micProblem != null) Send(new { t = "mic", ok = false, why = micProblem });
-            else if (micStarted) Send(new { t = "mic", ok = true, device = "CABLE Output" });
+            else if (micStarted) Send(new { t = "mic", ok = true, device = mic?.MicName ?? "CABLE Output" });
         }
 
         /// <summary>手机请求里 Opus 声音的编号（没有 = null）</summary>
@@ -541,6 +547,7 @@ public static class ScreenStream
                     {
                         if (m.TryGetProperty("pc", out var ps)) speakerWanted = ps.GetBoolean();
                         if (m.TryGetProperty("mic", out var pm)) micWanted = pm.GetBoolean();
+                        if (m.TryGetProperty("pcMute", out var pmu)) pcMuteWanted = pmu.GetBoolean();
                     }
                     if (audioTrack) _ = Task.Run(ApplySound);
                 }
@@ -901,6 +908,7 @@ public static class ScreenStream
                 audio = null;
                 mic = null;
             }
+            PcMute.Want(this, false);
             try { pc.close(); } catch { }
             pacer.Dispose();
             lock (Gate) { if (current == this) current = null; }

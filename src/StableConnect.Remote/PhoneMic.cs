@@ -3,8 +3,9 @@ using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
 /// <summary>
-/// 手机麦克风 → 电脑：手机录的声音（Opus）解出来，放进虚拟声卡 VB-CABLE 的"扬声器端"（CABLE Input）。
-/// 电脑上的会议软件、录音软件把麦克风选成"CABLE Output"，听到的就是手机这边的声音。
+/// 手机麦克风 → 电脑：手机录的声音（Opus）解出来，放进虚拟声卡 VB-CABLE 的播放端
+/// （这台电脑上改名叫"Reach speaker"，原名 CABLE Input）。
+/// 电脑上的会议软件、录音软件把麦克风选成它的录音端（"Reach mic"，原名 CABLE Output），听到的就是手机这边的声音。
 ///
 /// 只攒很少的声音（最多 200 毫秒），网络卡一下宁可丢掉旧的，也不让声音越拖越晚。
 /// </summary>
@@ -22,8 +23,8 @@ sealed class PhoneMic : IDisposable
     long packets, dropped;
     bool disposed;
 
-    /// <summary>虚拟麦克风的名字（VB-CABLE 装好后，电脑的"播放设备"里有一个叫 CABLE Input 的；
-    /// 中文 Windows 上它叫"扬声器 (VB-Audio Virtual Cable)"）</summary>
+    /// <summary>虚拟线播放端的原名（VB-CABLE 装好后"播放设备"里的 CABLE Input；
+    /// 改了名也认得出：看声卡名 VB-Audio Virtual Cable）</summary>
     public const string CableName = "CABLE Input";
     const string CableCard = "VB-Audio Virtual Cable";
 
@@ -38,9 +39,20 @@ sealed class PhoneMic : IDisposable
             || name.Contains(CableCard, StringComparison.OrdinalIgnoreCase);
     }
 
-    PhoneMic(MMDevice device, Action<string> log)
+    /// <summary>会议软件里要选的麦克风名字（VB-CABLE 的录音端，比如"Reach mic"）</summary>
+    public string MicName { get; }
+
+    /// <summary>"Reach mic (VB-Audio Virtual Cable)" → "Reach mic"</summary>
+    static string Short(string name)
+    {
+        int i = name.LastIndexOf(" (", StringComparison.Ordinal);
+        return i > 0 ? name[..i] : name;
+    }
+
+    PhoneMic(MMDevice device, string micName, Action<string> log)
     {
         this.log = log;
+        MicName = micName;
         buffer = new BufferedWaveProvider(WaveFormat.CreateIeeeFloatWaveFormat(Rate, 2))
         {
             BufferDuration = TimeSpan.FromSeconds(1),
@@ -50,7 +62,7 @@ sealed class PhoneMic : IDisposable
         output = new WasapiOut(device, AudioClientShareMode.Shared, true, 40);
         output.Init(buffer);
         output.Play();
-        log($"麦克风：手机的声音放进 {device.FriendlyName}（会议软件里麦克风选 CABLE Output）");
+        log($"麦克风：手机的声音放进 {device.FriendlyName}（会议软件里麦克风选 {micName}）");
     }
 
     /// <summary>找虚拟麦克风、开始放；没装 VB-CABLE 时返回原因</summary>
@@ -63,10 +75,15 @@ sealed class PhoneMic : IDisposable
                 .FirstOrDefault(IsCable);
             if (cable == null)
             {
-                log("麦克风：电脑上没找到虚拟麦克风 VB-CABLE（CABLE Input），手机的声音没地方放");
+                log("麦克风：电脑上没找到虚拟麦克风 VB-CABLE（Reach speaker / CABLE Input），手机的声音没地方放");
                 return (null, "电脑上还没装虚拟麦克风 VB-CABLE，装好后再打开麦克风");
             }
-            return (new PhoneMic(cable, log), null);
+            // 同一块虚拟声卡的录音端，就是会议软件里要选的麦克风
+            string card = "";
+            try { card = cable.DeviceFriendlyName; } catch { }
+            var capture = devices.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active)
+                .FirstOrDefault(d => { try { return d.DeviceFriendlyName == card; } catch { return false; } });
+            return (new PhoneMic(cable, capture != null ? Short(capture.FriendlyName) : "CABLE Output", log), null);
         }
         catch (Exception e)
         {

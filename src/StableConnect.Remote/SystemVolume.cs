@@ -42,7 +42,8 @@ static class SystemVolume
 
     static IAudioEndpointVolume Endpoint()
     {
-        var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorCom();
+        // 不用 new 一个带同样编号的类：声音功能（NAudio）先建过同一个 COM 类后，运行时会把它认成 NAudio 的类型，这里一转就出错
+        var enumerator = (IMMDeviceEnumerator)Activator.CreateInstance(Type.GetTypeFromCLSID(EnumeratorClsid, throwOnError: true)!)!;
         try
         {
             int hr = enumerator.GetDefaultAudioEndpoint(EDataFlow.Render, ERole.Multimedia, out var device);
@@ -61,8 +62,7 @@ static class SystemVolume
     enum EDataFlow { Render = 0 }
     enum ERole { Multimedia = 1 }
 
-    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
-    class MMDeviceEnumeratorCom { }
+    static readonly Guid EnumeratorClsid = new("BCDE0395-E52F-467C-8E3D-C4579291692E"); // MMDeviceEnumerator
 
     [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface IMMDeviceEnumerator
