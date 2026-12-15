@@ -3,6 +3,9 @@ import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../api.dart';
+import 'shortcuts.dart';
+
 /// 发给电脑的一条操作消息（会被转成 JSON 经数据通道发出去）
 typedef SendInput = void Function(Map<String, Object?> message);
 
@@ -516,15 +519,20 @@ class _PointerPainter extends CustomPainter {
 
 /// 键盘面板：一排常用按键 + 一个输入框（用手机自带输入法打字，中文也可以）
 class KeyboardPanel extends StatefulWidget {
-  const KeyboardPanel({super.key, required this.send, required this.onClose});
+  const KeyboardPanel({super.key, required this.send, required this.onClose, this.api});
 
   final SendInput send;
   final VoidCallback onClose;
+
+  /// 读、存快捷键列表（存在电脑上，各设备共用）
+  final RemoteApi? api;
 
   @override
   State<KeyboardPanel> createState() => _KeyboardPanelState();
 }
 
+/// 打字时键盘上方的快捷键栏。不显示输入框：打的字直接出现在电脑上正在用的输入框里。
+/// 快捷键栏可以收起成右边两个小按钮，不挡电脑上的输入框；iPad 横着一整排铺满，手机和 iPad 小键盘（浮动键盘）一排可滑
 class _KeyboardPanelState extends State<KeyboardPanel> {
   // 输入框里永远留一个看不见的字符：这样输入框"空了"还能按删除键，我们就知道要发退格
   static const _sentinel = '\u200B';
@@ -532,6 +540,10 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
   final _focus = FocusNode();
   bool _resetting = false;
   final _held = <String>{}; // 按住的修饰键（Ctrl / Alt / Shift / Win），下一个按键会带上它们
+  List<Shortcut> _shortcuts = ShortcutStore.cached ?? ShortcutStore.defaults();
+
+  /// 快捷键栏展开着（这次打开 App 期间记住）
+  static bool _open = true;
 
   @override
   void initState() {
@@ -539,6 +551,9 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
     _controller.addListener(_onChanged);
     _reset();
     WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
+    ShortcutStore.load(widget.api).then((l) {
+      if (mounted) setState(() => _shortcuts = l);
+    });
   }
 
   @override
@@ -589,92 +604,141 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
   }
 
   void _key(List<String> keys) {
-    final all = [..._held, ...keys];
+    final all = [..._held, ...keys.where((k) => !_held.contains(k))];
     widget.send({'t': 'key', 'k': all});
     if (_held.isNotEmpty) setState(_held.clear);
   }
 
-  Widget _btn(String label, List<String> keys) => _KeyButton(label: label, onTap: () => _key(keys));
+  Future<void> _edit() async {
+    final r = await showShortcutEditor(context, widget.api, _shortcuts);
+    if (!mounted) return;
+    if (r != null) setState(() => _shortcuts = r);
+    _focus.requestFocus(); // 编辑时键盘给了编辑页，回来接着打字
+  }
 
-  Widget _modifier(String label, String key) => _KeyButton(
-    label: label,
-    active: _held.contains(key),
-    onTap: () => setState(() => _held.contains(key) ? _held.remove(key) : _held.add(key)),
-  );
+  void _setOpen(bool v) {
+    setState(() => _open = v);
+    _focus.requestFocus();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: const Color(0xEE202124),
+    final media = MediaQuery.of(context);
+    final tablet = media.size.shortestSide >= 600;
+    // iPad 的小键盘（浮动键盘）不占屏幕底部：这时键盘栏贴在屏幕最下面，用和手机一样的紧凑样子
+    final floating = tablet && media.viewInsets.bottom < 120;
+    final compact = !tablet || floating;
+
+    KeyCap key(String label, List<String> keys) => KeyCap(label: label, compact: compact, onTap: () => _key(keys));
+    KeyCap mod(String k) => KeyCap(
+      label: keyLabel(k),
+      compact: compact,
+      tone: _held.contains(k) ? KeyTone.held : KeyTone.normal,
+      onTap: () => setState(() => _held.contains(k) ? _held.remove(k) : _held.add(k)),
+    );
+    KeyCap side(IconData icon, String tip, VoidCallback onTap, {Key? k}) =>
+        KeyCap(key: k, icon: icon, tooltip: tip, compact: compact, ghost: true, onTap: onTap);
+
+    final left = [
+      KeyGroup(
+        children: [
+          key('Esc', ['esc']),
+          key('Tab', ['tab']),
+        ],
+      ),
+      KeyGroup(children: [for (final k in modifierKeys) mod(k)]),
+      KeyGroup(
+        children: [
+          key('←', ['left']),
+          key('↑', ['up']),
+          key('↓', ['down']),
+          key('→', ['right']),
+        ],
+      ),
+    ];
+    final right = [
+      if (_shortcuts.isNotEmpty)
+        KeyGroup(
+          children: [
+            for (final s in _shortcuts)
+              KeyCap(label: s.name, tone: KeyTone.of(s.color), compact: compact, onTap: () => _key(s.keys)),
+          ],
+        ),
+    ];
+
+    return Container(
+      // 收起时没有底色，只剩右边两个小按钮浮在画面上，不挡电脑上的输入框
+      decoration: _open
+          ? const BoxDecoration(
+              color: Color(0xF21B1C1F),
+              border: Border(top: BorderSide(color: Color(0xFF33363B))),
+            )
+          : null,
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(6, 6, 6, 4),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+          padding: EdgeInsets.symmetric(horizontal: 8, vertical: compact ? 5 : 7),
+          child: Row(
             children: [
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    _btn('Esc', ['esc']),
-                    _btn('Tab', ['tab']),
-                    _modifier('Ctrl', 'ctrl'),
-                    _modifier('Alt', 'alt'),
-                    _modifier('Shift', 'shift'),
-                    _modifier('Win', 'win'),
-                    _btn('←', ['left']),
-                    _btn('↑', ['up']),
-                    _btn('↓', ['down']),
-                    _btn('→', ['right']),
-                    _btn('Del', ['delete']),
-                    _btn('Home', ['home']),
-                    _btn('End', ['end']),
-                    _btn('复制', ['ctrl', 'c']),
-                    _btn('粘贴', ['ctrl', 'v']),
-                    _btn('撤销', ['ctrl', 'z']),
-                    _btn('全选', ['ctrl', 'a']),
-                    _btn('切窗口', ['alt', 'tab']),
-                    for (var i = 1; i <= 12; i++) _btn('F$i', ['f$i']),
-                  ],
+              // 真正收字的输入框：看不见，只用来接手机键盘打的字
+              SizedBox(
+                width: 1,
+                height: 1,
+                child: Opacity(
+                  opacity: 0,
+                  child: TextField(
+                    key: const ValueKey('keyboard-capture'),
+                    controller: _controller,
+                    focusNode: _focus,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    showCursor: false,
+                    keyboardType: TextInputType.multiline,
+                    maxLines: 1,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) {
+                      _key(['enter']);
+                      _focus.requestFocus();
+                    },
+                  ),
                 ),
               ),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _controller,
-                      focusNode: _focus,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      keyboardType: TextInputType.multiline,
-                      maxLines: 1,
-                      textInputAction: TextInputAction.send,
-                      onSubmitted: (_) {
-                        _key(['enter']);
-                        _focus.requestFocus();
-                      },
-                      style: const TextStyle(color: Colors.white),
-                      decoration: const InputDecoration(
-                        isDense: true,
-                        hintText: '在这里打字，直接发到电脑',
-                        hintStyle: TextStyle(color: Colors.white38),
-                        border: InputBorder.none,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.keyboard_return, color: Colors.white),
-                    tooltip: '回车',
-                    onPressed: () => _key(['enter']),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.keyboard_hide, color: Colors.white),
-                    tooltip: '收起键盘',
-                    onPressed: widget.onClose,
-                  ),
-                ],
+              Expanded(
+                child: _open
+                    ? LayoutBuilder(
+                        // 放得下就左右分开铺满（iPad），放不下就一排左右滑（手机）
+                        builder: (context, box) => SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(minWidth: box.maxWidth),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Row(spacing: 6, children: left),
+                                const SizedBox(width: 6),
+                                Row(spacing: 6, children: right),
+                              ],
+                            ),
+                          ),
+                        ),
+                      )
+                    : const SizedBox(height: 32),
               ),
+              const SizedBox(width: 6),
+              if (_open) ...[
+                side(Icons.edit_outlined, '编辑快捷键', _edit, k: const ValueKey('shortcut-edit')),
+                const SizedBox(width: 4),
+                side(Icons.expand_more, '收起快捷键栏', () => _setOpen(false), k: const ValueKey('shortcut-collapse')),
+              ] else
+                KeyCap(
+                  key: const ValueKey('shortcut-expand'),
+                  label: '快捷键',
+                  leading: Icons.keyboard_arrow_up,
+                  compact: true,
+                  onTap: () => _setOpen(true),
+                ),
+              const SizedBox(width: 4),
+              side(Icons.keyboard_hide_outlined, '收起键盘', widget.onClose),
             ],
           ),
         ),
@@ -683,34 +747,6 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
   }
 }
 
-class _KeyButton extends StatelessWidget {
-  const _KeyButton({required this.label, required this.onTap, this.active = false});
-
-  final String label;
-  final VoidCallback onTap;
-  final bool active;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(2),
-      child: Material(
-        color: active ? Colors.blueAccent : const Color(0xFF3C4043),
-        borderRadius: BorderRadius.circular(6),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(6),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            child: Text(label, style: const TextStyle(color: Colors.white, fontSize: 13)),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 防抖：短时间内多次调用只执行最后一次（比如手机转动时方向会抖几下）
 class Debouncer {
   Debouncer(this.delay);
   final Duration delay;

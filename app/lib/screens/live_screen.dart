@@ -686,7 +686,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
               left: 0,
               right: 0,
               bottom: MediaQuery.viewInsetsOf(context).bottom,
-              child: KeyboardPanel(send: _send, onClose: () => setState(() => _keyboard = false)),
+              child: KeyboardPanel(send: _send, api: widget.api, onClose: () => setState(() => _keyboard = false)),
             ),
         ],
       ),

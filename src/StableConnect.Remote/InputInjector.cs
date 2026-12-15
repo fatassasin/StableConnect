@@ -336,6 +336,8 @@ public sealed class InputInjector : IDisposable
             if (KeyNames.TryGetValue(name, out var vk)) vks.Add(vk);
             else if (name.Length == 1 && char.IsAsciiLetterOrDigit(name[0])) vks.Add(char.ToUpperInvariant(name[0]));
             else if (name.Length >= 2 && name[0] == 'f' && int.TryParse(name[1..], out int fn) && fn is >= 1 and <= 12) vks.Add((ushort)(0x6F + fn));
+            // 符号键（快捷键里录的 Ctrl + / 、Ctrl + = 之类）：按现在的键盘布局找是哪个键
+            else if (name.Length == 1 && VkKeyScanW(name[0]) is var scan && scan != -1) vks.Add((ushort)(scan & 0xFF));
             else { log("不认识的按键：" + name); return; }
         }
         var inputs = new List<INPUT>();
@@ -350,9 +352,12 @@ public sealed class InputInjector : IDisposable
         ["left"] = 0x25, ["up"] = 0x26, ["right"] = 0x27, ["down"] = 0x28,
         ["delete"] = 0x2E, ["home"] = 0x24, ["end"] = 0x23, ["pageup"] = 0x21, ["pagedown"] = 0x22,
         ["win"] = 0x5B, ["ctrl"] = 0x11, ["shift"] = 0x10, ["alt"] = 0x12,
+        ["insert"] = 0x2D, ["prtsc"] = 0x2C,
     };
 
-    static readonly HashSet<ushort> Extended = [0x25, 0x26, 0x27, 0x28, 0x2E, 0x24, 0x23, 0x21, 0x22, 0x5B];
+    static readonly HashSet<ushort> Extended = [0x25, 0x26, 0x27, 0x28, 0x2E, 0x24, 0x23, 0x21, 0x22, 0x5B, 0x2D];
+
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern short VkKeyScanW(char ch);
 
     static INPUT Key(ushort vk, bool up) => new()
     {
