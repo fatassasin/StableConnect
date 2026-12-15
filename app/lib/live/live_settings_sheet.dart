@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../ui/neu.dart';
 import 'live_prefs.dart';
 
 /// 正在看的那块屏幕现在的缩放，以及 Windows 允许选的档位（电脑连上后告诉我们）
@@ -27,6 +28,8 @@ Future<void> showLiveSettings(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
+    backgroundColor: Neu.bg,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
     useSafeArea: true, // 不钻到刘海 / 状态栏底下，顶上的把手和关闭按钮一定点得到
     // 最多占屏幕 85% 高：上面露出一截画面，点那里也能关
     constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.85),
@@ -39,23 +42,15 @@ Future<void> showLiveSettings(
             onChanged(reconnect: reconnect);
           }
 
-          final theme = Theme.of(context);
           final (w, h) = prefs.targetSize(phoneIsPortrait: phoneIsPortrait);
           final schemes = prefs.schemes(phone);
-
-          Widget section(String title) => Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
-            child: Text(title, style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.primary)),
-          );
-          Widget hint(String text) => Padding(
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
-            child: Text(text, style: theme.textTheme.bodySmall),
-          );
-          Widget chips(List<Widget> children) => Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Wrap(spacing: 8, runSpacing: 4, children: children),
-          );
           final useVirtual = prefs.virtualScreen && virtualAvailable;
+
+          Widget toggle(String title, String? subtitle, bool value, ValueChanged<bool> onChanged, {Key? key}) => NeuRow(
+            title: title,
+            subtitle: subtitle,
+            trailing: NeuToggle(key: key, value: value, onChanged: onChanged),
+          );
 
           /// 滑动条：拖动时只更新数字，松手才保存、生效
           Widget rangeSlider({
@@ -66,31 +61,41 @@ Future<void> showLiveSettings(
             required ValueChanged<double> onChanged,
             String low = '慢',
             String high = '快',
-            int? divisions,
+            int divisions = 10,
             String Function(double)? format,
           }) {
             final text = (format ?? (v) => '×${v.toStringAsFixed(2)}')(value);
+            final small = TextStyle(fontSize: 12, color: Neu.sub);
             return Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
-              child: Row(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  SizedBox(width: 72, child: Text(title)),
-                  Text(low, style: theme.textTheme.bodySmall),
-                  Expanded(
-                    child: Slider(
-                      value: value.clamp(min, max),
-                      min: min,
-                      max: max,
-                      divisions: divisions,
-                      label: text,
-                      onChanged: onChanged,
-                      onChangeEnd: (_) => change(() {}),
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(title, style: TextStyle(fontSize: 15, color: Neu.text)),
+                      ),
+                      Text(text, style: TextStyle(fontSize: 13, color: Neu.sub)),
+                    ],
                   ),
-                  Text(high, style: theme.textTheme.bodySmall),
-                  SizedBox(
-                    width: 48,
-                    child: Text(text, textAlign: TextAlign.end, style: theme.textTheme.bodySmall),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Text(low, style: small),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: NeuSlider(
+                          value: ((value - min) / (max - min)).clamp(0.0, 1.0),
+                          steps: divisions,
+                          // 和原来的滑条一样一格一格走
+                          onChanged: (x) => onChanged(min + (x * divisions).round() / divisions * (max - min)),
+                          onChangeEnd: (_) => change(() {}),
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Text(high, style: small),
+                    ],
                   ),
                 ],
               ),
@@ -121,13 +126,12 @@ Future<void> showLiveSettings(
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  chips([
-                    ChoiceChip(label: Text(zeroLabel), selected: selected == 0, onSelected: (_) => onSelect(0)),
+                  _chips([
+                    _Chip(zeroLabel, selected: selected == 0, onTap: () => onSelect(0)),
                     for (final v in allowed)
-                      if (v != skip)
-                        ChoiceChip(label: Text('$v%'), selected: selected == v, onSelected: (_) => onSelect(v)),
+                      if (v != skip) _Chip('$v%', selected: selected == v, onTap: () => onSelect(v)),
                   ]),
-                  if (live != null && live.current > 0) hint('现在电脑上是 ${live.current}%。'),
+                  if (live != null && live.current > 0) _hint('现在电脑上是 ${live.current}%。'),
                 ],
               );
             }
@@ -140,174 +144,153 @@ Future<void> showLiveSettings(
           return _SheetFrame(
             title: '实时画面设置',
             child: SingleChildScrollView(
-              padding: const EdgeInsets.only(bottom: 16),
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  section('看哪块屏幕'),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: SegmentedButton<bool>(
-                      segments: [
-                        ButtonSegment(
-                          value: true,
-                          label: const Text('虚拟屏幕'),
-                          icon: const Icon(Icons.phone_iphone),
-                          enabled: virtualAvailable,
+                  _label('看哪块屏幕', first: true),
+                  NeuSegmented<bool>(
+                    items: const [(true, '虚拟屏幕'), (false, '电脑主屏')],
+                    value: useVirtual,
+                    onChanged: (v) {
+                      if (v && !virtualAvailable) return; // 没装驱动：只能看主屏
+                      change(() => prefs.virtualScreen = v, reconnect: true);
+                    },
+                  ),
+                  _hint(
+                    !virtualAvailable
+                        ? '电脑上还没装虚拟屏幕驱动，只能看主屏。'
+                        : prefs.virtualScreen
+                        ? '电脑会多出一块专门给手机用的屏幕，分辨率按下面的设置来；不看时自动关掉。'
+                        : main != null
+                        ? '直接看电脑的主屏。分辨率和缩放可以在下面临时改。'
+                        : '直接看电脑现在的主屏，分辨率不变。',
+                  ),
+                  if (useVirtual) ...[
+                    const SizedBox(height: 16),
+                    NeuGroup(
+                      children: [
+                        toggle(
+                          '窗口都挪到虚拟屏幕',
+                          '看的时候把电脑上的窗口都挪到虚拟屏幕上（之后新打开的也会挪过去），'
+                              '电脑前的显示器不动、不关；停止看约 5 秒后，窗口放回原来的位置。',
+                          prefs.virtualOnly,
+                          (v) => change(() => prefs.virtualOnly = v),
                         ),
-                        const ButtonSegment(value: false, label: Text('电脑主屏'), icon: Icon(Icons.desktop_windows)),
+                        toggle(
+                          '虚拟屏幕当主屏',
+                          '看的时候把虚拟屏幕设成电脑的主屏：任务栏、右下角的系统菜单、贴边的小工具都在手机上能看到。'
+                              '停止看后恢复原来的主屏。下次连接时生效',
+                          prefs.virtualPrimary,
+                          (v) => change(() => prefs.virtualPrimary = v),
+                          key: const ValueKey('virtual-primary'),
+                        ),
                       ],
-                      selected: {prefs.virtualScreen && virtualAvailable},
-                      onSelectionChanged: (s) => change(() => prefs.virtualScreen = s.first, reconnect: true),
                     ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
-                    child: Text(
-                      !virtualAvailable
-                          ? '电脑上还没装虚拟屏幕驱动，只能看主屏。'
-                          : prefs.virtualScreen
-                          ? '电脑会多出一块专门给手机用的屏幕，分辨率按下面的设置来；不看时自动关掉。'
-                          : main != null
-                          ? '直接看电脑的主屏。分辨率和缩放可以在下面临时改。'
-                          : '直接看电脑现在的主屏，分辨率不变。',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ),
-                  if (prefs.virtualScreen && virtualAvailable) ...[
-                    SwitchListTile(
-                      title: const Text('窗口都挪到虚拟屏幕'),
-                      subtitle: const Text(
-                        '看的时候把电脑上的窗口都挪到虚拟屏幕上（之后新打开的也会挪过去），'
-                        '电脑前的显示器不动、不关；停止看约 5 秒后，窗口放回原来的位置。',
-                      ),
-                      value: prefs.virtualOnly,
-                      onChanged: (v) => change(() => prefs.virtualOnly = v),
-                    ),
-                    SwitchListTile(
-                      key: const ValueKey('virtual-primary'),
-                      title: const Text('虚拟屏幕当主屏'),
-                      subtitle: const Text(
-                        '看的时候把虚拟屏幕设成电脑的主屏：任务栏、右下角的系统菜单、贴边的小工具都在手机上能看到。'
-                        '停止看后恢复原来的主屏。下次连接时生效',
-                      ),
-                      value: prefs.virtualPrimary,
-                      onChanged: (v) => change(() => prefs.virtualPrimary = v),
-                    ),
-                    section('方向'),
-                    SwitchListTile(
-                      title: const Text('跟随手机方向'),
-                      subtitle: const Text('手机横过来，电脑屏幕也变成横的；竖过来就变成竖的'),
-                      value: prefs.followPhone,
-                      onChanged: (v) => change(() {
-                        prefs.followPhone = v;
-                        if (!v) prefs.portrait = phoneIsPortrait;
-                      }),
-                    ),
-                    if (!prefs.followPhone)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: SegmentedButton<bool>(
-                          segments: const [
-                            ButtonSegment(value: false, label: Text('横屏'), icon: Icon(Icons.stay_current_landscape)),
-                            ButtonSegment(value: true, label: Text('竖屏'), icon: Icon(Icons.stay_current_portrait)),
-                          ],
-                          selected: {prefs.portrait},
-                          onSelectionChanged: (s) => change(() => prefs.portrait = s.first),
+                    _label('方向'),
+                    NeuGroup(
+                      children: [
+                        toggle(
+                          '跟随手机方向',
+                          '手机横过来，电脑屏幕也变成横的；竖过来就变成竖的',
+                          prefs.followPhone,
+                          (v) => change(() {
+                            prefs.followPhone = v;
+                            if (!v) prefs.portrait = phoneIsPortrait;
+                          }),
                         ),
-                      ),
-                    section('分辨率方案（现在：$w×$h）'),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 4,
-                        children: [
-                          for (final (i, r) in schemes.indexed)
-                            InputChip(
-                              key: ValueKey('scheme-${r.text}'),
-                              label: Text(r.title),
-                              selected: prefs.resolution == r,
-                              showCheckmark: false,
-                              onSelected: editingSchemes ? null : (_) => change(() => prefs.selectScheme(r)),
-                              // 编辑时每个方案后面有 ×（"本机"不能删）
-                              deleteIcon: const Icon(Icons.close, size: 18),
-                              onDeleted: editingSchemes && i > 0 ? () => setSheet(() => prefs.removeScheme(r)) : null,
+                        if (!prefs.followPhone)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            child: NeuSegmented<bool>(
+                              items: const [(false, '横屏'), (true, '竖屏')],
+                              value: prefs.portrait,
+                              onChanged: (v) => change(() => prefs.portrait = v),
                             ),
-                          if (!editingSchemes)
-                            ActionChip(
-                              avatar: const Icon(Icons.add, size: 18),
-                              label: const Text('保存新方案…'),
-                              onPressed: () async {
-                                final r = await _askCustom(
-                                  context,
-                                  prefs.targetSize(phoneIsPortrait: phoneIsPortrait),
-                                  scales: info?.virtualScales ?? const [100, 125, 150, 175, 200],
-                                );
-                                if (r == null) return;
-                                change(() {
-                                  prefs.addCustom(r.$1);
-                                  prefs.selectScheme(r.$1);
-                                  // 输入的是竖的（高 > 宽）而且没有跟随手机：方向也改成竖屏
-                                  if (!prefs.followPhone) prefs.portrait = r.$2;
-                                });
-                              },
-                            ),
-                          ActionChip(
-                            key: const ValueKey('edit-schemes'),
-                            avatar: Icon(editingSchemes ? Icons.check : Icons.edit, size: 18),
-                            label: Text(editingSchemes ? '完成' : '删除方案'),
-                            onPressed: () {
-                              // 点完成时保存
-                              if (editingSchemes) {
-                                change(() => editingSchemes = false);
-                              } else {
-                                setSheet(() => editingSchemes = true);
-                              }
-                            },
                           ),
-                          if (editingSchemes && prefs.hasHiddenPresets)
-                            ActionChip(
-                              avatar: const Icon(Icons.restore, size: 18),
-                              label: const Text('恢复默认方案'),
-                              onPressed: () => setSheet(prefs.restorePresets),
-                            ),
-                        ],
-                      ),
+                      ],
                     ),
-                    hint(
+                    _label('分辨率方案（现在：$w×$h）'),
+                    _chips([
+                      for (final (i, r) in schemes.indexed)
+                        _Chip(
+                          r.title,
+                          key: ValueKey('scheme-${r.text}'),
+                          selected: !editingSchemes && prefs.resolution == r,
+                          // 编辑时每个方案后面有 ×，点一下就删（"本机"不能删）
+                          trailing: editingSchemes && i > 0 ? Icons.close : null,
+                          onTap: editingSchemes
+                              ? (i > 0 ? () => setSheet(() => prefs.removeScheme(r)) : null)
+                              : () => change(() => prefs.selectScheme(r)),
+                        ),
+                      if (!editingSchemes)
+                        _Chip(
+                          '保存新方案…',
+                          leading: Icons.add,
+                          onTap: () async {
+                            final r = await _askCustom(
+                              context,
+                              prefs.targetSize(phoneIsPortrait: phoneIsPortrait),
+                              scales: info?.virtualScales ?? const [100, 125, 150, 175, 200],
+                            );
+                            if (r == null) return;
+                            change(() {
+                              prefs.addCustom(r.$1);
+                              prefs.selectScheme(r.$1);
+                              // 输入的是竖的（高 > 宽）而且没有跟随手机：方向也改成竖屏
+                              if (!prefs.followPhone) prefs.portrait = r.$2;
+                            });
+                          },
+                        ),
+                      _Chip(
+                        editingSchemes ? '完成' : '删除方案',
+                        key: const ValueKey('edit-schemes'),
+                        leading: editingSchemes ? Icons.check : Icons.edit_outlined,
+                        onTap: () {
+                          // 点完成时保存
+                          if (editingSchemes) {
+                            change(() => editingSchemes = false);
+                          } else {
+                            setSheet(() => editingSchemes = true);
+                          }
+                        },
+                      ),
+                      if (editingSchemes && prefs.hasHiddenPresets)
+                        _Chip('恢复默认方案', leading: Icons.restore, onTap: () => setSheet(prefs.restorePresets)),
+                    ]),
+                    _hint(
                       '方案按横屏写（长×短），竖屏时自动对调。第一次用某个新尺寸要等几秒（电脑要重启虚拟屏幕）。'
                       '"保存新方案"可以起名字、顺便记下缩放；工具栏左上角点分辨率也能直接切换方案。',
                     ),
-                    section('缩放（电脑上文字和按钮的大小）'),
+                    _label('缩放（电脑上文字和按钮的大小）'),
                     scaleChips(
                       fallback: info?.virtualScales ?? const [100, 125, 150, 175, 200],
                       zeroLabel: '自动',
                       selected: prefs.virtualScale,
                       onSelect: (v) => change(() => prefs.virtualScale = v),
                     ),
-                    hint(
+                    _hint(
                       '数字越大，字和按钮越大，手机上更好点。"自动" = Windows 推荐的大小。'
                       '能选的最大档位由 Windows 按屏幕大小决定。',
                     ),
                   ],
                   if (!useVirtual && main != null) ...[
-                    section('主屏分辨率'),
-                    chips([
-                      ChoiceChip(
-                        label: Text('原样 ${main.originalWidth}×${main.originalHeight}'),
+                    _label('主屏分辨率'),
+                    _chips([
+                      _Chip(
+                        '原样 ${main.originalWidth}×${main.originalHeight}',
                         selected: prefs.mainSize == null,
-                        onSelected: (_) => change(() => prefs.mainSize = null),
+                        onTap: () => change(() => prefs.mainSize = null),
                       ),
                       for (final m in main.modes)
                         if (m != (main.originalWidth, main.originalHeight))
-                          ChoiceChip(
-                            label: Text('${m.$1}×${m.$2}'),
+                          _Chip(
+                            '${m.$1}×${m.$2}',
                             selected: prefs.mainSize == m,
-                            onSelected: (_) => change(() => prefs.mainSize = m),
+                            onTap: () => change(() => prefs.mainSize = m),
                           ),
                     ]),
-                    section('主屏缩放'),
+                    _label('主屏缩放'),
                     scaleChips(
                       fallback: main.scales,
                       zeroLabel: '原样 ${main.originalScale}%',
@@ -315,131 +298,135 @@ Future<void> showLiveSettings(
                       selected: prefs.mainScale,
                       onSelect: (v) => change(() => prefs.mainScale = v),
                     ),
-                    hint('只是临时改：停止看画面几秒后、或者关掉电脑上的遥控器时，会自动改回原样。'),
+                    _hint('只是临时改：停止看画面几秒后、或者关掉电脑上的遥控器时，会自动改回原样。'),
                   ],
-                  section('操作方式'),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: SegmentedButton<InputMode>(
-                      segments: const [
-                        ButtonSegment(value: InputMode.touch, label: Text('直接触控'), icon: Icon(Icons.touch_app)),
-                        ButtonSegment(value: InputMode.mouse, label: Text('鼠标'), icon: Icon(Icons.mouse)),
-                      ],
-                      selected: {prefs.inputMode},
-                      onSelectionChanged: (s) => change(() => prefs.inputMode = s.first),
-                    ),
+                  _label('操作方式'),
+                  NeuSegmented<InputMode>(
+                    items: const [(InputMode.touch, '直接触控'), (InputMode.mouse, '鼠标')],
+                    value: prefs.inputMode,
+                    onChanged: (v) => change(() => prefs.inputMode = v),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
-                    child: Text(
-                      prefs.inputMode == InputMode.touch
-                          ? '像用平板：点哪里就是哪里。拖动、双指缩放、滑动滚动都可以，长按 = 右键。'
-                          : '手机当触控板：一指滑动移动光标，轻点 = 左键，两指轻点 = 右键，'
-                                '两指滑动 = 滚动，点一下再按住拖 = 拖动，两指张合 = 放大手机上的画面。',
-                      style: theme.textTheme.bodySmall,
-                    ),
+                  _hint(
+                    prefs.inputMode == InputMode.touch
+                        ? '像用平板：点哪里就是哪里。拖动、双指缩放、滑动滚动都可以，长按 = 右键。'
+                        : '手机当触控板：一指滑动移动光标，轻点 = 左键，两指轻点 = 右键，'
+                              '两指滑动 = 滚动，点一下再按住拖 = 拖动，两指张合 = 放大手机上的画面。',
                   ),
                   if (prefs.inputMode == InputMode.mouse) ...[
-                    SwitchListTile(
-                      title: const Text('模拟指针'),
-                      subtitle: const Text(
-                        '指针直接画在手机上，手指一动马上跟着走，不用等电脑的画面传回来；'
-                        '这时电脑画面里不画鼠标，只看到手机上这一个指针。'
-                        '点击、拖动、滚动时，电脑的鼠标先跳到指针的位置再操作。',
-                      ),
-                      value: prefs.localPointer,
-                      onChanged: (v) => change(() => prefs.localPointer = v),
-                    ),
-                    if (prefs.localPointer)
-                      rangeSlider(
-                        title: '指针大小',
-                        value: prefs.pointerSize,
-                        min: LivePrefs.pointerSizeMin,
-                        max: LivePrefs.pointerSizeMax,
-                        divisions: 10,
-                        low: '小',
-                        high: '大',
-                        onChanged: (v) => setSheet(() => prefs.pointerSize = v),
-                      ),
-                    SwitchListTile(
-                      title: const Text('滚动滑块'),
-                      subtitle: const Text('屏幕边上一个细条：按住往上或往下推就一直滚，推得越远越快，松手停'),
-                      value: prefs.scrollStrip,
-                      onChanged: (v) => change(() => prefs.scrollStrip = v),
-                    ),
-                    if (prefs.scrollStrip) ...[
-                      CheckboxListTile(
-                        key: const ValueKey('strip-invert'),
-                        title: const Text('反向滚动'),
-                        subtitle: const Text('不勾：往上推 = 手指往上滑（看下面的内容）；勾上就反过来'),
-                        value: prefs.stripInvert,
-                        onChanged: (v) => change(() => prefs.stripInvert = v ?? false),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-                        child: Row(
-                          children: [
-                            const SizedBox(width: 72, child: Text('放在')),
-                            SegmentedButton<bool>(
-                              segments: const [
-                                ButtonSegment(value: true, label: Text('左边')),
-                                ButtonSegment(value: false, label: Text('右边')),
-                              ],
-                              selected: {prefs.stripLeft},
-                              onSelectionChanged: (v) => change(() => prefs.stripLeft = v.first),
-                            ),
-                          ],
+                    const SizedBox(height: 16),
+                    NeuGroup(
+                      children: [
+                        toggle(
+                          '模拟指针',
+                          '指针直接画在手机上，手指一动马上跟着走，不用等电脑的画面传回来；'
+                              '这时电脑画面里不画鼠标，只看到手机上这一个指针。'
+                              '点击、拖动、滚动时，电脑的鼠标先跳到指针的位置再操作。',
+                          prefs.localPointer,
+                          (v) => change(() => prefs.localPointer = v),
                         ),
-                      ),
-                      rangeSlider(
-                        title: '上下位置',
-                        value: prefs.stripPos,
-                        min: 0,
-                        max: 1,
-                        divisions: 10,
-                        low: '上',
-                        high: '下',
-                        format: (v) => '${(v * 100).round()}%',
-                        onChanged: (v) => setSheet(() => prefs.stripPos = v),
-                      ),
-                      rangeSlider(
-                        title: '滑块大小',
-                        value: prefs.stripSize,
-                        min: LivePrefs.stripSizeMin,
-                        max: LivePrefs.stripSizeMax,
-                        divisions: 14,
-                        low: '小',
-                        high: '大',
-                        onChanged: (v) => setSheet(() => prefs.stripSize = v),
-                      ),
-                    ],
-                    speedSlider(
-                      title: '指针速度',
-                      value: prefs.pointerSpeed,
-                      onChanged: (v) => setSheet(() => prefs.pointerSpeed = v),
+                        if (prefs.localPointer)
+                          rangeSlider(
+                            title: '指针大小',
+                            value: prefs.pointerSize,
+                            min: LivePrefs.pointerSizeMin,
+                            max: LivePrefs.pointerSizeMax,
+                            divisions: 10,
+                            low: '小',
+                            high: '大',
+                            onChanged: (v) => setSheet(() => prefs.pointerSize = v),
+                          ),
+                        speedSlider(
+                          title: '指针速度',
+                          value: prefs.pointerSpeed,
+                          onChanged: (v) => setSheet(() => prefs.pointerSpeed = v),
+                        ),
+                        speedSlider(
+                          title: '滚动速度',
+                          value: prefs.scrollSpeed,
+                          onChanged: (v) => setSheet(() => prefs.scrollSpeed = v),
+                        ),
+                      ],
                     ),
-                    speedSlider(
-                      title: '滚动速度',
-                      value: prefs.scrollSpeed,
-                      onChanged: (v) => setSheet(() => prefs.scrollSpeed = v),
+                    _label('滚动滑块'),
+                    NeuGroup(
+                      children: [
+                        toggle(
+                          '滚动滑块',
+                          '屏幕边上一个细条：按住往上或往下推就一直滚，推得越远越快，松手停',
+                          prefs.scrollStrip,
+                          (v) => change(() => prefs.scrollStrip = v),
+                        ),
+                        if (prefs.scrollStrip) ...[
+                          toggle(
+                            '反向滚动',
+                            '关：往上推 = 手指往上滑（看下面的内容）；开就反过来',
+                            prefs.stripInvert,
+                            (v) => change(() => prefs.stripInvert = v),
+                            key: const ValueKey('strip-invert'),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            child: Row(
+                              children: [
+                                SizedBox(
+                                  width: 64,
+                                  child: Text('放在', style: TextStyle(fontSize: 15, color: Neu.text)),
+                                ),
+                                Expanded(
+                                  child: NeuSegmented<bool>(
+                                    items: const [(true, '左边'), (false, '右边')],
+                                    value: prefs.stripLeft,
+                                    onChanged: (v) => change(() => prefs.stripLeft = v),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          rangeSlider(
+                            title: '上下位置',
+                            value: prefs.stripPos,
+                            min: 0,
+                            max: 1,
+                            divisions: 10,
+                            low: '上',
+                            high: '下',
+                            format: (v) => '${(v * 100).round()}%',
+                            onChanged: (v) => setSheet(() => prefs.stripPos = v),
+                          ),
+                          rangeSlider(
+                            title: '滑块大小',
+                            value: prefs.stripSize,
+                            min: LivePrefs.stripSizeMin,
+                            max: LivePrefs.stripSizeMax,
+                            divisions: 14,
+                            low: '小',
+                            high: '大',
+                            onChanged: (v) => setSheet(() => prefs.stripSize = v),
+                          ),
+                        ],
+                      ],
                     ),
                   ],
-                  section('画面上显示'),
-                  SwitchListTile(
-                    key: const ValueKey('hide-net'),
-                    title: const Text('隐藏网络信息'),
-                    subtitle: const Text('工具栏第二行的连接情况不显示（画面传不过来时仍会说明原因）'),
-                    value: !prefs.showNet,
-                    onChanged: (v) => change(() => prefs.showNet = !v),
+                  _label('画面上显示'),
+                  NeuGroup(
+                    children: [
+                      toggle(
+                        '隐藏网络信息',
+                        '工具栏第二行的连接情况不显示（画面传不过来时仍会说明原因）',
+                        !prefs.showNet,
+                        (v) => change(() => prefs.showNet = !v),
+                        key: const ValueKey('hide-net'),
+                      ),
+                      if (prefs.showNet)
+                        toggle(
+                          '收起工具栏后也显示',
+                          '点三个点把工具栏收起来以后，左上角留一个小标签显示网络情况',
+                          prefs.netWhenCollapsed,
+                          (v) => change(() => prefs.netWhenCollapsed = v),
+                          key: const ValueKey('net-collapsed'),
+                        ),
+                    ],
                   ),
-                  if (prefs.showNet)
-                    SwitchListTile(
-                      key: const ValueKey('net-collapsed'),
-                      title: const Text('收起工具栏后也显示'),
-                      subtitle: const Text('点三个点把工具栏收起来以后，左上角留一个小标签显示网络情况'),
-                      value: prefs.netWhenCollapsed,
-                      onChanged: (v) => change(() => prefs.netWhenCollapsed = v),
-                    ),
                 ],
               ),
             ),
@@ -449,6 +436,104 @@ Future<void> showLiveSettings(
     },
   );
 }
+
+/// 一组小标题（灰色小字）
+Widget _label(String text, {bool first = false}) => Padding(
+  padding: EdgeInsets.fromLTRB(4, first ? 4 : 26, 0, 10),
+  child: Text(text, style: Neu.label),
+);
+
+/// 说明文字
+Widget _hint(String text) => Padding(
+  padding: const EdgeInsets.fromLTRB(4, 10, 4, 0),
+  child: Text(text, style: TextStyle(fontSize: 12, height: 1.45, color: Neu.p.rowSub)),
+);
+
+/// 一排可以换行的小胶囊（留出光影的空间）
+Widget _chips(List<Widget> children) => Padding(
+  padding: const EdgeInsets.only(top: 2),
+  child: Wrap(spacing: 10, runSpacing: 12, children: children),
+);
+
+/// 小胶囊按钮：选中的是按下去的样子
+class _Chip extends StatelessWidget {
+  const _Chip(this.text, {super.key, this.selected = false, this.onTap, this.leading, this.trailing});
+
+  final String text;
+  final bool selected;
+  final VoidCallback? onTap;
+  final IconData? leading, trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = onTap == null ? Neu.faint : (selected ? Neu.strong : Neu.text);
+    return NeuButton(
+      onTap: onTap,
+      selected: selected,
+      height: 38,
+      radius: 19,
+      padding: const EdgeInsets.symmetric(horizontal: 15),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (leading != null) ...[Icon(leading, size: 16, color: Neu.sub), const SizedBox(width: 6)],
+          Text(
+            text,
+            style: TextStyle(fontSize: 13.5, color: color, fontWeight: selected ? FontWeight.w600 : FontWeight.w400),
+          ),
+          if (trailing != null) ...[const SizedBox(width: 6), Icon(trailing, size: 16, color: Neu.red)],
+        ],
+      ),
+    );
+  }
+}
+
+/// 凹进去的输入框
+Widget _insetField(
+  TextEditingController c, {
+  Key? key,
+  String? hint,
+  bool digits = false,
+  ValueChanged<String>? onSubmitted,
+}) => NeuBox(
+  style: NeuStyle.inset,
+  radius: 16,
+  padding: const EdgeInsets.symmetric(horizontal: 16),
+  child: TextField(
+    key: key,
+    controller: c,
+    keyboardType: digits ? TextInputType.number : null,
+    inputFormatters: digits ? [FilteringTextInputFormatter.digitsOnly] : null,
+    textAlign: digits ? TextAlign.center : TextAlign.start,
+    style: TextStyle(fontSize: 15, color: Neu.text),
+    cursorColor: Neu.strong,
+    onSubmitted: onSubmitted,
+    decoration: InputDecoration(
+      hintText: hint,
+      hintStyle: TextStyle(color: Neu.faint),
+      border: InputBorder.none,
+      contentPadding: const EdgeInsets.symmetric(vertical: 14),
+    ),
+  ),
+);
+
+/// 弹窗底部的文字按钮（鼓起来的胶囊）
+Widget _pill(String text, VoidCallback onTap, {bool strong = false}) => NeuButton(
+  onTap: onTap,
+  height: 44,
+  radius: 22,
+  padding: const EdgeInsets.symmetric(horizontal: 20),
+  child: Center(
+    child: Text(
+      text,
+      style: TextStyle(
+        fontSize: 14.5,
+        fontWeight: strong ? FontWeight.w600 : FontWeight.w400,
+        color: strong ? Neu.strong : Neu.text,
+      ),
+    ),
+  ),
+);
 
 /// 保存一个自己的分辨率方案（可以起名字、带上缩放）。返回（方案，是不是竖的）
 Future<(Resolution, bool)?> _askCustom(BuildContext context, (int, int) current, {List<int> scales = const []}) {
@@ -472,65 +557,72 @@ Future<(Resolution, bool)?> _askCustom(BuildContext context, (int, int) current,
           Navigator.of(context).pop((Resolution(w, h, label: name.isEmpty ? null : name, scale: scale), h > w));
         }
 
-        Widget field(TextEditingController c, String label) => Expanded(
-          child: TextField(
-            controller: c,
-            keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            decoration: InputDecoration(labelText: label),
-            onSubmitted: (_) => submit(),
-          ),
-        );
-
-        return AlertDialog(
-          title: const Text('保存新方案'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextField(
-                key: const ValueKey('scheme-name'),
-                controller: nameCtrl,
-                decoration: const InputDecoration(labelText: '名字（可以不填）', hintText: '比如：看视频'),
-              ),
-              Row(
-                children: [
-                  field(wCtrl, '宽'),
-                  const Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('×')),
-                  field(hCtrl, '高'),
-                ],
-              ),
-              const SizedBox(height: 16),
-              const Text('选这个方案时，缩放：'),
-              Wrap(
-                spacing: 6,
-                runSpacing: 2,
-                children: [
-                  ChoiceChip(
-                    label: const Text('不改'),
-                    selected: scale == null,
-                    onSelected: (_) => setDialog(() => scale = null),
-                  ),
-                  ChoiceChip(
-                    label: const Text('自动'),
-                    selected: scale == 0,
-                    onSelected: (_) => setDialog(() => scale = 0),
-                  ),
-                  for (final v in scales)
-                    ChoiceChip(label: Text('$v%'), selected: scale == v, onSelected: (_) => setDialog(() => scale = v)),
-                ],
-              ),
-              if (error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Text(error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+        final small = TextStyle(fontSize: 13, color: Neu.sub);
+        return Dialog(
+          backgroundColor: Neu.bg,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(22, 22, 22, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '保存新方案',
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: Neu.text),
                 ),
-            ],
+                const SizedBox(height: 18),
+                Padding(
+                  padding: const EdgeInsets.only(left: 4, bottom: 8),
+                  child: Text('名字（可以不填）', style: small),
+                ),
+                _insetField(nameCtrl, key: const ValueKey('scheme-name'), hint: '比如：看视频'),
+                const SizedBox(height: 16),
+                Padding(
+                  padding: const EdgeInsets.only(left: 4, bottom: 8),
+                  child: Text('宽 × 高', style: small),
+                ),
+                Row(
+                  children: [
+                    Expanded(child: _insetField(wCtrl, digits: true, onSubmitted: (_) => submit())),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Text('×', style: TextStyle(fontSize: 16, color: Neu.sub)),
+                    ),
+                    Expanded(child: _insetField(hCtrl, digits: true, onSubmitted: (_) => submit())),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Padding(
+                  padding: const EdgeInsets.only(left: 4, bottom: 10),
+                  child: Text('选这个方案时，缩放：', style: small),
+                ),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 12,
+                  children: [
+                    _Chip('不改', selected: scale == null, onTap: () => setDialog(() => scale = null)),
+                    _Chip('自动', selected: scale == 0, onTap: () => setDialog(() => scale = 0)),
+                    for (final v in scales) _Chip('$v%', selected: scale == v, onTap: () => setDialog(() => scale = v)),
+                  ],
+                ),
+                if (error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 14, left: 4),
+                    child: Text(error!, style: TextStyle(fontSize: 13, color: Neu.red)),
+                  ),
+                const SizedBox(height: 22),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    _pill('取消', () => Navigator.of(context).pop()),
+                    const SizedBox(width: 12),
+                    _pill('保存并使用', submit, strong: true),
+                  ],
+                ),
+              ],
+            ),
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('取消')),
-            FilledButton(onPressed: submit, child: const Text('保存并使用')),
-          ],
         );
       },
     ),
@@ -549,19 +641,34 @@ class _SheetFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     return SafeArea(
       top: false,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: Row(
-              children: [Expanded(child: Text(title, style: Theme.of(context).textTheme.titleMedium))],
+      child: DefaultTextStyle.merge(
+        style: TextStyle(color: Neu.text),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 14),
+              child: Text(
+                title,
+                style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: Neu.text),
+              ),
             ),
-          ),
-          const Divider(height: 1),
-          Flexible(child: child),
-        ],
+            // 内容滚到标题底下时淡出，不是一刀切
+            Flexible(
+              child: ShaderMask(
+                blendMode: BlendMode.dstIn,
+                shaderCallback: (r) => LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: const [Colors.transparent, Colors.black, Colors.black, Colors.transparent],
+                  stops: r.height <= 40 ? const [0, 0, 1, 1] : [0, 14 / r.height, 1 - 20 / r.height, 1],
+                ).createShader(r),
+                child: child,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
