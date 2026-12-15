@@ -79,6 +79,7 @@ ThreadPool.RegisterWaitForSingleObject(quitSignal, (_, _) =>
 // 上次看主屏时改过分辨率/缩放、没来得及改回来（比如遥控器被强行关掉）：先改回原样
 MainDisplay.Init(dataDir, Log);
 DisplayTopology.Init(dataDir, Log);
+VirtualDisplay.KeepPath = Path.Combine(dataDir, "prefs-pc.json"); // 界面编辑器里的电脑设置（虚拟屏驱动常驻）
 WindowOrder.Init(dataDir);
 // 手机 App 的新版：自动从 GitHub 下载打包好的安装包
 AppUpdates.Init(dataDir, config.UpdateRepo, Log);
@@ -371,6 +372,7 @@ api.MapPut("/prefs/{name}", async (string name, HttpRequest req) =>
     string path = Path.Combine(dataDir, $"prefs-{name}.json");
     await File.WriteAllBytesAsync(path + ".tmp", buffer.ToArray());
     File.Move(path + ".tmp", path, overwrite: true);
+    if (name == "pc") ScreenStream.KeepChanged(Log); // 虚拟屏驱动常驻开关可能改了
     return Ok("设置已保存");
 });
 
@@ -547,6 +549,7 @@ Microsoft.Win32.SystemEvents.SessionEnding += (_, _) => CleanUp();
 try
 {
     await app.StartAsync();
+    ScreenStream.KeepChanged(Log); // 虚拟屏驱动常驻：开机后先把驱动开好
 }
 catch (Exception e)
 {

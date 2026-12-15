@@ -60,12 +60,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool? _rememberRate, _fastRecover, _autoQuality;
   int? _fec;
 
+  /// 虚拟屏驱动常驻（只在电脑上的界面编辑器里显示，存在电脑的 prefs-pc.json）。null = 还在读
+  bool? _vkeep;
+
   RemoteApi? get _api => widget.initial.isComplete ? widget.initial.toApi() : null;
 
   @override
   void initState() {
     super.initState();
     if (!widget.firstRun) _loadLive();
+    if (!widget.firstRun && AppMode.onServerPc) _loadPc();
+  }
+
+  Future<void> _loadPc() async {
+    try {
+      final m = await _api?.prefs('pc');
+      if (mounted) setState(() => _vkeep = m?['vkeep'] as bool? ?? false);
+    } catch (_) {
+      if (mounted) setState(() => _vkeep = false);
+    }
+  }
+
+  Future<void> _setKeep(bool v) async {
+    setState(() => _vkeep = v);
+    final api = _api;
+    if (api == null) return;
+    try {
+      final m = await api.prefs('pc') ?? {};
+      await api.savePrefs('pc', {...m, 'vkeep': v});
+    } catch (_) {}
   }
 
   Future<void> _loadLive() async {
@@ -495,6 +518,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ],
             ),
+            // 只在电脑上的界面编辑器里：电脑自己的设置
+            if (AppMode.onServerPc) ...[
+              _heading('这台电脑'),
+              NeuGroup(
+                children: [
+                  _toggle(
+                    '虚拟屏驱动常驻',
+                    '虚拟屏幕的驱动一直开着（不看时虚拟屏幕不在桌面上，电脑上看不出多一块屏）。'
+                        '第一次进实时画面不用再等 3–5 秒开驱动。关掉后，不看 15 分钟自动关驱动',
+                    _vkeep ?? false,
+                    _setKeep,
+                    key: const ValueKey('vkeep-toggle'),
+                  ),
+                ],
+              ),
+            ],
             if (PhotoSync.supported) ...[
               _heading('照片'),
               const NeuGroup(children: [PhotoSyncTile()]),

@@ -88,6 +88,28 @@ public static class ScreenStream
     /// 手机快要看画面了（刚点进实时画面，还在准备连接）：先把虚拟屏幕开好、调好分辨率。
     /// 开虚拟屏幕要 3–4 秒，和手机准备连接同时做，画面能早出来几秒。没人来看的话 1 分钟后关掉
     /// </summary>
+    /// <summary>
+    /// "虚拟屏驱动常驻"（界面编辑器里的开关，存在 data\prefs-pc.json 的 vkeep）：打开时先把驱动开好，
+    /// 再从桌面拿掉（电脑上看不出多一块屏）；之后第一次看画面只要"接回桌面"，不用等 3–5 秒开驱动。
+    /// 遥控器启动时、改了这个开关时调用
+    /// </summary>
+    public static void KeepChanged(Action<string> log)
+    {
+        if (!VirtualDisplay.KeepOn) { VirtualDisplay.KeepOff(log); return; }
+        if (!VirtualDisplay.IsInstalled || VirtualDisplay.DriverOn) return;
+        lock (Gate) { if (current != null) return; }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                log("虚拟屏幕：常驻已打开，先把驱动开好");
+                await VirtualDisplay.EnsureAsync(1920, 1080, log);
+                lock (Gate) { if (current == null) VirtualDisplay.ScheduleOff(TimeSpan.Zero, log); }
+            }
+            catch (Exception e) { log("虚拟屏幕：常驻准备失败 " + e.Message); }
+        });
+    }
+
     public static void Warm(int width, int height, Action<string> log)
     {
         lock (Gate) { if (current != null) return; } // 已经在看了
@@ -501,6 +523,7 @@ public static class ScreenStream
                 if (options.Virtual)
                 {
                     // 第一次：用一收到请求就开始准备的那块屏（大小没变的话）
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
                     VirtualDisplay.Screen? ready = null;
                     if (first && prepared != null && (target.W, target.H) == (options.Width, options.Height))
                     {
@@ -511,15 +534,20 @@ public static class ScreenStream
                     // 开屏要好几秒，手机可能已经退出了：这时不能再挪窗口（退出时已经放回过一次，
                     // 再挪过去就没人放回了），刚才"马上关屏"也被开屏取消了，要重新关
                     if (closed != 0) { UndoAfterClose(); return; }
+                    var tScreen = clock.Elapsed.TotalSeconds;
                     if (options.Primary && DisplayTopology.MakePrimary(screen.DeviceName, log))
                     {
                         // 桌面整体挪了位置：重新拿虚拟屏幕的位置和句柄（抓画面、点哪里、挪窗口都要用新的）
                         screen = await VirtualDisplay.RefreshAfterPrimaryAsync(screen);
                         if (closed != 0) { UndoAfterClose(); return; }
                     }
+                    var tPrimary = clock.Elapsed.TotalSeconds;
                     ApplyWindows(screen, target.Solo);
                     if (closed != 0) { UndoAfterClose(); return; }
                     SetVirtualScale(screen, target.Scale);
+                    var tAll = clock.Elapsed.TotalSeconds;
+                    // 记下每一步用了多久，找哪里慢
+                    log($"看屏幕：准备用了 {tAll:0.0} 秒（虚拟屏幕 {tScreen:0.0}、设主屏 {tPrimary - tScreen:0.0}、挪窗口 {tAll - tPrimary:0.0}）");
                 }
                 else
                 {

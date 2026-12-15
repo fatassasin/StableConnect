@@ -44,6 +44,33 @@ public static class VirtualDisplay
 
     public static bool IsInstalled => File.Exists(XmlPath);
 
+    /// <summary>"虚拟屏驱动常驻"开关文件（遥控器启动时设好路径）</summary>
+    public static string KeepPath = "";
+
+    /// <summary>常驻：看完只从桌面拿掉，驱动一直开着（下次看不用等开驱动）</summary>
+    public static bool KeepOn
+    {
+        get
+        {
+            try
+            {
+                if (KeepPath.Length == 0 || !File.Exists(KeepPath)) return false;
+                using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(KeepPath));
+                return doc.RootElement.TryGetProperty("vkeep", out var v) && v.ValueKind == System.Text.Json.JsonValueKind.True;
+            }
+            catch { return false; }
+        }
+    }
+
+    /// <summary>驱动开着（不管有没有接到桌面）</summary>
+    public static bool DriverOn => IsInstalled && FindAdapter(attachedOnly: false) != null;
+
+    /// <summary>常驻关了：驱动开着又没在用的话，按平常的规矩过一会儿关掉</summary>
+    public static void KeepOff(Action<string> log)
+    {
+        if (DriverOn && Find() == null) ScheduleDriverOff(log);
+    }
+
     /// <summary>确保虚拟屏幕开着，并且是 width×height。返回这块屏幕的位置和大小（物理像素）</summary>
     public static async Task<Screen> EnsureAsync(int width, int height, Action<string> log, Action<string>? progress = null)
     {
@@ -124,6 +151,7 @@ public static class VirtualDisplay
     /// <summary>从桌面拿掉之后，驱动过 Standby 再关（这期间又有人看就取消）</summary>
     static void ScheduleDriverOff(Action<string> log)
     {
+        if (KeepOn) { Interlocked.Exchange(ref driverOffTimer, null)?.Cancel(); return; } // 常驻：驱动不关
         var cts = new CancellationTokenSource();
         Interlocked.Exchange(ref driverOffTimer, cts)?.Cancel();
         _ = Task.Run(async () =>
@@ -133,7 +161,7 @@ public static class VirtualDisplay
             try
             {
                 // 又接回桌面在用了 / 驱动已经关了：不用管
-                if (cts.IsCancellationRequested || Find() != null || FindAdapter(attachedOnly: false) == null) return;
+                if (cts.IsCancellationRequested || KeepOn || Find() != null || FindAdapter(attachedOnly: false) == null) return;
                 log($"虚拟屏幕：{Standby.TotalMinutes:0} 分钟没人看，关掉驱动");
                 await RunHelperAsync("off");
             }

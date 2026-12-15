@@ -754,8 +754,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     return lines.join('\n');
   }
 
-  /// 工具栏收起后留一个"三个点"小按钮（没有底色，图标带阴影，亮的画面上也看得见）：
-  /// 点它把工具栏叫回来；按住拖动可以放到任意位置，松手后记住（和电脑上的界面编辑器共用）
+  /// 工具栏收起后留一个"三个点"小按钮：没有底色，三个灰点的颜色跟着下面的画面变（像 iOS：画面亮时偏黑、
+  /// 暗时偏白）。点它把工具栏叫回来；按住拖动可以放到任意位置，松手后记住（和电脑上的界面编辑器共用）
   Widget _barHandle() {
     const size = 48.0;
     return Positioned.fill(
@@ -783,11 +783,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                         message: '显示工具栏（按住可拖动）',
                         child: SizedBox.square(
                           dimension: size,
-                          child: Icon(
-                            Icons.more_horiz,
-                            color: Colors.white,
-                            shadows: [Shadow(color: Colors.black87, blurRadius: 6)],
-                          ),
+                          child: Center(child: _AdaptiveDots()),
                         ),
                       ),
                     ),
@@ -985,5 +981,27 @@ class _PreviewScreen extends StatelessWidget {
         ),
       ],
     );
+  }
+}
+
+/// 三个灰点：每个点只显示它正下方那一小块画面"去色 → 反色 → 往中灰拉"后的样子，
+/// 所以画面白的地方点是深灰、黑的地方是浅灰，本身没有底色
+class _AdaptiveDots extends StatelessWidget {
+  const _AdaptiveDots();
+
+  // 亮度 L（0–255）→ 204 − 0.6·L：白底约 51（深灰），黑底约 204（浅灰）
+  static const _filter = ColorFilter.matrix(<double>[
+    -0.1276, -0.4291, -0.0433, 0, 204, //
+    -0.1276, -0.4291, -0.0433, 0, 204, //
+    -0.1276, -0.4291, -0.0433, 0, 204, //
+    0, 0, 0, 1, 0,
+  ]);
+
+  @override
+  Widget build(BuildContext context) {
+    Widget dot() => ClipOval(
+      child: BackdropFilter(filter: _filter, child: const SizedBox.square(dimension: 7)),
+    );
+    return Row(mainAxisSize: MainAxisSize.min, spacing: 5, children: [dot(), dot(), dot()]);
   }
 }
