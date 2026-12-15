@@ -61,6 +61,16 @@ const presetResolutions = [
   Resolution(2560, 1600, label: '16:10'),
 ];
 
+/// 分辨率的简称（工具栏左上角用）：720p / 1080p / 2K / 4K，16:10 的按短边叫 1200p 这样；
+/// 不是预设里的大小就写 宽×高
+String resolutionShort(int w, int h) {
+  final r = Resolution(w, h);
+  for (final p in presetResolutions) {
+    if (p == r) return p.label == '16:10' ? '${r.short}p' : p.label!;
+  }
+  return '$w×$h';
+}
+
 /// 允许的分辨率范围（和电脑端一致）
 const minSide = 320, maxSide = 7680;
 
@@ -91,6 +101,7 @@ class LivePrefs {
     this.pcMute = false,
     List<String>? barOrder,
     Set<String>? barOff,
+    this.barRes = true,
     this.netWhenCollapsed = false,
     this.codec = 'h264',
     this.fastRecover = false,
@@ -103,6 +114,7 @@ class LivePrefs {
     this.handleX = 1.0,
     this.handleY = 0.0,
     this.handleSize = 1.0,
+    this.barSize = 1.0,
     this.handleAutoHide = false,
     this.handleHideSecs = 5,
     Set<String>? hiddenPresets,
@@ -168,25 +180,31 @@ class LivePrefs {
   /// 手机放电脑声音（喇叭开着）时，电脑自己静音；关掉喇叭或退出实时画面后恢复
   bool pcMute;
 
-  /// 顶部工具栏里按钮的顺序（全部按钮，藏起来的也在）；关闭、分辨率、收起总在两头
+  /// 顶部工具栏里按钮的顺序（全部按钮，藏起来的也在）；关闭、分辨率（可以关掉）、收起总在两头
   List<String> barOrder;
 
   /// 顶部工具栏里藏起来的按钮
   Set<String> barOff;
 
+  /// 顶部工具栏最左边（关闭按钮右边）显示现在的分辨率，点一下换方案。位置固定，不参与排序
+  bool barRes;
+
   /// 顶部工具栏能放的按钮和名字（这个顺序也是默认顺序）
   static const barItems = {
     'input': '触控 / 鼠标',
     'keyboard': '键盘',
+    'shortcuts': '快捷键',
     'speaker': '喇叭',
     'mic': '麦克风',
+    'pcvol': '电脑音量',
     'settings': '实时画面设置',
     'quality': '画质',
+    'fps': '帧率',
     'reconnect': '重新连接',
   };
 
-  /// 默认藏起来的
-  static const defaultBarOff = {'reconnect'};
+  /// 默认藏起来的（快捷键、电脑音量要自己在"顶部工具栏"里打开）
+  static const defaultBarOff = {'reconnect', 'shortcuts', 'pcvol'};
 
   /// 不能藏的（藏了就打不开设置、改不回来了）
   static const barFixed = {'settings'};
@@ -207,6 +225,7 @@ class LivePrefs {
   void resetBar() {
     barOrder = [...barItems.keys];
     barOff = {...defaultBarOff};
+    barRes = true;
   }
 
   /// 存的顺序里去掉不认识的、补上新加的按钮
@@ -221,10 +240,27 @@ class LivePrefs {
       for (final k in list)
         if (seen.add(k)) k,
     ];
-    for (final k in barItems.keys) {
-      if (!seen.contains(k)) out.add(k);
+    // 新加的按钮（以前存的顺序里没有）：插在默认顺序里它前一个按钮的后面，比如帧率跟在画质后面
+    final all = barItems.keys.toList();
+    for (final (i, k) in all.indexed) {
+      if (seen.contains(k)) continue;
+      final before = i == 0 ? -1 : out.indexOf(all[i - 1]);
+      out.insert(before + 1, k);
+      seen.add(k);
     }
     return out;
+  }
+
+  /// 存的"藏起来的按钮"；以前存设置时还没有的按钮按默认（默认藏的新按钮不会自己冒出来）
+  static Set<String>? _readBarOff(Object? off, Object? order) {
+    if (off is! List) return null;
+    final known = order is List ? order.toSet() : const <Object?>{};
+    return {
+      for (final k in off)
+        if (barItems.containsKey(k) && !barFixed.contains(k)) k as String,
+      for (final k in defaultBarOff)
+        if (!known.contains(k)) k,
+    };
   }
 
   /// 收起工具栏（三个点）后左上角也显示网络信息小标签
@@ -258,6 +294,9 @@ class LivePrefs {
   /// "三个点"的大小倍数
   double handleSize;
 
+  /// 顶部工具栏的大小倍数（图标、文字一起缩放，始终贴着屏幕顶部）
+  double barSize;
+
   /// 一段时间不操作（不点、不移动鼠标）"三个点"自动淡出，一碰屏幕又出来
   bool handleAutoHide;
 
@@ -274,11 +313,20 @@ class LivePrefs {
 
   bool get autoQuality => quality == '自动';
 
+  /// 画质自动时，电脑现在的码率算哪一档（工具栏上显示这个名字）
+  static String qualityTier(int kbps) {
+    for (final e in qualities.entries.where((e) => e.key != '自动').toList()..sort((a, b) => b.value - a.value)) {
+      if (kbps >= e.value * 1000) return e.key;
+    }
+    return '省流';
+  }
+
   /// 能选的帧率
   static const fpsChoices = [0, 15, 20, 30, 45, 60];
 
   static const handleHideChoices = [3, 5, 10, 30];
-  static const handleSizeMin = 0.6, handleSizeMax = 2.0;
+  static const handleSizeMin = 0.3, handleSizeMax = 2.0;
+  static const barSizeMin = 0.6, barSizeMax = 1.5;
 
   /// 不想看到的预设方案（"长×短"）
   Set<String> hiddenPresets;
@@ -311,6 +359,9 @@ class LivePrefs {
   bool get hasHiddenPresets => hiddenPresets.isNotEmpty;
 
   void restorePresets() => hiddenPresets = {};
+
+  /// 现在选的方案的简称：本机 / 1080p / 2K / 4K，别的写 宽×高（[w]、[h] 是现在实际的宽高，竖屏时宽小）
+  String resolutionName(Resolution phone, int w, int h) => resolution == phone ? '本机' : resolutionShort(w, h);
 
   /// 选一个方案：分辨率换过去；方案带缩放的话缩放也换
   void selectScheme(Resolution r) {
@@ -378,12 +429,8 @@ class LivePrefs {
         mic: m['mic'] as bool? ?? false,
         pcMute: m['pcmute'] as bool? ?? false,
         barOrder: _fixOrder(m['barOrder']),
-        barOff: m['barOff'] is List
-            ? {
-                for (final k in m['barOff'] as List)
-                  if (barItems.containsKey(k) && !barFixed.contains(k)) k as String,
-              }
-            : null,
+        barOff: _readBarOff(m['barOff'], m['barOrder']),
+        barRes: m['barRes'] as bool? ?? true,
         netWhenCollapsed: m['netf'] as bool? ?? false,
         codec: m['codec'] == 'h265' ? 'h265' : 'h264',
         fastRecover: m['kf'] as bool? ?? false,
@@ -396,6 +443,7 @@ class LivePrefs {
         handleX: range(m['hx'], 0, 1, 1.0),
         handleY: range(m['hy'], 0, 1, 0.0),
         handleSize: range(m['hsz'], handleSizeMin, handleSizeMax, 1.0),
+        barSize: range(m['bsz'], barSizeMin, barSizeMax, 1.0),
         handleAutoHide: m['hhide'] as bool? ?? false,
         handleHideSecs: handleHideChoices.contains(m['hsec']) ? m['hsec'] as int : 5,
         hiddenPresets: {
@@ -490,6 +538,7 @@ class LivePrefs {
     'pcmute': pcMute,
     'barOrder': barOrder,
     'barOff': [...barOff],
+    'barRes': barRes,
     'netf': netWhenCollapsed,
     'codec': codec,
     'kf': fastRecover,
@@ -502,6 +551,7 @@ class LivePrefs {
     'hx': handleX,
     'hy': handleY,
     'hsz': handleSize,
+    'bsz': barSize,
     'hhide': handleAutoHide,
     'hsec': handleHideSecs,
     'hide': hiddenPresets.toList(),

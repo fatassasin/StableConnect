@@ -175,6 +175,7 @@ class LayoutEditorScreenState extends State<LayoutEditorScreen> {
     final controller = TextEditingController(text: initial);
     final name = await showDialog<String>(
       context: context,
+      useRootNavigator: false, // 弹在 App 自己里面（模拟器里不跑到手机框外面）
       builder: (ctx) => AlertDialog(
         title: Text(title),
         content: TextField(
@@ -214,6 +215,7 @@ class LayoutEditorScreenState extends State<LayoutEditorScreen> {
     if (count > 0) {
       final ok = await showDialog<bool>(
         context: context,
+        useRootNavigator: false, // 弹在 App 自己里面（模拟器里不跑到手机框外面）
         builder: (ctx) => AlertDialog(
           title: Text('删除分组「${h.title}」？'),
           content: Text('里面的 $count 个按钮也会一起删掉。只想先不显示的话，可以点眼睛把按钮隐藏。'),
@@ -247,6 +249,7 @@ class LayoutEditorScreenState extends State<LayoutEditorScreen> {
   Future<void> _resetToDefault() async {
     final ok = await showDialog<bool>(
       context: context,
+      useRootNavigator: false, // 弹在 App 自己里面（模拟器里不跑到手机框外面）
       builder: (ctx) => AlertDialog(
         title: const Text('恢复默认布局？'),
         content: const Text('改过的顺序、名字、图标、分组都会还原成最开始的样子。'),
@@ -262,6 +265,7 @@ class LayoutEditorScreenState extends State<LayoutEditorScreen> {
   Future<bool> _confirmDiscard() async {
     final ok = await showDialog<bool>(
       context: context,
+      useRootNavigator: false, // 弹在 App 自己里面（模拟器里不跑到手机框外面）
       builder: (ctx) => AlertDialog(
         title: const Text('不保存就离开？'),
         content: const Text('刚才的修改会丢掉。'),

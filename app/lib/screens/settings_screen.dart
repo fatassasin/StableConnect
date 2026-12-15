@@ -384,7 +384,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _heading('外观'),
             NeuGroup(
               children: [
-                const NeuRow(title: '颜色', subtitle: '深色是碳黑雾面，浅色是白灰雾面；跟随系统 = 手机开深色模式时用深色'),
+                const NeuRow(title: '颜色'),
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: ValueListenableBuilder(
@@ -401,7 +401,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   valueListenable: Mascot.enabled,
                   builder: (context, on, _) => _toggle(
                     '吉祥物',
-                    '打开 App、提示、空白页和连不上时出现',
+                    null,
                     on,
                     (v) => _shared(() => Mascot.set(v)),
                     key: const ValueKey('mascot-toggle'),
@@ -411,13 +411,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 if (!AppMode.onServerPc)
                   ValueListenableBuilder(
                     valueListenable: MistBackground.glow,
-                    builder: (context, on, _) => _toggle(
-                      '背景光晕',
-                      '背景左上、右下两团淡淡的光；关掉就是纯色底（只在这台设备上）',
-                      on,
-                      MistBackground.set,
-                      key: const ValueKey('glow-toggle'),
-                    ),
+                    builder: (context, on, _) =>
+                        _toggle('背景光晕', null, on, MistBackground.set, key: const ValueKey('glow-toggle')),
                   ),
               ],
             ),
@@ -427,22 +422,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
               valueListenable: AppSettingsSync.revision,
               builder: (context, _, _) => NeuGroup(
                 children: [
-                  _toggle('按键声音', '按按钮时轻轻一声', Sfx.keys.value, (v) => _shared(() => Sfx.keys.set(v))),
-                  _toggle('滑条刻度声音', '拖动时一格一响', Sfx.ticks.value, (v) => _shared(() => Sfx.ticks.set(v))),
+                  _toggle('按键声音', null, Sfx.keys.value, (v) => _shared(() => Sfx.keys.set(v))),
+                  _toggle('滑条刻度声音', null, Sfx.ticks.value, (v) => _shared(() => Sfx.ticks.set(v))),
                   _toggle('震动', null, Sfx.haptics.value, (v) => _shared(() => Sfx.haptics.set(v))),
                 ],
               ),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(6, 8, 6, 0),
-              child: Text('外观、声音和震动在手机和电脑上的界面编辑器之间共用', style: TextStyle(color: Neu.faint, fontSize: 12)),
+              child: Text('手机和界面编辑器共用', style: TextStyle(color: Neu.faint, fontSize: 12)),
             ),
             _heading('打开 App 时'),
             NeuGroup(
               children: [
                 _toggle(
                   '记住实时画面',
-                  '上次关 App 时停在实时画面，下次打开就直接进去',
+                  '上次停在实时画面，下次直接进去',
                   _resumeLive ?? true,
                   _setResumeLive,
                   key: const ValueKey('resume-live-toggle'),
@@ -452,7 +447,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _heading('实时画面'),
             NeuGroup(
               children: [
-                const NeuRow(title: '视频格式', subtitle: 'H.265 同样清晰省 30–40% 流量，用流量或网不好时更稳；H.264 兼容最好。下次连接时生效'),
+                const NeuRow(title: '视频格式'),
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: NeuSegmented<String>(
@@ -463,36 +458,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
                 if (_autoQuality ?? true) // 只在画质"自动"时有用
-                  _toggle(
-                    '按线路记住画质',
-                    '电脑记下局域网、直连、中转各自上次稳定在哪一档，下次直接从那一档开始，差网络下开头不用先卡几秒'
-                        '（网络变好会自动往上加）。下次连接时生效',
-                    _rememberRate ?? true,
-                    (v) {
-                      setState(() => _rememberRate = v);
-                      _setLive((p) => p.rememberRate = v);
-                    },
-                    key: const ValueKey('remember-rate'),
-                  ),
-                _toggle(
-                  '丢包后恢复更快',
-                  '电脑每 1 秒发一个完整画面（平时 2 秒）：网不好把画面弄花后，最多 1 秒就恢复。'
-                      '不多用流量，但同样流量下画面会稍微糊一点。下次连接时生效',
-                  _fastRecover ?? false,
-                  (v) {
-                    setState(() => _fastRecover = v);
-                    _setLive((p) => p.fastRecover = v);
-                  },
-                  key: const ValueKey('fast-recover'),
-                ),
-                const NeuRow(
-                  title: '纠错包',
-                  subtitle:
-                      '电脑多发一些"备用零件"，路上丢了包手机自己拼回来，不用等电脑重发：画面等待短一半，'
-                      '连着丢几个包时也少丢很多帧。代价是多用选的那么多流量。'
-                      '"自动"：电脑每秒看路上丢了多少包、延迟和码率，在不发 / 15% / 30% / 50% 之间自己调，'
-                      '网好时不多用流量。下次连接时生效',
-                ),
+                  _toggle('按线路记住画质', '下次从上次稳定的那一档开始', _rememberRate ?? true, (v) {
+                    setState(() => _rememberRate = v);
+                    _setLive((p) => p.rememberRate = v);
+                  }, key: const ValueKey('remember-rate')),
+                _toggle('丢包后恢复更快', '画面花了最多 1 秒恢复，画面稍糊一点', _fastRecover ?? false, (v) {
+                  setState(() => _fastRecover = v);
+                  _setLive((p) => p.fastRecover = v);
+                }, key: const ValueKey('fast-recover')),
+                const NeuRow(title: '纠错包', subtitle: '多用一点流量，丢包时少卡'),
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: NeuSegmented<int>(
@@ -512,14 +486,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _heading('这台电脑'),
               NeuGroup(
                 children: [
-                  _toggle(
-                    '虚拟屏驱动常驻',
-                    '虚拟屏幕的驱动一直开着（不看时虚拟屏幕不在桌面上，电脑上看不出多一块屏）。'
-                        '第一次进实时画面不用再等 3–5 秒开驱动。关掉后，不看 15 分钟自动关驱动',
-                    _vkeep ?? false,
-                    _setKeep,
-                    key: const ValueKey('vkeep-toggle'),
-                  ),
+                  _toggle('虚拟屏驱动常驻', '进实时画面更快', _vkeep ?? false, _setKeep, key: const ValueKey('vkeep-toggle')),
                 ],
               ),
             ],
@@ -533,7 +500,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 if (widget.onEditLayout case final edit?)
                   NeuRow(
                     title: '编辑主页',
-                    subtitle: '按钮的顺序、名字、图标（也可以在主页长按任意按钮）',
+                    subtitle: '也可以在主页长按按钮',
                     trailing: ReachIcon('chev', size: 18, color: Neu.sub),
                     onTap: edit,
                   ),

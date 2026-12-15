@@ -81,6 +81,9 @@ class RemoteApi {
   /// name: up / down / mute / playpause / next / prev
   Future<String> key(String name, {int times = 1}) => _postAction(['key', name], {'times': '$times'});
 
+  /// 电脑上按一下一组键（比如 ['ctrl', 'shift', 'esc']）。实时画面没有画面连接时用（界面编辑器里）
+  Future<void> combo(List<String> keys) => _postAction(['combo'], {'k': keys.join(',')});
+
   /// 电脑主音量（0~100）和是否静音
   Future<({int level, bool muted})> volume() async {
     final res = await _send(

@@ -340,6 +340,7 @@ class _ShortcutEditorState extends State<_ShortcutEditor> {
   Future<void> _edit([int? index]) async {
     final r = await showDialog<Shortcut>(
       context: context,
+      useRootNavigator: false, // 弹在 App 自己里面（模拟器里不跑到手机框外面）
       builder: (_) => ShortcutRecorder(initial: index == null ? null : _list[index]),
     );
     if (r == null || !mounted) return;
@@ -417,7 +418,7 @@ class _ShortcutEditorState extends State<_ShortcutEditor> {
           children: [
             SheetHeader(
               title: '键盘栏',
-              hint: '按住右边的 ≡ 上下拖排顺序，点一行修改。手机、iPad 和界面编辑器共用',
+              hint: '按住 ≡ 拖动排序，点一行修改',
               doneKey: const ValueKey('shortcut-done'),
               onDone: () => Navigator.pop(context, _changed ? _list : null),
             ),
@@ -705,7 +706,7 @@ class _ShortcutRecorderState extends State<ShortcutRecorder> {
               ),
               const SizedBox(height: 8),
               Text(
-                '先点修饰键，再在键盘上按一个键；接了实体键盘可以直接按组合键',
+                '先点修饰键，再按一个键',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: Neu.faint, fontSize: 12, height: 1.4),
               ),

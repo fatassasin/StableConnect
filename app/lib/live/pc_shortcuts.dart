@@ -1,0 +1,841 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../api.dart';
+import '../ui/line_icons.dart';
+import '../ui/adaptive.dart';
+import '../ui/neu.dart';
+import '../ui/sfx.dart';
+import '../ui/sheet_parts.dart';
+import 'shortcuts.dart' show keyLabel, modifierKeys, hardwareKeyName;
+
+// 顶部工具栏"快捷键"（四个方块）：点开是一列常用组合键（显示桌面、切换窗口……），点一个电脑上就按一下。
+// 编辑页：开关、按住 ≡ 拖动排序、点一行修改、自己添加（名字 + 按住的键 + 再按的键 + 图标）。
+// 列表存在电脑上（data\prefs-pckeys.json），手机、iPad、界面编辑器共用
+
+/// 一个快捷键：名字、按键（比如 ['ctrl', 'shift', 'esc']）、图标、在不在菜单里显示。
+/// 自带的也能删（"恢复默认"能找回来）
+class PcShortcut {
+  PcShortcut(this.name, this.keys, this.icon, {this.on = true});
+
+  String name;
+  List<String> keys;
+  String icon;
+  bool on;
+
+  IconData get iconData => pcShortcutIcon(icon);
+
+  /// 菜单右边的灰字：Ctrl+Shift+Esc
+  String get combo => keys.map(keyLabel).join('+');
+
+  Map<String, dynamic> toJson() => {'n': name, 'k': keys, 'i': icon, 'on': on};
+
+  static PcShortcut? fromJson(Object? v) {
+    if (v is! Map) return null;
+    final keys = [for (final k in (v['k'] as List? ?? [])) '$k'];
+    if (keys.isEmpty) return null;
+    final n = (v['n'] as String? ?? '').trim();
+    return PcShortcut(
+      n.isEmpty ? keys.map(keyLabel).join(' + ') : n,
+      keys,
+      pcShortcutIconIds.contains(v['i']) ? v['i'] as String : 'star',
+      on: v['on'] as bool? ?? true,
+    );
+  }
+
+  PcShortcut copy() => PcShortcut(name, [...keys], icon, on: on);
+}
+
+/// 选图标页上的分组：组名 → [图标名, 图标]
+const pcShortcutIconGroups = <(String, List<(String, IconData)>)>[
+  (
+    '窗口',
+    [
+      ('desktop', Icons.desktop_windows_outlined),
+      ('windows', Icons.filter_none),
+      ('maximize', Icons.open_in_full),
+      ('minimize', Icons.minimize),
+      ('close', Icons.cancel_presentation_outlined),
+      ('split', Icons.vertical_split_outlined),
+      ('newwindow', Icons.open_in_new),
+      ('vdesktop', Icons.view_carousel_outlined),
+    ],
+  ),
+  (
+    '编辑',
+    [
+      ('copy', Icons.content_copy),
+      ('paste', Icons.content_paste),
+      ('cut', Icons.content_cut),
+      ('undo', Icons.undo),
+      ('redo', Icons.redo),
+      ('selectall', Icons.select_all),
+      ('save', Icons.save_outlined),
+      ('search', Icons.search),
+    ],
+  ),
+  (
+    '系统',
+    [
+      ('taskmgr', Icons.monitor_heart_outlined),
+      ('settings', Icons.settings_outlined),
+      ('folder', Icons.folder_outlined),
+      ('language', Icons.language),
+      ('screenshot', Icons.crop),
+      ('notice', Icons.notifications_none),
+      ('emoji', Icons.emoji_emotions_outlined),
+      ('terminal', Icons.terminal),
+    ],
+  ),
+  (
+    '网页',
+    [
+      ('refresh', Icons.refresh),
+      ('newtab', Icons.tab),
+      ('back', Icons.arrow_back),
+      ('forward', Icons.arrow_forward),
+      ('home', Icons.home_outlined),
+      ('zoomin', Icons.zoom_in),
+      ('zoomout', Icons.zoom_out),
+      ('fullscreen', Icons.fullscreen),
+    ],
+  ),
+  (
+    '媒体',
+    [
+      ('play', Icons.play_arrow_outlined),
+      ('pause', Icons.pause),
+      ('next', Icons.skip_next_outlined),
+      ('prev', Icons.skip_previous_outlined),
+      ('mic', Icons.mic_none),
+      ('camera', Icons.videocam_outlined),
+      ('music', Icons.music_note_outlined),
+      ('volume', Icons.volume_up_outlined),
+    ],
+  ),
+  (
+    '其他',
+    [
+      ('star', Icons.star_border),
+      ('heart', Icons.favorite_border),
+      ('flag', Icons.outlined_flag),
+      ('code', Icons.code),
+      ('game', Icons.sports_esports_outlined),
+      ('chat', Icons.chat_bubble_outline),
+      ('pin', Icons.place_outlined),
+      ('grid', Icons.grid_view),
+    ],
+  ),
+];
+
+final Map<String, IconData> _iconById = {
+  for (final (_, icons) in pcShortcutIconGroups)
+    for (final (id, icon) in icons) id: icon,
+};
+
+Set<String> get pcShortcutIconIds => _iconById.keys.toSet();
+
+IconData pcShortcutIcon(String id) => _iconById[id] ?? Icons.star_border;
+
+/// 存取：电脑上一份（各设备共用），手机上一份（连不上电脑时用）
+class PcShortcutStore {
+  PcShortcutStore._();
+
+  static const _name = 'pckeys';
+  static const _storage = FlutterSecureStorage();
+
+  /// 自带的：前 4 个默认显示，后 3 个默认关着
+  static List<PcShortcut> defaults() => [
+    PcShortcut('显示桌面', ['win', 'd'], 'desktop'),
+    PcShortcut('切换窗口', ['alt', 'tab'], 'windows'),
+    PcShortcut('任务管理器', ['ctrl', 'shift', 'esc'], 'taskmgr'),
+    PcShortcut('截图', ['win', 'shift', 's'], 'screenshot'),
+    PcShortcut('打开文件夹', ['win', 'e'], 'folder', on: false),
+    PcShortcut('关闭窗口', ['alt', 'f4'], 'close', on: false),
+    PcShortcut('切换输入法', ['win', 'space'], 'language', on: false),
+  ];
+
+  static List<PcShortcut> _parse(Object? m) {
+    final list = m is Map ? m['list'] : null;
+    if (list is! List) return defaults();
+    return [for (final v in list) ?PcShortcut.fromJson(v)];
+  }
+
+  static Future<List<PcShortcut>> load(RemoteApi? api) async {
+    if (api != null) {
+      try {
+        final m = await api.prefs(_name);
+        if (m != null) {
+          await _storage.write(key: _name, value: jsonEncode(m));
+          return _parse(m);
+        }
+      } catch (_) {
+        // 连不上电脑：用手机上存的
+      }
+    }
+    try {
+      final raw = await _storage.read(key: _name);
+      if (raw != null) return _parse(jsonDecode(raw));
+    } catch (_) {}
+    return defaults();
+  }
+
+  static Future<void> save(RemoteApi? api, List<PcShortcut> list) async {
+    final m = {
+      'v': 1,
+      'list': [for (final s in list) s.toJson()],
+    };
+    try {
+      await _storage.write(key: _name, value: jsonEncode(m));
+    } catch (_) {}
+    try {
+      await api?.savePrefs(_name, m);
+    } catch (_) {}
+  }
+}
+
+/// 一组按键用平的小标签显示（只是看，不能按，所以不做成凸起的键帽）：Ctrl + Shift + Esc
+class KeyLabels extends StatelessWidget {
+  const KeyLabels(this.keys, {super.key, this.dim = false, this.large = false});
+
+  final List<String> keys;
+  final bool dim;
+  final bool large;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = dim ? Neu.faint : Neu.sub;
+    // 一行排开；地方不够时整体缩小一点（不折成两行，列表每行一样高）
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 4,
+        children: [
+          for (var i = 0; i < keys.length; i++) ...[
+            if (i > 0)
+              Text(
+                '+',
+                style: TextStyle(color: Neu.faint, fontSize: large ? 14 : 11),
+              ),
+            Container(
+              padding: EdgeInsets.symmetric(horizontal: large ? 9 : 6, vertical: large ? 4 : 2),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(large ? 8 : 6),
+                border: Border.all(color: Neu.faint.withValues(alpha: 0.45)),
+              ),
+              child: Text(
+                keyLabel(keys[i]),
+                style: TextStyle(color: large ? Neu.text : color, fontSize: large ? 15 : 12, height: 1.2),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+// ── 编辑快捷键 ───────────────────────────────────────────────────────────────
+
+/// 打开编辑页。返回改好的列表（没改 = null）
+Future<List<PcShortcut>?> showPcShortcutEditor(BuildContext context, RemoteApi? api, List<PcShortcut> list) {
+  return showModalBottomSheet<List<PcShortcut>>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Neu.p.sheet,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+    builder: (_) => _PcShortcutEditor(api: api, initial: list),
+  );
+}
+
+class _PcShortcutEditor extends StatefulWidget {
+  const _PcShortcutEditor({required this.api, required this.initial});
+
+  final RemoteApi? api;
+  final List<PcShortcut> initial;
+
+  @override
+  State<_PcShortcutEditor> createState() => _PcShortcutEditorState();
+}
+
+class _PcShortcutEditorState extends State<_PcShortcutEditor> {
+  late final _list = [for (final s in widget.initial) s.copy()];
+  bool _changed = false;
+
+  void _change(VoidCallback edit) {
+    setState(edit);
+    _changed = true;
+    PcShortcutStore.save(widget.api, _list);
+  }
+
+  Future<void> _edit([int? index]) async {
+    final r = await showDialog<_EditResult>(
+      context: context,
+      useRootNavigator: false, // 弹在 App 自己里面（模拟器里不跑到手机框外面）
+      builder: (_) => PcShortcutDialog(initial: index == null ? null : _list[index]),
+    );
+    if (r == null || !mounted) return;
+    _change(() {
+      if (r.delete) {
+        if (index != null) _list.removeAt(index);
+      } else if (index == null) {
+        _list.add(r.shortcut!);
+      } else {
+        _list[index] = r.shortcut!;
+      }
+    });
+  }
+
+  Widget _row(int i, Widget grip) {
+    final s = _list[i];
+    final row = Row(
+      children: [
+        grip, // 按住 ≡ 上下拖（放左边，右边一列全是开关，上下对齐）
+        Expanded(
+          child: GestureDetector(
+            key: ValueKey('pcs-row-$i'),
+            behavior: HitTestBehavior.opaque,
+            onTap: () => _edit(i),
+            child: Row(
+              children: [
+                Icon(s.iconData, size: 22, color: s.on ? Neu.text : Neu.faint),
+                const SizedBox(width: 12),
+                // 上面名字、下面按键；名字太长才截掉，按键一整行，看得全
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 5,
+                    children: [
+                      Text(
+                        s.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: s.on ? Neu.text : Neu.sub, fontSize: 15, fontWeight: FontWeight.w500),
+                      ),
+                      KeyLabels(s.keys, dim: !s.on),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+              ],
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(right: 14),
+          child: NeuToggle(key: ValueKey('pcs-toggle-$i'), value: s.on, onChanged: (v) => _change(() => s.on = v)),
+        ),
+      ],
+    );
+    // 往左滑删除
+    return Dismissible(
+      key: ObjectKey(s),
+      direction: DismissDirection.endToStart,
+      background: Container(
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.only(right: 20),
+        color: Neu.red,
+        child: const Text(
+          '删除',
+          style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600),
+        ),
+      ),
+      onDismissed: (_) {
+        Sfx.press();
+        _change(() => _list.remove(s));
+      },
+      child: row,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: media.size.height * 0.88),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SheetHeader(
+              title: '快捷键',
+              hint: '按住 ≡ 拖动排序，点一行修改，左滑删除',
+              doneKey: const ValueKey('pcs-done'),
+              onDone: () => Navigator.pop(context, _changed ? _list : null),
+            ),
+            Flexible(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: DragReorderList(
+                  count: _list.length,
+                  rowHeight: 68,
+                  itemKey: (i) => _list[i],
+                  itemBuilder: (_, i, grip) => _row(i, grip),
+                  onReorder: (from, to) => _change(() => _list.insert(to, _list.removeAt(from))),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+              child: Row(
+                spacing: 10,
+                children: [
+                  Expanded(
+                    child: FlatButton(
+                      key: const ValueKey('pcs-add'),
+                      primary: true,
+                      onTap: () => _edit(),
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        spacing: 6,
+                        children: [LIcon(LineIcon.plus, size: 18, weight: 2.2), Text('添加快捷键')],
+                      ),
+                    ),
+                  ),
+                  FlatButton(
+                    key: const ValueKey('pcs-reset'),
+                    onTap: () => _change(() {
+                      _list
+                        ..clear()
+                        ..addAll(PcShortcutStore.defaults());
+                    }),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 6,
+                      children: [LIcon(LineIcon.reset, size: 18), Text('恢复默认')],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ── 添加 / 修改一个快捷键 ─────────────────────────────────────────────────────
+
+class _EditResult {
+  const _EditResult(this.shortcut) : delete = false;
+  const _EditResult.delete() : shortcut = null, delete = true;
+
+  final PcShortcut? shortcut;
+  final bool delete;
+}
+
+/// 再按的键：分组
+final _keyGroups = <(String, List<String>)>[
+  ('字母', 'abcdefghijklmnopqrstuvwxyz'.split('')),
+  ('数字', ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0']),
+  ('F1–F12', ['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8', 'f9', 'f10', 'f11', 'f12']),
+  ('方向', ['up', 'down', 'left', 'right']),
+  (
+    '其他',
+    ['esc', 'tab', 'enter', 'space', 'delete', 'backspace', 'home', 'end', 'pageup', 'pagedown', 'prtsc', 'insert'],
+  ),
+];
+
+/// 添加 / 修改：名字、按住的键（可多选）、再按的键（分组点选）、图标（点进去整页选）。
+/// 接了实体键盘也可以直接按组合键
+class PcShortcutDialog extends StatefulWidget {
+  const PcShortcutDialog({super.key, this.initial});
+
+  final PcShortcut? initial;
+
+  @override
+  State<PcShortcutDialog> createState() => _PcShortcutDialogState();
+}
+
+class _PcShortcutDialogState extends State<PcShortcutDialog> {
+  late final Set<String> _mods = {...?widget.initial?.keys.where(modifierKeys.contains)};
+  late String? _main = widget.initial?.keys.where((k) => !modifierKeys.contains(k)).firstOrNull;
+  late String _icon = widget.initial?.icon ?? 'star';
+  late final _name = TextEditingController(text: widget.initial?.name ?? '');
+  late int _group = _groupOf(_main);
+  bool _tried = false; // 没选"再按的键"就点了保存：提示变红
+
+  List<String> get _keys => [...modifierKeys.where(_mods.contains), ?_main];
+
+  static int _groupOf(String? k) {
+    if (k == null) return 0;
+    final i = _keyGroups.indexWhere((g) => g.$2.contains(k));
+    return i < 0 ? 0 : i;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_onHardware);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_onHardware);
+    _name.dispose();
+    super.dispose();
+  }
+
+  /// 实体键盘：按住修饰键再按一个键 = 直接录进来（不按修饰键打字是在填名字，不抢）
+  bool _onHardware(KeyEvent e) {
+    if (e is! KeyDownEvent) return false;
+    final k = hardwareKeyName(e.logicalKey);
+    if (k == null) return false;
+    final hw = HardwareKeyboard.instance;
+    final mods = {
+      if (hw.isControlPressed) 'ctrl',
+      if (hw.isAltPressed) 'alt',
+      if (hw.isShiftPressed) 'shift',
+      if (hw.isMetaPressed) 'win',
+    };
+    if (mods.isEmpty) return false;
+    setState(() {
+      _mods
+        ..clear()
+        ..addAll(mods);
+      _main = k;
+      _group = _groupOf(k);
+    });
+    return true;
+  }
+
+  Future<void> _pickIcon() async {
+    final r = await Navigator.of(context)
+        .push<String>(MaterialPageRoute(fullscreenDialog: false, builder: (_) => PcIconPickerPage(selected: _icon)));
+    if (r != null && mounted) setState(() => _icon = r);
+  }
+
+  void _save() {
+    final keys = _keys;
+    final name = _name.text.trim();
+    if (_main == null) {
+      setState(() => _tried = true);
+      return;
+    }
+    Navigator.pop(
+      context,
+      _EditResult(
+        PcShortcut(name.isEmpty ? keys.map(keyLabel).join(' + ') : name, keys, _icon, on: widget.initial?.on ?? true),
+      ),
+    );
+  }
+
+  Widget _section(String text) => Padding(
+    padding: const EdgeInsets.fromLTRB(2, 16, 0, 8),
+    child: Text(
+      text,
+      style: TextStyle(color: Neu.sub, fontSize: 12.5, fontWeight: FontWeight.w600, letterSpacing: 0.6),
+    ),
+  );
+
+  Widget _grid(List<Widget> children, {int cols = 6, double gap = 6}) => LayoutBuilder(
+    builder: (context, box) {
+      final w = (box.maxWidth - gap * (cols - 1)) / cols;
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [for (final c in children) SizedBox(width: w, child: c)],
+      );
+    },
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final keys = _keys;
+    final (_, groupKeys) = _keyGroups[_group];
+    return Dialog(
+      backgroundColor: Neu.p.dialog,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                widget.initial == null ? '添加快捷键' : '修改快捷键',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Neu.text, letterSpacing: 0.5),
+              ),
+              _section('名字'),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                decoration: BoxDecoration(
+                  color: Neu.p.inset,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: sheetCardBorder),
+                ),
+                child: TextField(
+                  key: const ValueKey('pcs-name'),
+                  controller: _name,
+                  style: TextStyle(color: Neu.text, fontSize: 15),
+                  decoration: InputDecoration(
+                    border: InputBorder.none,
+                    hintText: '不填就用按键当名字',
+                    hintStyle: TextStyle(color: Neu.faint),
+                  ),
+                ),
+              ),
+              _section('按住的键（可以多选）'),
+              Row(
+                spacing: 8,
+                children: [
+                  for (final k in modifierKeys)
+                    Expanded(
+                      child: _Pick(
+                        key: ValueKey('pcs-mod-$k'),
+                        label: keyLabel(k),
+                        selected: _mods.contains(k),
+                        height: 42,
+                        onTap: () => setState(() => _mods.contains(k) ? _mods.remove(k) : _mods.add(k)),
+                      ),
+                    ),
+                ],
+              ),
+              _section('再按的键'),
+              Row(
+                spacing: 6,
+                children: [
+                  for (final (i, (title, _)) in _keyGroups.indexed)
+                    Expanded(
+                      child: _Pick(
+                        key: ValueKey('pcs-group-$i'),
+                        label: title,
+                        selected: i == _group,
+                        height: 34,
+                        onTap: () => setState(() => _group = i),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              _grid([
+                for (final k in groupKeys)
+                  _Pick(
+                    key: ValueKey('pcs-key-$k'),
+                    label: keyLabel(k),
+                    selected: _main == k,
+                    onTap: () => setState(() => _main = _main == k ? null : k),
+                  ),
+              ]),
+              const SizedBox(height: 14),
+              // 会发送：Alt + F4
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Text('会发送：', style: TextStyle(color: Neu.sub, fontSize: 13.5)),
+                  Expanded(
+                    child: _main == null
+                        ? Text('还没选"再按的键"', style: TextStyle(color: _tried ? Neu.red : Neu.faint, fontSize: 13.5))
+                        : KeyLabels(keys, key: const ValueKey('pcs-preview'), large: true),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              // 图标：只占一行，点进去整页选
+              GestureDetector(
+                key: const ValueKey('pcs-icon-row'),
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  Sfx.press();
+                  _pickIcon();
+                },
+                child: Container(
+                  height: 52,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  decoration: BoxDecoration(
+                    color: sheetCardFill,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: sheetCardBorder),
+                  ),
+                  child: Row(
+                    children: [
+                      Text('图标', style: TextStyle(color: Neu.text, fontSize: 15)),
+                      const Spacer(),
+                      Icon(pcShortcutIcon(_icon), size: 22, color: Neu.text),
+                      const SizedBox(width: 8),
+                      Icon(Icons.chevron_right, size: 20, color: Neu.faint),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 22),
+              Row(
+                spacing: 10,
+                children: [
+                  if (widget.initial != null)
+                    FlatButton(
+                      key: const ValueKey('pcs-delete'),
+                      onTap: () => Navigator.pop(context, const _EditResult.delete()),
+                      child: Text('删除', style: TextStyle(color: Neu.red)),
+                    ),
+                  Expanded(
+                    child: FlatButton(onTap: () => Navigator.pop(context), child: const Text('取消')),
+                  ),
+                  Expanded(
+                    child: FlatButton(
+                      key: const ValueKey('pcs-save'),
+                      primary: true,
+                      onTap: _save,
+                      child: const Text('保存'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 选择键：扁平小方块，选中 = 实心反色（和键盘栏的录入窗口一样）
+class _Pick extends StatelessWidget {
+  const _Pick({super.key, required this.label, required this.selected, required this.onTap, this.height = 38});
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = selected ? Neu.bg : Neu.text;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        Sfx.press();
+        onTap();
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        height: height,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected ? Neu.text : sheetCardFill,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: selected ? Neu.text : sheetCardBorder),
+        ),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              label,
+              style: TextStyle(
+                color: fg,
+                fontSize: 13.5,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                letterSpacing: 0.2,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ── 选图标（整页，从右边滑进来） ───────────────────────────────────────────────
+
+class PcIconPickerPage extends StatelessWidget {
+  const PcIconPickerPage({super.key, required this.selected});
+
+  final String selected;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Neu.p.sheet,
+      // 按手机的宽度排：电脑窗口、iPad 上也是中间一列，一行 4 个
+      body: SafeArea(
+        child: MaxWidth(
+          width: 460,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(6, 6, 16, 6),
+                child: Row(
+                  children: [
+                    IconButton(
+                      key: const ValueKey('pcs-icon-back'),
+                      icon: Icon(Icons.arrow_back_ios_new, size: 20, color: Neu.text),
+                      tooltip: '返回',
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                    Text(
+                      '选择图标',
+                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: Neu.text, letterSpacing: 0.5),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
+                  children: [
+                    for (final (group, icons) in pcShortcutIconGroups) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(2, 14, 0, 10),
+                        child: Text(
+                          group,
+                          style: TextStyle(color: Neu.sub, fontSize: 12.5, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      LayoutBuilder(
+                        builder: (context, box) {
+                          // 每组 8 个：一行 4 个，两行排满
+                          const cols = 4, gap = 10.0;
+                          final w = (box.maxWidth - gap * (cols - 1)) / cols;
+                          return Wrap(
+                            spacing: gap,
+                            runSpacing: gap,
+                            children: [
+                              for (final (id, icon) in icons)
+                                GestureDetector(
+                                  key: ValueKey('pcs-icon-$id'),
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () {
+                                    Sfx.press();
+                                    Navigator.pop(context, id);
+                                  },
+                                  child: Container(
+                                    width: w,
+                                    height: 52,
+                                    decoration: BoxDecoration(
+                                      color: id == selected ? Neu.text : sheetCardFill,
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(color: id == selected ? Neu.text : sheetCardBorder),
+                                    ),
+                                    child: Icon(icon, size: 24, color: id == selected ? Neu.bg : Neu.text),
+                                  ),
+                                ),
+                            ],
+                          );
+                        },
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

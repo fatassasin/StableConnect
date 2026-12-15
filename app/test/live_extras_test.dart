@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:stableconnect/live/input_layers.dart';
 import 'package:stableconnect/live/live_prefs.dart';
 import 'package:stableconnect/live/live_settings_sheet.dart';
+import 'package:stableconnect/live/toolbar_items.dart';
 
 void main() {
   const rect = Rect.fromLTWH(0, 100, 400, 225);
@@ -230,12 +231,40 @@ void main() {
     expect(back.pointerSize, LivePrefs.pointerSizeMin);
   });
 
+  test('顶部工具栏有帧率按钮：以前存的顺序里没有时，插在画质后面', () {
+    expect(LivePrefs().bar, contains('fps'));
+    final old = LivePrefs.fromJson({
+      'barOrder': ['speaker', 'quality', 'input', 'keyboard', 'mic', 'settings', 'reconnect'],
+    });
+    expect(old.barOrder.indexOf('fps'), old.barOrder.indexOf('quality') + 1);
+    expect(old.bar, contains('fps'));
+  });
+
   test('画质默认"自动"；以前开着"网差时自动降低清晰度"的换成"自动"，关着的保留原来的画质', () {
     expect(LivePrefs().quality, '自动');
     expect(LivePrefs.fromJson({'quality': '标准', 'aq': true}).quality, '自动');
     expect(LivePrefs.fromJson({'quality': '标准'}).quality, '标准');
     expect(LivePrefs.fromJson({'quality': '清晰', 'aq': false}).quality, '清晰');
     expect(LivePrefs.fromJson(LivePrefs(quality: '流畅').toJson()).quality, '流畅');
+  });
+
+  test('分辨率简称：本机 / 1080p / 2K / 4K / 宽×高；画质自动时显示哪一档', () {
+    expect(resolutionShort(1920, 1080), '1080p');
+    expect(resolutionShort(1440, 2560), '2K');
+    expect(resolutionShort(3840, 2160), '4K');
+    expect(resolutionShort(1920, 1200), '1200p');
+    expect(resolutionShort(1000, 800), '1000×800');
+    final p = LivePrefs.fromJson({});
+    const phone = Resolution(2556, 1179);
+    expect(p.resolutionName(phone, 1080, 1920), '1080p');
+    p.selectScheme(phone);
+    expect(p.resolutionName(phone, 1179, 2556), '本机');
+    p.selectScheme(const Resolution(1000, 800, label: '我的'));
+    expect(p.resolutionName(phone, 800, 1000), '800×1000');
+    expect(LivePrefs.qualityTier(20000), '清晰');
+    expect(LivePrefs.qualityTier(15000), '标准');
+    expect(LivePrefs.qualityTier(6000), '流畅');
+    expect(LivePrefs.qualityTier(1500), '省流');
   });
 
   test('按线路记住画质默认开；视频格式默认 H.264，只认 h264/h265', () {
@@ -266,5 +295,87 @@ void main() {
     expect(find.byKey(const ValueKey('remember-rate')), findsNothing);
     expect(find.byKey(const ValueKey('fast-recover')), findsNothing);
     expect(find.text('网络'), findsNothing);
+  });
+
+  testWidgets('模拟器里（外面还套着一个 App）："保存新方案"窗口在手机屏幕里面弹，不跑到外面', (t) async {
+    t.view.physicalSize = const Size(1500, 1300);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final prefs = LivePrefs.fromJson({});
+    final phoneKey = GlobalKey();
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              key: phoneKey,
+              width: 393,
+              height: 852,
+              child: MaterialApp(
+                home: Builder(
+                  builder: (c) => Scaffold(
+                    body: Center(
+                      child: TextButton(
+                        onPressed: () => showLiveSettings(
+                          c,
+                          prefs: prefs,
+                          phone: const Resolution(2556, 1179),
+                          phoneIsPortrait: true,
+                          virtualAvailable: true,
+                          onChanged: ({bool reconnect = false}) {},
+                        ),
+                        child: const Text('go'),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.tap(find.text('go'));
+    await t.pumpAndSettle();
+    final add = find.text('保存新方案…');
+    await t.scrollUntilVisible(add, 200, scrollable: find.byType(Scrollable).last);
+    await t.tap(add);
+    await t.pumpAndSettle();
+    final phone = t.getRect(find.byKey(phoneKey));
+    final dialog = t.getRect(find.descendant(of: find.byType(Dialog), matching: find.byType(Material)).first);
+    expect(phone.expandToInclude(dialog), phone, reason: '$dialog 不在 $phone 里');
+  });
+
+  testWidgets('顶部工具栏编辑页：分辨率可以关掉（固定在最左边，开关和下面对齐），恢复默认又打开', (t) async {
+    t.view.physicalSize = const Size(1179, 2556);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    final prefs = LivePrefs.fromJson({});
+    expect(prefs.barRes, isTrue);
+    var changed = 0;
+    await t.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (c) => Scaffold(
+            body: TextButton(
+              onPressed: () => showToolbarEditor(c, prefs: prefs, onChanged: () => changed++),
+              child: const Text('go'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.tap(find.text('go'));
+    await t.pumpAndSettle();
+    final res = find.byKey(const ValueKey('bar-res-toggle'));
+    expect(t.getRect(res).right, closeTo(t.getRect(find.byKey(const ValueKey('bar-input-toggle'))).right, 0.5));
+    await t.tap(res);
+    await t.pump();
+    expect(prefs.barRes, isFalse);
+    expect(changed, 1);
+    expect(LivePrefs.fromJson(prefs.toJson()).barRes, isFalse);
+    await t.tap(find.byKey(const ValueKey('toolbar-reset')));
+    await t.pump();
+    expect(prefs.barRes, isTrue);
   });
 }

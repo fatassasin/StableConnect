@@ -14,6 +14,10 @@ import '../live/input_layers.dart';
 import '../live/live_prefs.dart';
 import '../live/live_settings_sheet.dart';
 import '../live/net_status.dart';
+import '../live/pc_shortcuts.dart';
+import '../live/pc_volume.dart';
+import '../live/toolbar_items.dart';
+import '../ui/reach_menu.dart';
 import '../ui/sfx.dart';
 import '../platform/device_shell.dart';
 
@@ -72,6 +76,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   Completer<void>? _aliveAbort; // 断开"在线"连接（/api/stream/alive）用
 
   LivePrefs _prefs = LivePrefs();
+  final _barKey = GlobalKey(); // 顶部工具栏那一排按钮：电脑音量的小卡片贴着它的下边弹出（不管下面有没有网络信息）
+  List<PcShortcut> _pcKeys = []; // 顶部工具栏"快捷键"菜单里的（电脑上存的那份）
   bool _prefsReady = false; // 设置读到之前工具栏不放按钮（不然先闪一下默认的按钮和顺序）
   StreamInfo? _info;
   bool _ready = false;
@@ -126,8 +132,11 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     // 读电脑上的设置和屏幕信息：两件事同时问
     final prefs = LivePrefs.load(api: widget.api);
     final info = widget.api.streamInfo().then<StreamInfo?>((i) => i).catchError((_) => null); // 老版本电脑端没有这个接口
+    final pcKeys = PcShortcutStore.load(widget.api);
     _prefs = await prefs;
     if (mounted) setState(() => _prefsReady = true);
+    _pcKeys = await pcKeys;
+    if (mounted) setState(() {});
     _info = await info;
     await rendererReady;
     if (!widget.preview) unawaited(LivePrefs.markLive(true)); // 下次打开 App 可以直接回到这里
@@ -699,6 +708,35 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
 
   // ── 设置 ───────────────────────────────────────────────────────────────
 
+  void _changeFps(int f) {
+    if (f == _prefs.fps) return;
+    setState(() => _prefs.fps = f);
+    _prefs.save(api: widget.api);
+    _connect();
+  }
+
+  /// 快捷键菜单：点一个 = 电脑上按一下这组键；-1 = 打开编辑页
+  Future<void> _runShortcut(int i) async {
+    if (i < 0) {
+      final r = await showPcShortcutEditor(context, widget.api, _pcKeys);
+      if (r != null && mounted) setState(() => _pcKeys = r);
+      return;
+    }
+    if (i >= _pcKeys.length) return;
+    final keys = _pcKeys[i].keys;
+    final c = _channel;
+    if (c != null && c.state == RTCDataChannelState.RTCDataChannelOpen) {
+      _send({'t': 'key', 'k': keys});
+      return;
+    }
+    // 没有画面连接（界面编辑器里只是预览、或者正在重连）：直接让电脑按
+    try {
+      await widget.api.combo(keys);
+    } catch (e) {
+      unawaited(_showMessage('快捷键没按出去：$e'));
+    }
+  }
+
   void _changeQuality(String q) {
     if (q == _prefs.quality) return;
     setState(() => _prefs.quality = q);
@@ -1012,8 +1050,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
 
   Widget _barHandle() {
     final scale = _prefs.handleSize;
-    // 点得到的范围：至少 40，点越大范围越大
-    final size = max(40.0, 48.0 * scale);
+    // 点得到的范围：至少 32，点越大范围越大
+    final size = max(32.0, 48.0 * scale);
     final hidden = _handleHidden && _prefs.handleAutoHide && _notice == null; // 有提示没看时不淡出
     return Positioned.fill(
       child: SafeArea(
@@ -1109,9 +1147,15 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   /// 工具栏左上角：现在的分辨率（点一下直接换方案）
   Widget _resolutionMenu() {
     final main = _info?.main;
-    if (!_ready || (!_useVirtual && main == null)) return const SizedBox.shrink();
+    // 顶部工具栏里关掉了"分辨率"：不显示（还能在实时画面设置里换）
+    if (!_prefs.barRes || !_ready || (!_useVirtual && main == null)) return const SizedBox.shrink();
     final want = _wantedDisplay;
-    final current = want.w > 0 ? '${want.w}×${want.h}' : '原样';
+    // 只显示简称：本机 / 1080p / 2K / 4K，自己的方案写 宽×高；主屏没改是"原样"
+    final current = _useVirtual
+        ? _prefs.resolutionName(_phoneResolution, want.w, want.h)
+        : want.w > 0
+        ? resolutionShort(want.w, want.h)
+        : '原样';
     // 看虚拟屏幕：本机 / 预设 / 自己保存的方案；看主屏：原样 / 显示器支持的分辨率
     final items = <(String, String, bool)>[
       if (_useVirtual)
@@ -1121,16 +1165,24 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         for (final m in main.modes) ('${m.$1}×${m.$2}', '${m.$1}×${m.$2}', _prefs.mainSize == m),
       ],
     ];
-    return PopupMenuButton<String>(
+    return ReachMenuButton<String>(
       key: const ValueKey('resolution-menu'),
       tooltip: '换分辨率',
-      position: PopupMenuPosition.under,
       onSelected: _pickResolution,
-      itemBuilder: (_) => [
+      entries: [
         for (final (value, title, selected) in items)
-          CheckedPopupMenuItem(value: value, checked: selected, child: Text(title)),
-        const PopupMenuDivider(),
-        const PopupMenuItem(value: '__manage', child: Text('管理方案…')),
+          ReachMenuEntry(
+            value,
+            title,
+            selected: selected,
+            detail: title == value
+                ? null
+                : value.isEmpty
+                ? null
+                : value,
+          ),
+        const ReachMenuEntry.divider(),
+        const ReachMenuEntry('__manage', '管理方案…'),
       ],
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1175,7 +1227,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         final touch = _prefs.inputMode == InputMode.touch;
         return IconButton(
           key: const ValueKey('bar-input'),
-          icon: Icon(touch ? Icons.touch_app : Icons.mouse, color: white),
+          icon: Icon(touch ? Icons.radio_button_checked_rounded : Icons.mouse, color: white),
           tooltip: touch ? '现在：直接触控（点一下换成鼠标）' : '现在：鼠标（点一下换成直接触控）',
           onPressed: _toggleInputMode,
         );
@@ -1216,18 +1268,86 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
           onPressed: _ready ? _openSettings : null,
         );
       case 'quality':
-        return PopupMenuButton<String>(
+        // 自动：显示电脑现在的码率算哪一档（清晰 / 标准…），右上角小 A（网慢、不在家时会变）
+        final autoQ = _prefs.autoQuality;
+        final nowKbps = _net?.kbps ?? (_qualities['自动']! * 1000);
+        final nowRate = NetStatus.mbps(nowKbps);
+        return ReachMenuButton<String>(
           key: const ValueKey('bar-quality'),
           tooltip: '画质',
-          initialValue: _prefs.quality,
           onSelected: _changeQuality,
-          itemBuilder: (_) => [
+          entries: [
             for (final q in _qualities.keys)
-              PopupMenuItem(value: q, child: Text(q == '自动' ? '自动（按网速调）' : '$q（${_qualities[q]} Mbps）')),
+              ReachMenuEntry(
+                q,
+                q,
+                selected: q == _prefs.quality,
+                detail: q == '自动' ? (autoQ ? '现在 $nowRate' : '按网速调') : '${_qualities[q]} Mbps',
+              ),
           ],
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
-            child: Text(_prefs.quality, style: const TextStyle(color: white)),
+            child: autoQ
+                ? AutoLabel(key: const ValueKey('bar-quality-auto'), text: LivePrefs.qualityTier(nowKbps), auto: true)
+                : Text(_prefs.quality, style: const TextStyle(color: white)),
+          ),
+        );
+      case 'fps':
+        final auto = _prefs.fps == 0;
+        // 自动：显示电脑现在实际用的帧数（网慢降画质时会变）
+        final now = auto ? (_net?.fps ?? 60) : _prefs.fps;
+        return ReachMenuButton<int>(
+          key: const ValueKey('bar-fps'),
+          tooltip: auto ? '帧率：自动（现在 $now 帧/秒）' : '帧率：每秒 $now 帧',
+          onSelected: _changeFps,
+          entries: [
+            for (final f in LivePrefs.fpsChoices)
+              ReachMenuEntry(
+                f,
+                f == 0 ? '自动' : '$f 帧/秒',
+                selected: f == _prefs.fps,
+                detail: f == 0 ? '现在 $now 帧' : null,
+              ),
+          ],
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
+            child: AutoLabel(text: '$now', auto: auto),
+          ),
+        );
+      case 'shortcuts':
+        final shown = [
+          for (final (i, s) in _pcKeys.indexed)
+            if (s.on) (i, s),
+        ];
+        return ReachMenuButton<int>(
+          key: const ValueKey('bar-shortcuts'),
+          tooltip: '快捷键',
+          onSelected: _runShortcut,
+          entries: [
+            for (final (i, s) in shown)
+              ReachMenuEntry(i, s.name, icon: s.iconData, detail: s.combo, key: ValueKey('pcs-menu-$i')),
+            if (shown.isNotEmpty) const ReachMenuEntry.divider(),
+            const ReachMenuEntry(-1, '编辑快捷键…', icon: Icons.edit_outlined, key: ValueKey('pcs-menu-edit')),
+          ],
+          child: const Padding(
+            padding: EdgeInsets.all(8),
+            child: Icon(Icons.grid_view, color: white),
+          ),
+        );
+      case 'pcvol':
+        return Builder(
+          builder: (anchor) => IconButton(
+            key: const ValueKey('bar-pcvol'),
+            icon: const Icon(Icons.speaker, color: white),
+            tooltip: '电脑音量',
+            onPressed: () {
+              Sfx.press();
+              showReachPopover(
+                anchor,
+                below: _barKey,
+                child: PcVolumeSlider(api: widget.api),
+              );
+            },
           ),
         );
       case 'reconnect':
@@ -1245,6 +1365,21 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     return Positioned(top: 0, left: 0, right: 0, child: _topBarBody(context, health));
   }
 
+  /// 工具栏按设置的大小缩放：先按"屏幕宽 ÷ 倍数"排好，再整体缩放到屏幕宽，
+  /// 所以缩小后按钮还是排满一整行、贴着顶部，点的位置也跟着缩放
+  Widget _scaledBar(Widget child) {
+    final s = _prefs.barSize;
+    if ((s - 1).abs() < 0.01) return child;
+    return LayoutBuilder(
+      builder: (context, box) => FittedBox(
+        key: const ValueKey('bar-scaled'),
+        fit: BoxFit.fitWidth,
+        alignment: Alignment.topCenter,
+        child: SizedBox(width: box.maxWidth / s, child: child),
+      ),
+    );
+  }
+
   Widget _topBarBody(BuildContext context, NetHealth health) {
     const white = Colors.white;
     return Container(
@@ -1254,36 +1389,59 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         child: IconButtonTheme(
           // 按钮紧凑一点，竖着拿手机时一排也放得下
           data: IconButtonThemeData(style: IconButton.styleFrom(visualDensity: VisualDensity.compact)),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.close, color: white),
-                    tooltip: '关闭',
-                    onPressed: () => Navigator.of(context).pop(),
+          child: _scaledBar(
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                LayoutBuilder(
+                  key: _barKey,
+                  // 按钮多、竖着拿手机时一行放不下：中间这组按钮可以左右滑（先露出最右边的），
+                  // 左边分辨率（开着时）至少留 60 宽，关闭和收起按钮一直在两头
+                  builder: (context, box) => Row(
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.close, color: white),
+                        tooltip: '关闭',
+                        onPressed: () => Navigator.of(context).pop(),
+                      ),
+                      Expanded(
+                        child: Align(alignment: Alignment.centerLeft, child: _resolutionMenu()),
+                      ),
+                      ConstrainedBox(
+                        // 分辨率关掉时它那 60 宽也让给中间的按钮
+                        constraints: BoxConstraints(
+                          maxWidth: max(0.0, box.maxWidth - 2 * 48 - (_prefs.barRes ? 60 : 0)),
+                        ),
+                        child: SingleChildScrollView(
+                          key: const ValueKey('bar-items'),
+                          scrollDirection: Axis.horizontal,
+                          reverse: true,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_zoom > 1.01)
+                                IconButton(
+                                  icon: const Icon(Icons.zoom_out_map, color: white),
+                                  tooltip: '还原画面大小',
+                                  onPressed: () => setState(_resetZoom),
+                                ),
+                              if (_prefsReady)
+                                for (final item in _prefs.bar) ?_barButton(item),
+                            ],
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.expand_less, color: white),
+                        tooltip: '收起工具栏',
+                        onPressed: _collapseBar,
+                      ),
+                    ],
                   ),
-                  Expanded(
-                    child: Align(alignment: Alignment.centerLeft, child: _resolutionMenu()),
-                  ),
-                  if (_zoom > 1.01)
-                    IconButton(
-                      icon: const Icon(Icons.zoom_out_map, color: white),
-                      tooltip: '还原画面大小',
-                      onPressed: () => setState(_resetZoom),
-                    ),
-                  if (_prefsReady)
-                    for (final item in _prefs.bar) ?_barButton(item),
-                  IconButton(
-                    icon: const Icon(Icons.expand_less, color: white),
-                    tooltip: '收起工具栏',
-                    onPressed: _collapseBar,
-                  ),
-                ],
-              ),
-              _netLine(health),
-            ],
+                ),
+                _netLine(health),
+              ],
+            ),
           ),
         ),
       ),

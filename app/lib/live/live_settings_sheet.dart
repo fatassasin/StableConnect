@@ -46,7 +46,6 @@ Future<void> showLiveSettings(
             onChanged(reconnect: reconnect);
           }
 
-          final (w, h) = prefs.targetSize(phoneIsPortrait: phoneIsPortrait);
           final schemes = prefs.schemes(phone);
           final useVirtual = prefs.virtualScreen && virtualAvailable;
 
@@ -135,7 +134,7 @@ Future<void> showLiveSettings(
                     for (final v in allowed)
                       if (v != skip) _Chip('$v%', selected: selected == v, onTap: () => onSelect(v)),
                   ]),
-                  if (live != null && live.current > 0) _hint('现在电脑上是 ${live.current}%。'),
+                  if (live != null && live.current > 0) _hint('现在 ${live.current}%'),
                 ],
               );
             }
@@ -160,25 +159,7 @@ Future<void> showLiveSettings(
                         onClearNotice?.call();
                       },
                     ),
-                  _label('看哪块屏幕', first: shownNotice == null),
-                  NeuSegmented<bool>(
-                    items: const [(true, '虚拟屏幕'), (false, '电脑主屏')],
-                    value: useVirtual,
-                    onChanged: (v) {
-                      if (v && !virtualAvailable) return; // 没装驱动：只能看主屏
-                      change(() => prefs.virtualScreen = v, reconnect: true);
-                    },
-                  ),
-                  _hint(
-                    !virtualAvailable
-                        ? '电脑上还没装虚拟屏幕驱动，只能看主屏。'
-                        : prefs.virtualScreen
-                        ? '电脑会多出一块专门给手机用的屏幕，看的时候它当主屏、窗口都挪过去，分辨率按下面的设置来；不看时自动关掉、窗口放回原处。'
-                        : main != null
-                        ? '直接看电脑的主屏。分辨率和缩放可以在下面临时改。'
-                        : '直接看电脑现在的主屏，分辨率不变。',
-                  ),
-                  _label('画质'),
+                  _label('画质', first: shownNotice == null),
                   NeuSegmented<String>(
                     key: const ValueKey('quality-choice'),
                     items: [for (final q in LivePrefs.qualities.keys) (q, q)],
@@ -192,14 +173,21 @@ Future<void> showLiveSettings(
                     String gb(int m) => (m * 0.45).toStringAsFixed(m * 0.45 < 1 ? 1 : 0);
                     if (prefs.autoQuality) {
                       const away = LivePrefs.autoAwayMbps;
-                      return '按网速自己调：网差时先变糊一点保证不卡，网好了再变清楚。在家 Wi-Fi 最高 $mbps Mbps；'
-                          '不在家最高 $away Mbps，满速每小时约 ${gb(away)} GB（画面不动时少得多）。换了马上重新连接。';
+                      return '在家最高 $mbps Mbps，在外最高 $away Mbps（每小时约 ${gb(away)} GB）';
                     }
-                    return '一直按 $mbps Mbps 发：网好时最清楚，网差时会卡、会花，但不会变糊。'
-                        '满速时每小时约 ${gb(mbps)} GB（画面不动时少得多）。换了马上重新连接。';
+                    return '$mbps Mbps，每小时最多约 ${gb(mbps)} GB';
                   }()),
+                  _label('帧率'),
+                  NeuSegmented<int>(
+                    key: const ValueKey('fps-choice'),
+                    items: [for (final f in LivePrefs.fpsChoices) (f, f == 0 ? '自动' : '$f')],
+                    value: LivePrefs.fpsChoices.contains(prefs.fps) ? prefs.fps : 0,
+                    onChanged: (v) {
+                      if (v != prefs.fps) change(() => prefs.fps = v, reconnect: true);
+                    },
+                  ),
                   if (useVirtual) ...[
-                    _label('分辨率方案（现在：$w×$h）'),
+                    _label('分辨率'),
                     _chips([
                       for (final (i, r) in schemes.indexed)
                         _Chip(
@@ -247,20 +235,12 @@ Future<void> showLiveSettings(
                       if (editingSchemes && prefs.hasHiddenPresets)
                         _Chip('恢复默认方案', leading: Icons.restore, onTap: () => setSheet(prefs.restorePresets)),
                     ]),
-                    _hint(
-                      '方案按横屏写（长×短），竖屏时自动对调。第一次用某个新尺寸要等几秒（电脑要重启虚拟屏幕）。'
-                      '"保存新方案"可以起名字、顺便记下缩放；工具栏左上角点分辨率也能直接切换方案。',
-                    ),
-                    _label('缩放（电脑上文字和按钮的大小）'),
+                    _label('缩放'),
                     scaleChips(
                       fallback: info?.virtualScales ?? const [100, 125, 150, 175, 200],
                       zeroLabel: '自动',
                       selected: prefs.virtualScale,
                       onSelect: (v) => change(() => prefs.virtualScale = v),
-                    ),
-                    _hint(
-                      '数字越大，字和按钮越大，手机上更好点。"自动" = Windows 推荐的大小。'
-                      '能选的最大档位由 Windows 按屏幕大小决定。',
                     ),
                   ],
                   if (!useVirtual && main != null) ...[
@@ -287,46 +267,20 @@ Future<void> showLiveSettings(
                       selected: prefs.mainScale,
                       onSelect: (v) => change(() => prefs.mainScale = v),
                     ),
-                    _hint('只是临时改：停止看画面几秒后、或者关掉电脑上的遥控器时，会自动改回原样。'),
+                    _hint('看完自动改回原样'),
                   ],
-                  _label('帧率（每秒几帧）'),
-                  NeuSegmented<int>(
-                    key: const ValueKey('fps-choice'),
-                    items: [for (final f in LivePrefs.fpsChoices) (f, f == 0 ? '自动' : '$f')],
-                    value: LivePrefs.fpsChoices.contains(prefs.fps) ? prefs.fps : 0,
-                    onChanged: (v) {
-                      if (v != prefs.fps) change(() => prefs.fps = v, reconnect: true);
-                    },
-                  ),
-                  _hint(
-                    prefs.fps == 0
-                        ? '自动：网快时 60 帧；画质选"自动"、网慢变糊时，帧数跟着降到 30、20、15，每一帧更清楚。换了马上重新连接。'
-                        : '一直按 ${prefs.fps} 帧（网慢时只降清晰度，帧数不变）。帧数多动起来更顺；帧数少，同样的流量每一帧更清楚，也更省电。换了马上重新连接。',
-                  ),
                   _label('操作方式'),
                   NeuSegmented<InputMode>(
                     items: const [(InputMode.touch, '直接触控'), (InputMode.mouse, '鼠标')],
                     value: prefs.inputMode,
                     onChanged: (v) => change(() => prefs.inputMode = v),
                   ),
-                  _hint(
-                    prefs.inputMode == InputMode.touch
-                        ? '像用平板：点哪里就是哪里。拖动、双指缩放、滑动滚动都可以，长按 = 右键。'
-                        : '手机当触控板：一指滑动移动光标，轻点 = 左键，两指轻点 = 右键，'
-                              '两指滑动 = 滚动，点一下再按住拖 = 拖动，两指张合 = 放大手机上的画面。',
-                  ),
+                  _hint(prefs.inputMode == InputMode.touch ? '长按 = 右键' : '两指轻点 = 右键，两指滑动 = 滚动'),
                   if (prefs.inputMode == InputMode.mouse) ...[
                     const SizedBox(height: 16),
                     NeuGroup(
                       children: [
-                        toggle(
-                          '模拟指针',
-                          '指针直接画在手机上，手指一动马上跟着走，不用等电脑的画面传回来；'
-                              '这时电脑画面里不画鼠标，只看到手机上这一个指针。'
-                              '点击、拖动、滚动时，电脑的鼠标先跳到指针的位置再操作。',
-                          prefs.localPointer,
-                          (v) => change(() => prefs.localPointer = v),
-                        ),
+                        toggle('模拟指针', '指针画在手机上，跟手更快', prefs.localPointer, (v) => change(() => prefs.localPointer = v)),
                         if (prefs.localPointer)
                           rangeSlider(
                             title: '指针大小',
@@ -353,16 +307,11 @@ Future<void> showLiveSettings(
                     _label('滚动滑块'),
                     NeuGroup(
                       children: [
-                        toggle(
-                          '滚动滑块',
-                          '屏幕边上一个细条：按住往上或往下推就一直滚，推得越远越快，松手停',
-                          prefs.scrollStrip,
-                          (v) => change(() => prefs.scrollStrip = v),
-                        ),
+                        toggle('滚动滑块', null, prefs.scrollStrip, (v) => change(() => prefs.scrollStrip = v)),
                         if (prefs.scrollStrip) ...[
                           toggle(
                             '反向滚动',
-                            '关：往上推 = 手指往上滑（看下面的内容）；开就反过来',
+                            null,
                             prefs.stripInvert,
                             (v) => change(() => prefs.stripInvert = v),
                             key: const ValueKey('strip-invert'),
@@ -410,13 +359,23 @@ Future<void> showLiveSettings(
                       ],
                     ),
                   ],
+                  _label('看哪块屏幕'),
+                  NeuSegmented<bool>(
+                    items: const [(true, '虚拟屏幕'), (false, '电脑主屏')],
+                    value: useVirtual,
+                    onChanged: (v) {
+                      if (v && !virtualAvailable) return; // 没装驱动：只能看主屏
+                      change(() => prefs.virtualScreen = v, reconnect: true);
+                    },
+                  ),
+                  if (!virtualAvailable) _hint('电脑上没装虚拟屏幕驱动，只能看主屏'),
                   if (useVirtual) ...[
                     _label('方向'),
                     NeuGroup(
                       children: [
                         toggle(
                           '跟随手机方向',
-                          '手机横过来，电脑屏幕也变成横的；竖过来就变成竖的',
+                          null,
                           prefs.followPhone,
                           (v) => change(() {
                             prefs.followPhone = v;
@@ -439,39 +398,49 @@ Future<void> showLiveSettings(
                   NeuGroup(
                     children: [
                       toggle(
-                        '隐藏网络信息',
-                        '工具栏第二行的连接情况不显示（画面传不过来时仍会说明原因）',
-                        !prefs.showNet,
-                        (v) => change(() => prefs.showNet = !v),
-                        key: const ValueKey('hide-net'),
+                        '显示网络信息',
+                        null,
+                        prefs.showNet,
+                        (v) => change(() => prefs.showNet = v),
+                        key: const ValueKey('show-net'),
                       ),
                       if (prefs.showNet)
                         toggle(
                           '收起工具栏后也显示',
-                          '点三个点把工具栏收起来以后，左上角留一个小标签显示网络情况',
+                          null,
                           prefs.netWhenCollapsed,
                           (v) => change(() => prefs.netWhenCollapsed = v),
                           key: const ValueKey('net-collapsed'),
                         ),
                     ],
                   ),
-                  _label('收起后的三个点'),
+                  _label('工具栏和三个点'),
                   NeuGroup(
+                    key: const ValueKey('bar-size'),
                     children: [
                       rangeSlider(
-                        title: '大小',
+                        title: '顶部工具栏大小',
+                        value: prefs.barSize,
+                        min: LivePrefs.barSizeMin,
+                        max: LivePrefs.barSizeMax,
+                        divisions: 9,
+                        low: '小',
+                        high: '大',
+                        onChanged: (v) => setSheet(() => prefs.barSize = v),
+                      ),
+                      rangeSlider(
+                        title: '收起后三个点的大小',
                         value: prefs.handleSize,
                         min: LivePrefs.handleSizeMin,
                         max: LivePrefs.handleSizeMax,
-                        divisions: 14,
+                        divisions: 17,
                         low: '小',
                         high: '大',
                         onChanged: (v) => setSheet(() => prefs.handleSize = v),
                       ),
                       toggle(
                         '不操作时自动隐藏',
-                        '一段时间不点、不移动鼠标，三个点就慢慢淡出；碰一下屏幕或动一下鼠标又出来'
-                            '（那一下照常操作电脑）',
+                        null,
                         prefs.handleAutoHide,
                         (v) => change(() => prefs.handleAutoHide = v),
                         key: const ValueKey('handle-autohide'),
@@ -496,7 +465,7 @@ Future<void> showLiveSettings(
                     children: [
                       toggle(
                         '手机放声音时电脑静音',
-                        '喇叭开着时电脑自己不出声，声音只在手机上放；关掉喇叭或退出实时画面后电脑恢复原样',
+                        null,
                         prefs.pcMute,
                         (v) => change(() => prefs.pcMute = v),
                         key: const ValueKey('pc-mute'),
@@ -510,13 +479,6 @@ Future<void> showLiveSettings(
                     onToggle: (k) =>
                         change(() => k == 'speaker' ? prefs.pcAudio = !prefs.pcAudio : prefs.mic = !prefs.mic),
                     onEdit: () => showToolbarEditor(context, prefs: prefs, onChanged: () => change(() {})),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
-                    child: Text(
-                      '点喇叭、麦克风直接开关。点最后的小铅笔，改放哪些按钮、排顺序',
-                      style: TextStyle(fontSize: 12, color: Neu.sub, height: 1.4),
-                    ),
                   ),
                 ],
               ),
@@ -671,6 +633,7 @@ Future<(Resolution, bool)?> _askCustom(BuildContext context, (int, int) current,
   String? error;
   return showDialog<(Resolution, bool)>(
     context: context,
+    useRootNavigator: false, // 弹在 App 自己里面（模拟器里不跑到手机框外面）
     builder: (context) => StatefulBuilder(
       builder: (context, setDialog) {
         void submit() {
@@ -688,6 +651,7 @@ Future<(Resolution, bool)?> _askCustom(BuildContext context, (int, int) current,
         return Dialog(
           backgroundColor: Neu.bg,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+          constraints: const BoxConstraints(maxWidth: 400),
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(22, 22, 22, 20),
             child: Column(

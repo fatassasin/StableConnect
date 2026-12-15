@@ -60,15 +60,29 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 500));
     });
     await t.pump();
-    expect(find.descendant(of: find.byKey(const ValueKey('bar-quality')), matching: find.text('自动')), findsOneWidget);
+    // 画质自动：工具栏上是现在的码率算哪一档 + 右上角小 A；
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('bar-quality')),
+        matching: find.byKey(const ValueKey('bar-quality-auto')),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('bar-quality')),
+        matching: find.textContaining('清晰', findRichText: true),
+      ),
+      findsOneWidget,
+    );
     await t.tap(find.byIcon(Icons.settings));
     await t.pumpAndSettle();
     final choice = find.byKey(const ValueKey('quality-choice'));
     await t.scrollUntilVisible(choice, 300, scrollable: find.byType(Scrollable).last);
-    expect(find.textContaining('在家 Wi-Fi 最高 20 Mbps'), findsOneWidget);
+    expect(find.textContaining('在家最高 20 Mbps'), findsOneWidget);
     await t.tap(find.descendant(of: choice, matching: find.text('清晰')));
     await t.pump();
-    expect(find.textContaining('一直按 20 Mbps 发'), findsOneWidget);
+    expect(find.textContaining('20 Mbps，每小时最多'), findsOneWidget);
     Navigator.of(t.element(choice)).pop();
     await t.pumpAndSettle();
     expect(find.descendant(of: find.byKey(const ValueKey('bar-quality')), matching: find.text('清晰')), findsOneWidget);
@@ -105,12 +119,12 @@ void main() {
     await t.pumpAndSettle();
     expect(notice, findsOneWidget);
     expect(find.text('电脑上还没装虚拟麦克风'), findsOneWidget);
-    expect(t.getTopLeft(notice).dy, lessThan(t.getTopLeft(find.text('看哪块屏幕')).dy));
+    expect(t.getTopLeft(notice).dy, lessThan(t.getTopLeft(find.text('画质')).dy));
     await t.tap(find.byKey(const ValueKey('live-notice-clear')));
     await t.pump();
     expect(notice, findsNothing);
     expect(settingsDot(), isFalse);
-    Navigator.of(t.element(find.text('看哪块屏幕'))).pop();
+    Navigator.of(t.element(find.text('画质'))).pop();
     await t.pumpAndSettle();
     // 同样的提示再来：不提示；别的提示照常
     await t.runAsync(() => state.showNoticeForTest('电脑上还没装虚拟麦克风') as Future<void>);
@@ -123,7 +137,7 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('实时画面设置：画质在分辨率上面，帧率在分辨率下面；下面有"手机放声音时电脑静音"', (t) async {
+  testWidgets('实时画面设置：画质在最上面，帧率紧跟在画质下面，看哪块屏幕在操作方式下面；下面有"手机放声音时电脑静音"', (t) async {
     t.view.physicalSize = const Size(1179, 2556);
     t.view.devicePixelRatio = 3;
     addTearDown(t.view.reset);
@@ -136,15 +150,15 @@ void main() {
     await t.tap(find.byIcon(Icons.settings));
     await t.pumpAndSettle();
     final quality = find.byKey(const ValueKey('quality-choice'));
-    final screen = find.text('看哪块屏幕');
-    expect(t.getTopLeft(quality).dy, greaterThan(t.getTopLeft(screen).dy));
-    // 帧率在分辨率下面，选了就记住
+    // 最上面是画质；"看哪块屏幕"在操作方式下面
+    expect(t.getTopLeft(quality).dy, lessThan(t.getTopLeft(find.text('操作方式')).dy));
+    expect(t.getTopLeft(find.text('看哪块屏幕')).dy, greaterThan(t.getTopLeft(find.text('操作方式')).dy));
+    // 帧率紧跟在画质下面，选了就记住
     final fps = find.byKey(const ValueKey('fps-choice'));
     await t.scrollUntilVisible(fps, 300, scrollable: find.byType(Scrollable).last);
     expect(t.getTopLeft(fps).dy, greaterThan(t.getTopLeft(quality).dy));
     expect(t.getTopLeft(fps).dy, lessThan(t.getTopLeft(find.text('操作方式')).dy));
     expect((t.state(find.byType(LiveScreen)) as dynamic).prefsForTest.fps, 0); // 默认自动
-    expect(find.textContaining('自动：网快时 60 帧'), findsOneWidget);
     await t.tap(find.descendant(of: fps, matching: find.text('30')));
     await t.pump();
     expect((t.state(find.byType(LiveScreen)) as dynamic).prefsForTest.fps, 30);
@@ -159,7 +173,7 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('实时画面设置里勾上"隐藏网络信息"：工具栏和收起后都不显示连接情况', (t) async {
+  testWidgets('实时画面设置里关掉"显示网络信息"：工具栏和收起后都不显示连接情况', (t) async {
     t.view.physicalSize = const Size(1179, 2556);
     t.view.devicePixelRatio = 3;
     addTearDown(t.view.reset);
@@ -172,7 +186,7 @@ void main() {
     expect(find.byKey(const ValueKey('net-badge')), findsOneWidget);
     await t.tap(find.byIcon(Icons.settings));
     await t.pumpAndSettle();
-    final hide = find.byKey(const ValueKey('hide-net'));
+    final hide = find.byKey(const ValueKey('show-net'));
     await t.scrollUntilVisible(hide, 300, scrollable: find.byType(Scrollable).last);
     await t.tap(hide);
     await t.pump();
@@ -198,9 +212,13 @@ void main() {
     expect(find.byIcon(Icons.refresh), findsNothing);
     expect(find.byIcon(Icons.volume_up), findsOneWidget); // 喇叭默认开
     expect(find.byIcon(Icons.mic_off), findsOneWidget); // 麦克风默认关
+    await t.ensureVisible(find.byKey(const ValueKey('bar-speaker'))); // 测试字体很宽，按钮可能滚到外面
+    await t.pump();
     await t.tap(find.byKey(const ValueKey('bar-speaker')));
     await t.pump();
     expect(find.byIcon(Icons.volume_off), findsOneWidget);
+    await t.ensureVisible(find.byKey(const ValueKey('bar-mic'))); // 测试字体很宽，按钮可能滚到外面
+    await t.pump();
     await t.tap(find.byKey(const ValueKey('bar-mic')));
     await t.pump();
     expect(find.byIcon(Icons.mic), findsOneWidget);
@@ -223,14 +241,18 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('strip-edit')));
     await t.pumpAndSettle();
+    await t.ensureVisible(find.byKey(const ValueKey('bar-mic-toggle')));
+    await t.pump();
     await t.tap(find.byKey(const ValueKey('bar-mic-toggle')));
+    await t.ensureVisible(find.byKey(const ValueKey('bar-reconnect-toggle')));
+    await t.pump();
     await t.tap(find.byKey(const ValueKey('bar-reconnect-toggle')));
     await t.pump();
     final grips = find.byWidgetPredicate((w) => w is LIcon && w.icon == LineIcon.grip);
-    final g = await t.startGesture(t.getCenter(grips.at(2))); // 第 3 行：喇叭
+    final g = await t.startGesture(t.getCenter(grips.at(3))); // 第 4 行：喇叭（第 3 行是快捷键）
     await g.moveBy(const Offset(0, -20));
     await t.pump();
-    await g.moveBy(const Offset(0, -100)); // 往上两行
+    await g.moveBy(const Offset(0, -156)); // 往上三行
     await t.pump();
     await g.up();
     await t.pumpAndSettle();
@@ -257,6 +279,8 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('strip-edit')));
     await t.pumpAndSettle();
+    await t.ensureVisible(find.byKey(const ValueKey('bar-mic-toggle')));
+    await t.pump();
     await t.tap(find.byKey(const ValueKey('bar-mic-toggle')));
     await t.pump();
     await t.tap(find.byKey(const ValueKey('toolbar-done')));
@@ -335,7 +359,7 @@ void main() {
     await t.pump();
     await t.tap(find.byKey(const ValueKey('bar-settings')));
     await t.pumpAndSettle();
-    final slider = find.ancestor(of: find.text('大小'), matching: find.byType(Column)).first;
+    final slider = find.ancestor(of: find.text('收起后三个点的大小'), matching: find.byType(Column)).first;
     await t.scrollUntilVisible(slider, 300, scrollable: find.byType(Scrollable).first);
     await t.pumpAndSettle();
     final track = find.descendant(of: slider, matching: find.byType(NeuSlider));
@@ -349,6 +373,60 @@ void main() {
     expect(after.width, greaterThan(before.width * 1.5));
     await t.pump(const Duration(seconds: 40));
     expect(t.widget<AnimatedOpacity>(find.byKey(const ValueKey('bar-handle-fade'))).opacity, 1);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('顶部工具栏可以缩小：仍然贴着顶部、排满一整行，高度跟着变小；三个点能缩到 0.3 倍', (t) async {
+    t.view.physicalSize = const Size(2048, 2732); // iPad
+    t.view.devicePixelRatio = 2;
+    addTearDown(t.view.reset);
+    final api = RemoteApi(host: '127.0.0.1', port: 1, token: 'x');
+    await t.runAsync(() async {
+      await t.pumpWidget(MaterialApp(home: LiveScreen(api: api, preview: true)));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await t.pump();
+    final state = t.state(find.byType(LiveScreen)) as dynamic;
+    final close = find.byIcon(Icons.close);
+    final normal = t.getRect(close);
+    state.prefsForTest.barSize = 0.6;
+    state.setState(() {});
+    await t.pump();
+    expect(find.byKey(const ValueKey('bar-scaled')), findsOneWidget);
+    final small = t.getRect(close);
+    expect(small.height, closeTo(normal.height * 0.6, 0.5));
+    expect(small.top, lessThanOrEqualTo(normal.top)); // 还在最上面
+    expect(t.getRect(find.byIcon(Icons.expand_less)).right, greaterThan(1000)); // 收起按钮仍在最右边
+    await t.tap(find.byIcon(Icons.expand_less));
+    await t.pump();
+    state.prefsForTest.handleSize = 0.3;
+    state.setState(() {});
+    await t.pump();
+    expect(t.getSize(find.byKey(const ValueKey('bar-handle'))).width, 32);
+    await t.pump(const Duration(seconds: 4));
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('顶部工具栏的帧率：显示数字，点开选 30 就改成 30', (t) async {
+    t.view.physicalSize = const Size(1179, 2556);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    final api = RemoteApi(host: '127.0.0.1', port: 1, token: 'x');
+    await t.runAsync(() async {
+      await t.pumpWidget(MaterialApp(home: LiveScreen(api: api, preview: true)));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await t.pump();
+    final fps = find.byKey(const ValueKey('bar-fps'));
+    expect(find.descendant(of: fps, matching: find.textContaining('60')), findsOneWidget);
+    await t.tap(fps);
+    await t.pumpAndSettle();
+    await t.tap(find.text('30 帧/秒'));
+    await t.pumpAndSettle();
+    expect((t.state(find.byType(LiveScreen)) as dynamic).prefsForTest.fps, 30);
+    expect(find.descendant(of: fps, matching: find.textContaining('30')), findsOneWidget);
+    expect(t.takeException(), isNull);
+    await t.pump(const Duration(seconds: 4));
     await t.pumpWidget(const SizedBox());
   });
 }
