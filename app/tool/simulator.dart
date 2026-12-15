@@ -89,6 +89,9 @@ class SimDevice {
   final bool rotatable;
 
   bool get isPc => !touch;
+
+  /// iPad：软键盘可以切成小键盘（浮动键盘）
+  bool get tablet => touch && size.shortestSide >= 600;
 }
 
 const devices = [
@@ -343,6 +346,7 @@ class SimulatorAppState extends State<SimulatorApp> {
   bool _landscape = false;
   bool _showFingers = true;
   bool _keyboardUp = false;
+  bool _floatingKeyboard = false; // iPad 的小键盘（浮动键盘）
   int _appGeneration = 0; // 改了这个数，App 就从头打开
   String? _note;
   final _screenKey = GlobalKey();
@@ -351,6 +355,7 @@ class SimulatorAppState extends State<SimulatorApp> {
   SimDevice get device => devices[_deviceIndex];
   bool get landscape => _landscape;
   bool get keyboardUp => _keyboardUp;
+  bool get floatingKeyboard => _floatingKeyboard && device.tablet;
 
   @override
   void initState() {
@@ -653,6 +658,18 @@ class SimulatorAppState extends State<SimulatorApp> {
                         ),
                       ),
                     ],
+                    if (device.tablet) ...[
+                      const SizedBox(width: 12),
+                      Tooltip(
+                        message: 'iPad 软键盘切成小键盘（浮动键盘）的样子',
+                        child: _pillButton(
+                          text: '小键盘',
+                          icon: Icons.keyboard_alt_outlined,
+                          selected: _floatingKeyboard,
+                          onTap: () => setState(() => _floatingKeyboard = !_floatingKeyboard),
+                        ),
+                      ),
+                    ],
                     if (device.touch) ...[
                       const SizedBox(width: 12),
                       _pillButton(
@@ -694,7 +711,8 @@ class SimulatorAppState extends State<SimulatorApp> {
     final d = device;
     final size = _landscape ? d.size.flipped : d.size;
     final safe = _landscape ? d.landscapePadding : d.portraitPadding;
-    final kb = _keyboardUp ? (_landscape ? d.keyboard.$2 : d.keyboard.$1) : 0.0;
+    // 小键盘浮在屏幕上，不占底部：App 看到的键盘高度是 0（iPad 上就是这样报的）
+    final kb = _keyboardUp && !floatingKeyboard ? (_landscape ? d.keyboard.$2 : d.keyboard.$1) : 0.0;
     return base.copyWith(
       size: size,
       devicePixelRatio: d.dpr,
@@ -733,7 +751,18 @@ class SimulatorAppState extends State<SimulatorApp> {
                 if (d.touch && !immersive) _StatusBar(device: d, landscape: _landscape),
                 if (d.island) _Island(landscape: _landscape),
                 if (d.touch) _HomeIndicator(landscape: _landscape, dim: immersive),
-                if (_keyboardUp && d.keyboard.$1 > 0)
+                if (_keyboardUp && floatingKeyboard)
+                  Positioned(
+                    left: (size.width - 320) / 2,
+                    width: 320,
+                    bottom: 90,
+                    height: 250,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: _FakeKeyboard(onHide: _hideKeyboard, wide: false),
+                    ),
+                  )
+                else if (_keyboardUp && d.keyboard.$1 > 0)
                   Positioned(
                     left: 0,
                     right: 0,

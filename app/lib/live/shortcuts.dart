@@ -5,46 +5,60 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../ui/line_icons.dart';
 import '../ui/neu.dart';
 import '../ui/sfx.dart';
 
-/// 实时画面键盘上方的一个快捷键：名字 + 一组按键（比如 ['ctrl', 'shift', 't']）+ 颜色
+/// 键盘栏上的一个键：名字 + 一组按键（比如 ['ctrl', 'shift', 't']）。
+/// Esc、Tab、方向键、Ctrl 这些基本键也是一条，和自己建的快捷键一起排序、删除。
 class Shortcut {
-  Shortcut(this.name, this.keys, [this.color = 'green']);
+  Shortcut(this.name, this.keys);
 
   String name;
   List<String> keys;
 
-  /// green / purple / orange / blue / gray
-  String color;
+  /// 只有一个修饰键（Ctrl / Alt / Shift / Win）：在键盘栏上是"按住"开关，下一个键会带上它
+  bool get isModifier => keys.length == 1 && modifierKeys.contains(keys.first);
 
-  Map<String, dynamic> toJson() => {'n': name, 'k': keys, 'c': color};
+  /// 没改过名字的方向键、退格、回车画成图标
+  LineIcon? get icon => keys.length == 1 && name == keyLabel(keys.first) ? keyIcon(keys.first) : null;
+
+  Map<String, dynamic> toJson() => {'n': name, 'k': keys};
 
   static Shortcut? fromJson(Object? v) {
     if (v is! Map) return null;
     final keys = [for (final k in (v['k'] as List? ?? [])) '$k'];
     if (keys.isEmpty) return null;
-    final c = v['c'] as String? ?? 'green';
-    return Shortcut(v['n'] as String? ?? comboLabel(keys), keys, KeyTone.colors.contains(c) ? c : 'green');
+    final n = (v['n'] as String? ?? '').trim();
+    return Shortcut(n.isEmpty ? comboLabel(keys) : n, keys);
   }
+
+  Shortcut copy() => Shortcut(name, [...keys]);
 }
 
-/// 快捷键列表存在电脑上（data\prefs-keys.json），手机、iPad、界面编辑器共用；手机上也存一份，连不上电脑时用
+/// 列表存在电脑上（data\prefs-keys.json），手机、iPad、界面编辑器共用；手机上也存一份，连不上电脑时用
 class ShortcutStore {
   ShortcutStore._();
 
   static const _name = 'keys';
   static const _storage = FlutterSecureStorage();
 
+  /// 基本键：以前固定在栏左边，现在和快捷键放在同一个列表里
+  static List<Shortcut> basics() => [
+    for (final k in const ['esc', 'tab', 'ctrl', 'alt', 'shift', 'win', 'left', 'up', 'down', 'right'])
+      Shortcut(keyLabel(k), [k]),
+  ];
+
   static List<Shortcut> defaults() => [
+    ...basics(),
     Shortcut('复制', ['ctrl', 'c']),
     Shortcut('粘贴', ['ctrl', 'v']),
     Shortcut('撤销', ['ctrl', 'z']),
     Shortcut('全选', ['ctrl', 'a']),
-    Shortcut('切窗口', ['alt', 'tab'], 'blue'),
-    Shortcut('Del', ['delete'], 'gray'),
-    Shortcut('Home', ['home'], 'gray'),
-    Shortcut('End', ['end'], 'gray'),
+    Shortcut('切窗口', ['alt', 'tab']),
+    Shortcut('Del', ['delete']),
+    Shortcut('Home', ['home']),
+    Shortcut('End', ['end']),
   ];
 
   /// 上次读到的（打开键盘时先用它，不用等网络）
@@ -53,7 +67,9 @@ class ShortcutStore {
   static List<Shortcut> _parse(Object? m) {
     final list = m is Map ? m['list'] : null;
     if (list is! List) return defaults();
-    return [for (final v in list) ?Shortcut.fromJson(v)];
+    final parsed = [for (final v in list) ?Shortcut.fromJson(v)];
+    // 旧版只存了右边的快捷键：前面补上基本键
+    return m is Map && m['v'] == 2 ? parsed : [...basics(), ...parsed];
   }
 
   static Future<List<Shortcut>> load(RemoteApi? api) async {
@@ -80,6 +96,7 @@ class ShortcutStore {
   static Future<void> save(RemoteApi? api, List<Shortcut> list) async {
     cached = list;
     final m = {
+      'v': 2,
       'list': [for (final s in list) s.toJson()],
     };
     try {
@@ -115,7 +132,18 @@ String keyLabel(String k) =>
       'down': '↓',
       'prtsc': 'PrtSc',
     }[k] ??
-    (k.length >= 2 && k.startsWith('f') && int.tryParse(k.substring(1)) != null ? k.toUpperCase() : k.toUpperCase());
+    k.toUpperCase();
+
+/// 画成图标的键
+LineIcon? keyIcon(String k) => switch (k) {
+  'left' => LineIcon.arrowLeft,
+  'right' => LineIcon.arrowRight,
+  'up' => LineIcon.arrowUp,
+  'down' => LineIcon.arrowDown,
+  'enter' => LineIcon.enter,
+  'backspace' => LineIcon.backspace,
+  _ => null,
+};
 
 String comboLabel(List<String> keys) => keys.map(keyLabel).join(' + ');
 
@@ -159,56 +187,51 @@ String? hardwareKeyName(LogicalKeyboardKey k) {
   return label.length == 1 && label.trim().isNotEmpty ? label.toLowerCase() : null;
 }
 
-// ── 键帽的样子 ───────────────────────────────────────────────────────────────
-// 键盘栏盖在电脑画面上，不跟日间/夜间走，一直是深色：上亮下暗的凸起键帽，按下去变暗、下沉一点
+// ── 键帽 ─────────────────────────────────────────────────────────────────────
+// 键盘栏盖在电脑画面上，不跟日间/夜间走，一直是深色：微微上亮下暗，按下去变暗、下沉一点。
+// 没有彩色：按住的修饰键变成浅色。
 
-class KeyTone {
-  const KeyTone(this.top, this.bottom, this.border, this.text);
+class _Tone {
+  const _Tone(this.top, this.bottom, this.border, this.text);
 
   final Color top, bottom, border, text;
 
-  static const colors = ['green', 'purple', 'orange', 'blue', 'gray'];
-  static const names = {'green': '绿', 'purple': '紫', 'orange': '橙', 'blue': '蓝', 'gray': '灰'};
-
-  static const normal = KeyTone(Color(0xFF35373D), Color(0xFF27292E), Color(0xFF41444B), Color(0xFFDCDEE3));
-  static const held = KeyTone(Color(0xFF5288F0), Color(0xFF3566D2), Color(0xFF79A3F5), Color(0xFFFFFFFF));
-
-  static KeyTone of(String color) => switch (color) {
-    'green' => const KeyTone(Color(0xFF2F4B40), Color(0xFF223A31), Color(0xFF3F6354), Color(0xFFC6EDDA)),
-    'purple' => const KeyTone(Color(0xFF463555), Color(0xFF372943), Color(0xFF5E4775), Color(0xFFE8D5F5)),
-    'orange' => const KeyTone(Color(0xFF4F3D27), Color(0xFF3E2F1D), Color(0xFF6C5434), Color(0xFFF4DEBD)),
-    'blue' => const KeyTone(Color(0xFF2C3D59), Color(0xFF223047), Color(0xFF3D557A), Color(0xFFD0E1FB)),
-    _ => normal,
-  };
-
-  /// 颜色选择里那个圆点的颜色
-  Color get swatch => Color.lerp(top, border, 0.5)!;
+  static const normal = _Tone(Color(0xFF3A3C42), Color(0xFF303237), Color(0xFF46484F), Color(0xFFE4E6EA));
+  static const held = _Tone(Color(0xFFEDEFF2), Color(0xFFDADDE2), Color(0xFFF5F6F8), Color(0xFF1B1C1F));
+  static const ghost = _Tone(Color(0x00000000), Color(0x00000000), Color(0x00000000), Color(0xFFB9BCC3));
 }
 
-/// 一个键帽
+/// 键帽的大小：手机 / iPad 小键盘时紧凑，iPad 普通键盘时大一点
+enum KeySize { compact, regular }
+
 class KeyCap extends StatefulWidget {
   const KeyCap({
     super.key,
     this.label,
     this.icon,
-    this.leading,
     required this.onTap,
-    this.tone = KeyTone.normal,
-    this.compact = false,
+    this.held = false,
+    this.size = KeySize.compact,
     this.ghost = false,
     this.tooltip,
   });
 
+  /// 按 Shortcut 画：方向键画箭头，其余写名字
+  factory KeyCap.of(
+    Shortcut s, {
+    Key? key,
+    required VoidCallback onTap,
+    bool held = false,
+    KeySize size = KeySize.compact,
+  }) => KeyCap(key: key, label: s.name, icon: s.icon, onTap: onTap, held: held, size: size);
+
   final String? label;
-  final IconData? icon;
-
-  /// 字前面的小图标（比如"快捷键"前面的向上箭头）
-  final IconData? leading;
+  final LineIcon? icon;
   final VoidCallback onTap;
-  final KeyTone tone;
-  final bool compact;
+  final bool held;
+  final KeySize size;
 
-  /// 只有边框没有底（栏右边的 ✎、收起）
+  /// 没有底、没有边框，只有图标（栏上的 ✎、收起、收键盘）
   final bool ghost;
   final String? tooltip;
 
@@ -225,30 +248,31 @@ class _KeyCapState extends State<KeyCap> {
 
   @override
   Widget build(BuildContext context) {
-    final t = widget.tone;
-    final h = widget.compact ? 32.0 : 36.0;
+    final t = widget.ghost ? _Tone.ghost : (widget.held ? _Tone.held : _Tone.normal);
+    final big = widget.size == KeySize.regular;
+    final h = big ? 40.0 : 34.0;
     final child = widget.icon != null
-        ? Icon(widget.icon, size: widget.compact ? 17 : 18, color: t.text)
-        : Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 3,
-            children: [
-              if (widget.leading != null) Icon(widget.leading, size: widget.compact ? 16 : 17, color: t.text),
-              Text(
-                widget.label ?? '',
-                style: TextStyle(color: t.text, fontSize: widget.compact ? 12.5 : 13.5, fontWeight: FontWeight.w500),
-              ),
-            ],
+        ? LIcon(widget.icon!, size: big ? 20 : 18, color: t.text, weight: 2)
+        : Text(
+            widget.label ?? '',
+            maxLines: 1,
+            style: TextStyle(
+              color: t.text,
+              fontSize: big ? 14.5 : 13.5,
+              fontWeight: widget.held ? FontWeight.w600 : FontWeight.w500,
+              letterSpacing: 0.2,
+              height: 1.1,
+            ),
           );
     final cap = AnimatedContainer(
-      duration: const Duration(milliseconds: 80),
+      duration: const Duration(milliseconds: 90),
       height: h,
-      constraints: BoxConstraints(minWidth: widget.compact ? 34 : 40),
-      padding: EdgeInsets.symmetric(horizontal: widget.compact ? 9 : 12),
-      alignment: Alignment.center,
+      constraints: BoxConstraints(minWidth: widget.ghost ? h : (big ? 46 : 40)),
+      padding: EdgeInsets.symmetric(horizontal: widget.ghost ? 0 : (big ? 14 : 11)),
       transform: Matrix4.translationValues(0, _down ? 1 : 0, 0),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(h / 2 - 6),
+        color: widget.ghost && _down ? const Color(0x22FFFFFF) : null,
         gradient: widget.ghost
             ? null
             : LinearGradient(
@@ -256,12 +280,13 @@ class _KeyCapState extends State<KeyCap> {
                 end: Alignment.bottomCenter,
                 colors: _down ? [t.bottom, t.bottom] : [t.top, t.bottom],
               ),
-        border: Border.all(color: t.border, width: 1),
+        border: widget.ghost ? null : Border.all(color: t.border, width: 0.8),
         boxShadow: widget.ghost || _down
             ? null
-            : const [BoxShadow(color: Color(0x66000000), offset: Offset(0, 1.5), blurRadius: 2)],
+            : const [BoxShadow(color: Color(0x55000000), offset: Offset(0, 1), blurRadius: 1.5)],
       ),
-      child: child,
+      // 只占字的宽度（放进 Wrap 里也不会被拉满一整行），最窄 minWidth 时字居中
+      child: Center(widthFactor: 1, child: child),
     );
     final g = GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -278,35 +303,62 @@ class _KeyCapState extends State<KeyCap> {
   }
 }
 
-/// 一组键帽放在一个凹下去的小槽里
-class KeyGroup extends StatelessWidget {
-  const KeyGroup({super.key, required this.children});
+// ── 编辑页用的颜色（跟着日间 / 夜间） ────────────────────────────────────────
 
-  final List<Widget> children;
+Color get _cardFill => Neu.light ? const Color(0x66FFFFFF) : const Color(0x0EFFFFFF);
+Color get _cardBorder => Neu.light ? const Color(0x80FFFFFF) : const Color(0x12FFFFFF);
+Color get _line => Neu.light ? const Color(0x14000000) : const Color(0x10FFFFFF);
+
+/// 一个扁平的圆角按钮（编辑页、录入窗口用）：primary = 实心
+class _FlatButton extends StatelessWidget {
+  const _FlatButton({super.key, required this.onTap, required this.child, this.primary = false, this.height = 46});
+
+  final VoidCallback onTap;
+  final Widget child;
+  final bool primary;
+  final double height;
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(3),
+  Widget build(BuildContext context) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: () {
+      Sfx.press();
+      onTap();
+    },
+    child: Container(
+      height: height,
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: const Color(0xFF131417),
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(color: const Color(0xFF2A2C31)),
+        color: primary ? Neu.text : _cardFill,
+        borderRadius: BorderRadius.circular(height / 2),
+        border: primary ? null : Border.all(color: _cardBorder),
       ),
-      child: Row(mainAxisSize: MainAxisSize.min, spacing: 4, children: children),
-    );
-  }
+      child: DefaultTextStyle.merge(
+        style: TextStyle(
+          color: primary ? Neu.bg : Neu.text,
+          fontSize: 15,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 0.3,
+        ),
+        child: IconTheme.merge(
+          data: IconThemeData(color: primary ? Neu.bg : Neu.text),
+          child: child,
+        ),
+      ),
+    ),
+  );
 }
 
-// ── 编辑快捷键 ───────────────────────────────────────────────────────────────
+// ── 编辑键盘栏 ───────────────────────────────────────────────────────────────
 
 /// 打开编辑页：拖动排顺序、删除、点一个改、新建（录入组合键）。返回改好的列表（没改 = null）
 Future<List<Shortcut>?> showShortcutEditor(BuildContext context, RemoteApi? api, List<Shortcut> list) {
   return showModalBottomSheet<List<Shortcut>>(
     context: context,
     isScrollControlled: true,
-    backgroundColor: Neu.bg,
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+    backgroundColor: Neu.p.sheet,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
     builder: (_) => _ShortcutEditor(api: api, initial: list),
   );
 }
@@ -322,9 +374,7 @@ class _ShortcutEditor extends StatefulWidget {
 }
 
 class _ShortcutEditorState extends State<_ShortcutEditor> {
-  late final _list = [
-    for (final s in widget.initial) Shortcut(s.name, [...s.keys], s.color),
-  ];
+  late final _list = [for (final s in widget.initial) s.copy()];
   bool _changed = false;
 
   void _save() {
@@ -348,171 +398,195 @@ class _ShortcutEditorState extends State<_ShortcutEditor> {
     _save();
   }
 
+  Widget _row(int i) {
+    final s = _list[i];
+    final combo = comboLabel(s.keys);
+    return Container(
+      key: ObjectKey(s),
+      height: 56,
+      decoration: BoxDecoration(
+        border: i == 0 ? null : Border(top: BorderSide(color: _line, width: 0.8)),
+      ),
+      child: Row(
+        children: [
+          // 删除：红色圆圈里一道横线
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              Sfx.press();
+              setState(() => _list.removeAt(i));
+              _save();
+            },
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+              child: Container(
+                width: 22,
+                height: 22,
+                decoration: BoxDecoration(color: Neu.red, shape: BoxShape.circle),
+                child: const Center(child: LIcon(LineIcon.minus, size: 16, color: Colors.white, weight: 2.6)),
+              ),
+            ),
+          ),
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _edit(i),
+              child: Row(
+                children: [
+                  IgnorePointer(child: KeyCap.of(s, onTap: () {})),
+                  const SizedBox(width: 12),
+                  if (combo != s.name)
+                    Expanded(
+                      child: Text(
+                        combo,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: Neu.sub, fontSize: 13.5, letterSpacing: 0.2),
+                      ),
+                    )
+                  else
+                    const Spacer(),
+                ],
+              ),
+            ),
+          ),
+          ReorderableDragStartListener(
+            index: i,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 16, 16, 16),
+              child: LIcon(LineIcon.grip, size: 22, color: Neu.faint),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
-    return PopScope(
-      canPop: true,
-      onPopInvokedWithResult: (_, _) {},
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: media.size.height * 0.85),
-        child: SafeArea(
-          top: false,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(22, 18, 12, 4),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '快捷键',
-                        style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: Neu.text),
-                      ),
-                    ),
-                    NeuButton(
-                      key: const ValueKey('shortcut-done'),
-                      height: 38,
-                      radius: 19,
-                      padding: const EdgeInsets.symmetric(horizontal: 18),
-                      onTap: () => Navigator.pop(context, _changed ? _list : null),
-                      child: Center(
-                        child: Text(
-                          '完成',
-                          style: TextStyle(color: Neu.text, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                    ),
-                  ],
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: media.size.height * 0.88),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // 顶上的小横条
+            Center(
+              child: Container(
+                margin: const EdgeInsets.only(top: 8),
+                width: 36,
+                height: 5,
+                decoration: BoxDecoration(
+                  color: Neu.faint.withValues(alpha: 0.5),
+                  borderRadius: BorderRadius.circular(3),
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(22, 0, 22, 10),
-                child: Text('按住 ≡ 拖动排顺序，点一个可以改；手机、iPad 和电脑上的界面编辑器共用', style: TextStyle(color: Neu.sub, fontSize: 12.5)),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(22, 14, 16, 2),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '键盘栏',
+                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: Neu.text, letterSpacing: 0.5),
+                    ),
+                  ),
+                  _FlatButton(
+                    key: const ValueKey('shortcut-done'),
+                    height: 36,
+                    onTap: () => Navigator.pop(context, _changed ? _list : null),
+                    child: const Text('完成'),
+                  ),
+                ],
               ),
-              Flexible(
-                child: ReorderableListView.builder(
-                  shrinkWrap: true,
-                  buildDefaultDragHandles: false,
-                  padding: const EdgeInsets.symmetric(horizontal: 18),
-                  itemCount: _list.length,
-                  onReorderItem: (a, b) {
-                    setState(() {
-                      _list.insert(b, _list.removeAt(a));
-                    });
-                    _save();
-                  },
-                  proxyDecorator: (child, _, _) => Material(color: Colors.transparent, child: child),
-                  itemBuilder: (context, i) {
-                    final s = _list[i];
-                    return Padding(
-                      key: ObjectKey(s),
-                      padding: const EdgeInsets.symmetric(vertical: 5),
-                      child: NeuBox(
-                        radius: 18,
-                        padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
-                        child: Row(
-                          children: [
-                            ReorderableDragStartListener(
-                              index: i,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-                                child: Icon(Icons.drag_handle, color: Neu.faint, size: 20),
-                              ),
-                            ),
-                            Expanded(
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () => _edit(i),
-                                child: Row(
-                                  children: [
-                                    KeyCap(
-                                      label: s.name,
-                                      tone: KeyTone.of(s.color),
-                                      compact: true,
-                                      onTap: () => _edit(i),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Text(
-                                        comboLabel(s.keys),
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(color: Neu.sub, fontSize: 13),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: '删除',
-                              icon: Icon(Icons.close, color: Neu.red, size: 19),
-                              onPressed: () {
-                                setState(() => _list.removeAt(i));
-                                _save();
-                              },
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(22, 2, 22, 12),
+              child: Text(
+                '拖右边的 ≡ 排顺序，点一行修改。手机、iPad 和界面编辑器共用',
+                style: TextStyle(color: Neu.sub, fontSize: 12.5, height: 1.4),
+              ),
+            ),
+            Flexible(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: _cardFill,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: _cardBorder),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: ReorderableListView.builder(
+                    shrinkWrap: true,
+                    buildDefaultDragHandles: false,
+                    itemCount: _list.length,
+                    onReorderItem: (a, b) {
+                      setState(() => _list.insert(b, _list.removeAt(a)));
+                      _save();
+                    },
+                    // 拿起来的那一行：浮起来、带影子
+                    proxyDecorator: (child, _, _) => Material(
+                      color: Neu.p.dialog,
+                      elevation: 8,
+                      shadowColor: Colors.black54,
+                      borderRadius: BorderRadius.circular(14),
+                      child: child,
+                    ),
+                    itemBuilder: (context, i) => _row(i),
+                  ),
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 10, 18, 16),
-                child: Row(
-                  spacing: 12,
-                  children: [
-                    Expanded(
-                      child: NeuButton(
-                        key: const ValueKey('shortcut-add'),
-                        height: 48,
-                        radius: 24,
-                        onTap: () => _edit(),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          spacing: 6,
-                          children: [
-                            Icon(Icons.add, color: Neu.text, size: 20),
-                            Text(
-                              '新建快捷键',
-                              style: TextStyle(color: Neu.text, fontWeight: FontWeight.w600),
-                            ),
-                          ],
-                        ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+              child: Row(
+                spacing: 10,
+                children: [
+                  Expanded(
+                    child: _FlatButton(
+                      key: const ValueKey('shortcut-add'),
+                      primary: true,
+                      onTap: () => _edit(),
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        spacing: 6,
+                        children: [LIcon(LineIcon.plus, size: 18, weight: 2.2), Text('新建快捷键')],
                       ),
                     ),
-                    NeuButton(
-                      height: 48,
-                      radius: 24,
-                      padding: const EdgeInsets.symmetric(horizontal: 18),
-                      onTap: () {
-                        setState(() {
-                          _list
-                            ..clear()
-                            ..addAll(ShortcutStore.defaults());
-                        });
-                        _save();
-                      },
-                      child: Center(
-                        child: Text('恢复默认', style: TextStyle(color: Neu.sub)),
-                      ),
+                  ),
+                  _FlatButton(
+                    onTap: () {
+                      setState(() {
+                        _list
+                          ..clear()
+                          ..addAll(ShortcutStore.defaults());
+                      });
+                      _save();
+                    },
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 6,
+                      children: [LIcon(LineIcon.reset, size: 18), Text('恢复默认')],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-/// 新建 / 修改一个快捷键：录入组合键（点修饰键 + 在键盘上按一个键；接了实体键盘直接按组合键），起名字、选颜色
+// ── 新建 / 修改快捷键 ────────────────────────────────────────────────────────
+
+/// 录入组合键：点修饰键 + 在键盘上按一个键；接了实体键盘直接按组合键。可以起名字
 class ShortcutRecorder extends StatefulWidget {
   const ShortcutRecorder({super.key, this.initial});
 
@@ -528,7 +602,6 @@ class _ShortcutRecorderState extends State<ShortcutRecorder> {
   late final Set<String> _mods = {...?widget.initial?.keys.where(modifierKeys.contains)};
   late String? _main = widget.initial?.keys.where((k) => !modifierKeys.contains(k)).firstOrNull;
   late final _name = TextEditingController(text: widget.initial?.name ?? '');
-  late String _color = widget.initial?.color ?? 'purple';
   final _capture = TextEditingController(text: _sentinel);
   final _captureFocus = FocusNode();
   bool _resetting = false;
@@ -537,6 +610,37 @@ class _ShortcutRecorderState extends State<ShortcutRecorder> {
   late bool _namedByUser = widget.initial != null && widget.initial!.name != comboLabel(widget.initial!.keys);
 
   List<String> get _keys => [...modifierKeys.where(_mods.contains), ?_main];
+
+  static const _specials = [
+    'esc',
+    'tab',
+    'enter',
+    'space',
+    'backspace',
+    'delete',
+    'insert',
+    'home',
+    'end',
+    'pageup',
+    'pagedown',
+    'prtsc',
+    'left',
+    'up',
+    'down',
+    'right',
+    'f1',
+    'f2',
+    'f3',
+    'f4',
+    'f5',
+    'f6',
+    'f7',
+    'f8',
+    'f9',
+    'f10',
+    'f11',
+    'f12',
+  ];
 
   @override
   void initState() {
@@ -555,7 +659,7 @@ class _ShortcutRecorderState extends State<ShortcutRecorder> {
     super.dispose();
   }
 
-  void _setMain(String k) {
+  void _setMain(String? k) {
     setState(() => _main = k);
     _syncName();
   }
@@ -611,48 +715,69 @@ class _ShortcutRecorderState extends State<ShortcutRecorder> {
     return true;
   }
 
-  Widget _mod(String k) => _Pick(
-    label: keyLabel(k),
-    big: true,
-    selected: _mods.contains(k),
-    onTap: () {
-      setState(() => _mods.contains(k) ? _mods.remove(k) : _mods.add(k));
-      _syncName();
-    },
+  Widget _section(String text) => Padding(
+    padding: const EdgeInsets.fromLTRB(2, 18, 0, 8),
+    child: Text(
+      text,
+      style: TextStyle(color: Neu.sub, fontSize: 12.5, fontWeight: FontWeight.w600, letterSpacing: 0.6),
+    ),
   );
 
-  Widget _special(String k) => _Pick(label: keyLabel(k), selected: _main == k, onTap: () => _setMain(k));
+  /// 录入框里显示的：一个个小键帽，中间用 + 连起来
+  Widget _comboView(List<String> keys) => Wrap(
+    alignment: WrapAlignment.center,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    spacing: 6,
+    runSpacing: 6,
+    children: [
+      for (var i = 0; i < keys.length; i++) ...[
+        if (i > 0) LIcon(LineIcon.plus, size: 14, color: Neu.faint, weight: 2.2),
+        IgnorePointer(
+          child: KeyCap(label: keyLabel(keys[i]), icon: keyIcon(keys[i]), size: KeySize.regular, onTap: () {}),
+        ),
+      ],
+    ],
+  );
 
   @override
   Widget build(BuildContext context) {
     final keys = _keys;
     return Dialog(
       backgroundColor: Neu.p.dialog,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
+        constraints: const BoxConstraints(maxWidth: 440),
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+          padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
                 widget.initial == null ? '新建快捷键' : '修改快捷键',
-                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: Neu.text),
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Neu.text, letterSpacing: 0.5),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
               // 录入框：点一下弹出键盘，按的键显示在这里
               GestureDetector(
                 onTap: () => _captureFocus.requestFocus(),
                 child: AnimatedBuilder(
                   animation: _captureFocus,
-                  builder: (context, _) => NeuBox(
+                  builder: (context, _) => AnimatedContainer(
                     key: const ValueKey('shortcut-capture'),
-                    style: NeuStyle.inset,
-                    radius: 18,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
+                    duration: const Duration(milliseconds: 150),
+                    constraints: const BoxConstraints(minHeight: 88),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                    decoration: BoxDecoration(
+                      color: Neu.p.inset,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: _captureFocus.hasFocus ? Neu.text.withValues(alpha: 0.35) : _cardBorder,
+                        width: 1.2,
+                      ),
+                    ),
                     child: Stack(
                       alignment: Alignment.center,
                       children: [
@@ -673,63 +798,78 @@ class _ShortcutRecorderState extends State<ShortcutRecorder> {
                             ),
                           ),
                         ),
-                        Text(
-                          keys.isEmpty ? (_captureFocus.hasFocus ? '按下组合键…' : '点这里录入组合键') : comboLabel(keys),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: keys.isEmpty ? 15 : 20,
-                            fontWeight: keys.isEmpty ? FontWeight.w400 : FontWeight.w700,
-                            color: keys.isEmpty ? Neu.faint : Neu.text,
-                          ),
-                        ),
+                        if (keys.isEmpty)
+                          Text(
+                            _captureFocus.hasFocus ? '按下组合键' : '点这里，然后按组合键',
+                            style: TextStyle(fontSize: 15, color: Neu.faint, letterSpacing: 0.3),
+                          )
+                        else
+                          _comboView(keys),
                       ],
                     ),
                   ),
                 ),
               ),
               const SizedBox(height: 8),
-              Text('先点修饰键，再在键盘上按一个键；接了实体键盘直接按组合键。键盘上没有的键在下面选', style: TextStyle(color: Neu.sub, fontSize: 12)),
-              const SizedBox(height: 14),
-              Wrap(spacing: 10, runSpacing: 10, children: [for (final k in modifierKeys) _mod(k)]),
-              const SizedBox(height: 12),
-              Wrap(
+              Text(
+                '先点修饰键，再在键盘上按一个键；接了实体键盘可以直接按组合键',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Neu.faint, fontSize: 12, height: 1.4),
+              ),
+              _section('修饰键'),
+              Row(
                 spacing: 8,
-                runSpacing: 8,
                 children: [
-                  for (final k in const [
-                    'enter',
-                    'esc',
-                    'tab',
-                    'space',
-                    'backspace',
-                    'delete',
-                    'insert',
-                    'home',
-                    'end',
-                    'pageup',
-                    'pagedown',
-                    'left',
-                    'up',
-                    'down',
-                    'right',
-                    'prtsc',
-                  ])
-                    _special(k),
-                  for (var i = 1; i <= 12; i++) _special('f$i'),
+                  for (final k in modifierKeys)
+                    Expanded(
+                      child: _Choice(
+                        label: keyLabel(k),
+                        selected: _mods.contains(k),
+                        height: 42,
+                        onTap: () {
+                          setState(() => _mods.contains(k) ? _mods.remove(k) : _mods.add(k));
+                          _syncName();
+                        },
+                      ),
+                    ),
                 ],
               ),
-              const SizedBox(height: 16),
-              Text('名字', style: Neu.label),
-              const SizedBox(height: 6),
-              NeuBox(
-                style: NeuStyle.inset,
-                radius: 16,
+              _section('键盘上没有的键'),
+              LayoutBuilder(
+                builder: (context, box) {
+                  const cols = 6, gap = 6.0;
+                  final w = (box.maxWidth - gap * (cols - 1)) / cols;
+                  return Wrap(
+                    spacing: gap,
+                    runSpacing: gap,
+                    children: [
+                      for (final k in _specials)
+                        SizedBox(
+                          width: w,
+                          child: _Choice(
+                            label: keyLabel(k),
+                            icon: keyIcon(k),
+                            selected: _main == k,
+                            onTap: () => _setMain(_main == k ? null : k),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+              _section('名字'),
+              Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14),
+                decoration: BoxDecoration(
+                  color: _cardFill,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: _cardBorder),
+                ),
                 child: TextField(
                   key: const ValueKey('shortcut-name'),
                   controller: _name,
                   onChanged: (v) => _namedByUser = v.trim().isNotEmpty,
-                  style: TextStyle(color: Neu.text),
+                  style: TextStyle(color: Neu.text, fontSize: 15),
                   decoration: InputDecoration(
                     border: InputBorder.none,
                     hintText: '比如：新标签页',
@@ -737,77 +877,28 @@ class _ShortcutRecorderState extends State<ShortcutRecorder> {
                   ),
                 ),
               ),
-              const SizedBox(height: 14),
-              Text('颜色', style: Neu.label),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  for (final c in KeyTone.colors)
-                    GestureDetector(
-                      onTap: () => setState(() => _color = c),
-                      child: Container(
-                        width: 34,
-                        height: 34,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: KeyTone.of(c).swatch,
-                          border: Border.all(color: _color == c ? Neu.text : Colors.transparent, width: 2.5),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              if (keys.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                Row(
-                  spacing: 10,
-                  children: [
-                    Text('键盘栏上是这样：', style: Neu.label),
-                    Flexible(
-                      child: KeyCap(
-                        label: _name.text.trim().isEmpty ? comboLabel(keys) : _name.text.trim(),
-                        tone: KeyTone.of(_color),
-                        onTap: () {},
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-              const SizedBox(height: 18),
+              const SizedBox(height: 22),
               Row(
-                spacing: 12,
+                spacing: 10,
                 children: [
                   Expanded(
-                    child: NeuButton(
-                      height: 46,
-                      radius: 23,
-                      onTap: () => Navigator.pop(context),
-                      child: Center(
-                        child: Text('取消', style: TextStyle(color: Neu.sub)),
-                      ),
-                    ),
+                    child: _FlatButton(onTap: () => Navigator.pop(context), child: const Text('取消')),
                   ),
                   Expanded(
-                    child: NeuButton(
-                      key: const ValueKey('shortcut-save'),
-                      height: 46,
-                      radius: 23,
-                      onTap: () {
-                        if (keys.isEmpty) {
-                          _captureFocus.requestFocus();
-                          return;
-                        }
-                        final name = _name.text.trim();
-                        Navigator.pop(context, Shortcut(name.isEmpty ? comboLabel(keys) : name, keys, _color));
-                      },
-                      child: Center(
-                        child: Text(
-                          '保存',
-                          style: TextStyle(color: keys.isEmpty ? Neu.faint : Neu.text, fontWeight: FontWeight.w700),
-                        ),
+                    child: Opacity(
+                      opacity: keys.isEmpty ? 0.4 : 1,
+                      child: _FlatButton(
+                        key: const ValueKey('shortcut-save'),
+                        primary: true,
+                        onTap: () {
+                          if (keys.isEmpty) {
+                            _captureFocus.requestFocus();
+                            return;
+                          }
+                          final name = _name.text.trim();
+                          Navigator.pop(context, Shortcut(name.isEmpty ? comboLabel(keys) : name, keys));
+                        },
+                        child: const Text('保存'),
                       ),
                     ),
                   ),
@@ -821,53 +912,51 @@ class _ShortcutRecorderState extends State<ShortcutRecorder> {
   }
 }
 
-/// 录入窗口里的小选择键：比大按钮矮、光影小，排得密也不会糊在一起；选中 = 凹下去 + 一圈描边
-class _Pick extends StatelessWidget {
-  const _Pick({required this.label, required this.selected, required this.onTap, this.big = false});
+/// 录入窗口里的选择键：扁平小方块，选中 = 实心反色
+class _Choice extends StatelessWidget {
+  const _Choice({required this.label, required this.selected, required this.onTap, this.icon, this.height = 38});
 
   final String label;
-  final bool selected, big;
+  final LineIcon? icon;
+  final bool selected;
   final VoidCallback onTap;
+  final double height;
 
   @override
   Widget build(BuildContext context) {
-    final p = Neu.p;
+    final fg = selected ? Neu.bg : Neu.text;
     return GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: () {
         Sfx.press();
         onTap();
       },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 120),
-        height: big ? 40 : 34,
-        constraints: BoxConstraints(minWidth: big ? 64 : 44),
-        padding: EdgeInsets.symmetric(horizontal: big ? 16 : 11),
+        height: height,
+        alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: selected ? Color.alphaBlend(p.text.withValues(alpha: 0.14), p.inset) : null,
-          gradient: selected
-              ? null
-              : LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [p.raisedTop, p.raisedBottom],
+          color: selected ? Neu.text : _cardFill,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: selected ? Neu.text : _cardBorder),
+        ),
+        child: icon != null
+            ? LIcon(icon!, size: 17, color: fg, weight: 2)
+            : FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      color: fg,
+                      fontSize: 13.5,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      letterSpacing: 0.2,
+                    ),
+                  ),
                 ),
-          borderRadius: BorderRadius.circular(big ? 20 : 17),
-          border: Border.all(color: selected ? p.text.withValues(alpha: 0.55) : p.divider, width: selected ? 1.5 : 1),
-          boxShadow: selected
-              ? null
-              : [BoxShadow(color: p.shadow.withValues(alpha: 0.35), offset: const Offset(0, 2), blurRadius: 4)],
-        ),
-        child: Center(
-          widthFactor: 1,
-          child: Text(
-            label,
-            style: TextStyle(
-              color: selected ? p.strong : p.text,
-              fontSize: big ? 14 : 13,
-              fontWeight: big || selected ? FontWeight.w600 : FontWeight.w400,
-            ),
-          ),
-        ),
+              ),
       ),
     );
   }

@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../ui/line_icons.dart';
 import 'shortcuts.dart';
 
 /// 发给电脑的一条操作消息（会被转成 JSON 经数据通道发出去）
@@ -517,7 +518,7 @@ class _PointerPainter extends CustomPainter {
   bool shouldRepaint(_PointerPainter old) => old.tip != tip || old.size != size;
 }
 
-/// 键盘面板：一排常用按键 + 一个输入框（用手机自带输入法打字，中文也可以）
+/// 键盘面板：键盘上方一排按键（自己排顺序），打的字直接发到电脑（用手机自带输入法，中文也可以）
 class KeyboardPanel extends StatefulWidget {
   const KeyboardPanel({super.key, required this.send, required this.onClose, this.api});
 
@@ -532,7 +533,7 @@ class KeyboardPanel extends StatefulWidget {
 }
 
 /// 打字时键盘上方的快捷键栏。不显示输入框：打的字直接出现在电脑上正在用的输入框里。
-/// 快捷键栏可以收起成右边两个小按钮，不挡电脑上的输入框；iPad 横着一整排铺满，手机和 iPad 小键盘（浮动键盘）一排可滑
+/// 键盘栏可以收起成右边两个小按钮，不挡电脑上的输入框；iPad 普通键盘时键大一点，手机和 iPad 小键盘（浮动键盘）紧凑，放不下就左右滑
 class _KeyboardPanelState extends State<KeyboardPanel> {
   // 输入框里永远留一个看不见的字符：这样输入框"空了"还能按删除键，我们就知道要发退格
   static const _sentinel = '\u200B';
@@ -627,57 +628,33 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
     final tablet = media.size.shortestSide >= 600;
     // iPad 的小键盘（浮动键盘）不占屏幕底部：这时键盘栏贴在屏幕最下面，用和手机一样的紧凑样子
     final floating = tablet && media.viewInsets.bottom < 120;
-    final compact = !tablet || floating;
+    final size = tablet && !floating ? KeySize.regular : KeySize.compact;
+    final h = size == KeySize.regular ? 40.0 : 34.0;
 
-    KeyCap key(String label, List<String> keys) => KeyCap(label: label, compact: compact, onTap: () => _key(keys));
-    KeyCap mod(String k) => KeyCap(
-      label: keyLabel(k),
-      compact: compact,
-      tone: _held.contains(k) ? KeyTone.held : KeyTone.normal,
-      onTap: () => setState(() => _held.contains(k) ? _held.remove(k) : _held.add(k)),
+    Widget cap(Shortcut s) => KeyCap.of(
+      s,
+      size: size,
+      held: s.isModifier && _held.contains(s.keys.first),
+      onTap: s.isModifier
+          ? () => setState(() => _held.contains(s.keys.first) ? _held.remove(s.keys.first) : _held.add(s.keys.first))
+          : () => _key(s.keys),
     );
-    KeyCap side(IconData icon, String tip, VoidCallback onTap, {Key? k}) =>
-        KeyCap(key: k, icon: icon, tooltip: tip, compact: compact, ghost: true, onTap: onTap);
-
-    final left = [
-      KeyGroup(
-        children: [
-          key('Esc', ['esc']),
-          key('Tab', ['tab']),
-        ],
-      ),
-      KeyGroup(children: [for (final k in modifierKeys) mod(k)]),
-      KeyGroup(
-        children: [
-          key('←', ['left']),
-          key('↑', ['up']),
-          key('↓', ['down']),
-          key('→', ['right']),
-        ],
-      ),
-    ];
-    final right = [
-      if (_shortcuts.isNotEmpty)
-        KeyGroup(
-          children: [
-            for (final s in _shortcuts)
-              KeyCap(label: s.name, tone: KeyTone.of(s.color), compact: compact, onTap: () => _key(s.keys)),
-          ],
-        ),
-    ];
+    Widget side(LineIcon icon, String tip, VoidCallback onTap, {Key? k, bool solid = false}) => solid
+        ? KeyCap(key: k, icon: icon, tooltip: tip, size: size, onTap: onTap)
+        : KeyCap(key: k, icon: icon, tooltip: tip, size: size, ghost: true, onTap: onTap);
 
     return Container(
       // 收起时没有底色，只剩右边两个小按钮浮在画面上，不挡电脑上的输入框
       decoration: _open
           ? const BoxDecoration(
-              color: Color(0xF21B1C1F),
-              border: Border(top: BorderSide(color: Color(0xFF33363B))),
+              color: Color(0xF21C1D20),
+              border: Border(top: BorderSide(color: Color(0xFF303237), width: 0.8)),
             )
           : null,
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: 8, vertical: compact ? 5 : 7),
+          padding: EdgeInsets.fromLTRB(8, size == KeySize.regular ? 7 : 5, 6, size == KeySize.regular ? 7 : 5),
           child: Row(
             children: [
               // 真正收字的输入框：看不见，只用来接手机键盘打的字
@@ -705,40 +682,32 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
               ),
               Expanded(
                 child: _open
-                    ? LayoutBuilder(
-                        // 放得下就左右分开铺满（iPad），放不下就一排左右滑（手机）
-                        builder: (context, box) => SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(minWidth: box.maxWidth),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Row(spacing: 6, children: left),
-                                const SizedBox(width: 6),
-                                Row(spacing: 6, children: right),
-                              ],
-                            ),
-                          ),
+                    // 一整排按自己排的顺序；放不下就左右滑，✎ 在最后面
+                    ? SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          spacing: 6,
+                          children: [
+                            for (final s in _shortcuts) cap(s),
+                            side(LineIcon.pencil, '编辑键盘栏', _edit, k: const ValueKey('shortcut-edit')),
+                          ],
                         ),
                       )
-                    : const SizedBox(height: 32),
+                    : SizedBox(height: h),
               ),
-              const SizedBox(width: 6),
-              if (_open) ...[
-                side(Icons.edit_outlined, '编辑快捷键', _edit, k: const ValueKey('shortcut-edit')),
-                const SizedBox(width: 4),
-                side(Icons.expand_more, '收起快捷键栏', () => _setOpen(false), k: const ValueKey('shortcut-collapse')),
-              ] else
-                KeyCap(
-                  key: const ValueKey('shortcut-expand'),
-                  label: '快捷键',
-                  leading: Icons.keyboard_arrow_up,
-                  compact: true,
-                  onTap: () => _setOpen(true),
+              const SizedBox(width: 4),
+              if (_open)
+                side(LineIcon.chevronDown, '收起键盘栏', () => _setOpen(false), k: const ValueKey('shortcut-collapse'))
+              else
+                side(
+                  LineIcon.chevronUp,
+                  '展开键盘栏',
+                  () => _setOpen(true),
+                  k: const ValueKey('shortcut-expand'),
+                  solid: true,
                 ),
               const SizedBox(width: 4),
-              side(Icons.keyboard_hide_outlined, '收起键盘', widget.onClose),
+              side(LineIcon.keyboardHide, '收起键盘', widget.onClose, solid: !_open),
             ],
           ),
         ),
