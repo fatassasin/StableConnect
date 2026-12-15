@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
@@ -377,6 +379,96 @@ class _ShortcutEditorState extends State<_ShortcutEditor> {
   late final _list = [for (final s in widget.initial) s.copy()];
   bool _changed = false;
 
+  // ── 拖动排序 ──
+  // 不用 Flutter 自带的 ReorderableListView：它按整块屏幕的坐标算位置，界面编辑器里手机是缩小显示的，
+  // 拖起来的那一行会比鼠标跑得快、对不上。这里按列表自己的坐标算，缩小了也跟得住
+  static const _rowH = 56.0;
+  final _scroll = ScrollController();
+  final _viewportKey = GlobalKey();
+  int? _dragFrom; // 正在拖的那一行（拖之前的位置）
+  double _dragDy = 0; // 往下拖了多少（列表里的长度）
+  double _dragStartY = 0;
+  Offset _pointer = Offset.zero;
+  Timer? _autoScroll;
+
+  @override
+  void dispose() {
+    _autoScroll?.cancel();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// 手指在列表内容里的高度（算上已经滚过去的部分）
+  double _listY(Offset global) {
+    final box = _viewportKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.attached) return 0;
+    return box.globalToLocal(global).dy + (_scroll.hasClients ? _scroll.offset : 0);
+  }
+
+  int get _dragTo => (_dragFrom! + (_dragDy / _rowH).round()).clamp(0, _list.length - 1);
+
+  void _dragStart(int i, Offset global) {
+    Sfx.press();
+    _pointer = global;
+    setState(() {
+      _dragFrom = i;
+      _dragDy = 0;
+      _dragStartY = _listY(global);
+    });
+    _autoScroll?.cancel();
+    _autoScroll = Timer.periodic(const Duration(milliseconds: 16), (_) => _edgeScroll());
+  }
+
+  void _dragUpdate(Offset global) {
+    _pointer = global;
+    final before = _dragFrom == null ? null : _dragTo;
+    setState(() => _dragDy = _listY(global) - _dragStartY);
+    if (before != null && before != _dragTo) Sfx.tick(0.5); // 换到新位置时轻轻一响
+  }
+
+  /// 拖到列表上下边缘：列表跟着慢慢滚
+  void _edgeScroll() {
+    final box = _viewportKey.currentContext?.findRenderObject() as RenderBox?;
+    if (_dragFrom == null || box == null || !_scroll.hasClients) return;
+    final y = box.globalToLocal(_pointer).dy;
+    const edge = 48.0, fastest = 9.0;
+    final h = box.size.height;
+    final v = y < edge
+        ? -fastest * ((edge - y) / edge).clamp(0.0, 1.0)
+        : y > h - edge
+        ? fastest * ((y - (h - edge)) / edge).clamp(0.0, 1.0)
+        : 0.0;
+    if (v == 0) return;
+    final pos = _scroll.position;
+    final next = (pos.pixels + v).clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    if (next == pos.pixels) return;
+    _scroll.jumpTo(next);
+    setState(() => _dragDy = _listY(_pointer) - _dragStartY);
+  }
+
+  void _dragEnd() {
+    _autoScroll?.cancel();
+    final from = _dragFrom;
+    if (from == null) return;
+    final to = _dragTo;
+    setState(() {
+      if (to != from) _list.insert(to, _list.removeAt(from));
+      _dragFrom = null;
+      _dragDy = 0;
+    });
+    if (to != from) _save();
+  }
+
+  /// 拖动时其它行让位后在第几格
+  double _slot(int i) {
+    final from = _dragFrom;
+    if (from == null || i == from) return i.toDouble();
+    final to = _dragTo;
+    if (from < to && i > from && i <= to) return i - 1.0;
+    if (to < from && i >= to && i < from) return i + 1.0;
+    return i.toDouble();
+  }
+
   void _save() {
     _changed = true;
     ShortcutStore.save(widget.api, _list);
@@ -401,12 +493,20 @@ class _ShortcutEditorState extends State<_ShortcutEditor> {
   Widget _row(int i) {
     final s = _list[i];
     final combo = comboLabel(s.keys);
-    return Container(
-      key: ObjectKey(s),
-      height: 56,
-      decoration: BoxDecoration(
-        border: i == 0 ? null : Border(top: BorderSide(color: _line, width: 0.8)),
-      ),
+    final lifted = _dragFrom == i;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 150),
+      height: _rowH,
+      // 拿起来的那一行：浮起来、带影子；其它行上面一条细线（最上面那格没有）
+      decoration: lifted
+          ? BoxDecoration(
+              color: Neu.p.dialog,
+              borderRadius: BorderRadius.circular(14),
+              boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 18, offset: Offset(0, 6))],
+            )
+          : BoxDecoration(
+              border: _slot(i) == 0 ? null : Border(top: BorderSide(color: _line, width: 0.8)),
+            ),
       child: Row(
         children: [
           // 删除：红色圆圈里一道横线
@@ -450,8 +550,14 @@ class _ShortcutEditorState extends State<_ShortcutEditor> {
               ),
             ),
           ),
-          ReorderableDragStartListener(
-            index: i,
+          // 按住 ≡ 上下拖
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            dragStartBehavior: DragStartBehavior.down,
+            onVerticalDragStart: (d) => _dragStart(i, d.globalPosition),
+            onVerticalDragUpdate: (d) => _dragUpdate(d.globalPosition),
+            onVerticalDragEnd: (_) => _dragEnd(),
+            onVerticalDragCancel: _dragEnd,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(14, 16, 16, 16),
               child: LIcon(LineIcon.grip, size: 22, color: Neu.faint),
@@ -507,7 +613,7 @@ class _ShortcutEditorState extends State<_ShortcutEditor> {
             Padding(
               padding: const EdgeInsets.fromLTRB(22, 2, 22, 12),
               child: Text(
-                '拖右边的 ≡ 排顺序，点一行修改。手机、iPad 和界面编辑器共用',
+                '按住右边的 ≡ 上下拖排顺序，点一行修改。手机、iPad 和界面编辑器共用',
                 style: TextStyle(color: Neu.sub, fontSize: 12.5, height: 1.4),
               ),
             ),
@@ -521,23 +627,37 @@ class _ShortcutEditorState extends State<_ShortcutEditor> {
                     border: Border.all(color: _cardBorder),
                   ),
                   clipBehavior: Clip.antiAlias,
-                  child: ReorderableListView.builder(
-                    shrinkWrap: true,
-                    buildDefaultDragHandles: false,
-                    itemCount: _list.length,
-                    onReorderItem: (a, b) {
-                      setState(() => _list.insert(b, _list.removeAt(a)));
-                      _save();
-                    },
-                    // 拿起来的那一行：浮起来、带影子
-                    proxyDecorator: (child, _, _) => Material(
-                      color: Neu.p.dialog,
-                      elevation: 8,
-                      shadowColor: Colors.black54,
-                      borderRadius: BorderRadius.circular(14),
-                      child: child,
+                  child: SingleChildScrollView(
+                    key: _viewportKey,
+                    controller: _scroll,
+                    physics: _dragFrom == null ? null : const NeverScrollableScrollPhysics(),
+                    child: SizedBox(
+                      height: _list.length * _rowH,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          // 拿起来的那一行放最后画，盖在别的行上面
+                          for (final i in [
+                            for (var j = 0; j < _list.length; j++)
+                              if (j != _dragFrom) j,
+                            ?_dragFrom,
+                          ])
+                            AnimatedPositioned(
+                              key: ObjectKey(_list[i]),
+                              // 拖着的那一行紧跟手指；其它行让位、松手归位时滑一下
+                              duration: i == _dragFrom ? Duration.zero : const Duration(milliseconds: 180),
+                              curve: Curves.easeOutCubic,
+                              left: 0,
+                              right: 0,
+                              top: i == _dragFrom
+                                  ? (i * _rowH + _dragDy).clamp(-_rowH * 0.3, (_list.length - 0.7) * _rowH)
+                                  : _slot(i) * _rowH,
+                              height: _rowH,
+                              child: _row(i),
+                            ),
+                        ],
+                      ),
                     ),
-                    itemBuilder: (context, i) => _row(i),
                   ),
                 ),
               ),

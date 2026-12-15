@@ -167,29 +167,6 @@ Future<void> showLiveSettings(
                         : '直接看电脑现在的主屏，分辨率不变。',
                   ),
                   if (useVirtual) ...[
-                    _label('方向'),
-                    NeuGroup(
-                      children: [
-                        toggle(
-                          '跟随手机方向',
-                          '手机横过来，电脑屏幕也变成横的；竖过来就变成竖的',
-                          prefs.followPhone,
-                          (v) => change(() {
-                            prefs.followPhone = v;
-                            if (!v) prefs.portrait = phoneIsPortrait;
-                          }),
-                        ),
-                        if (!prefs.followPhone)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            child: NeuSegmented<bool>(
-                              items: const [(false, '横屏'), (true, '竖屏')],
-                              value: prefs.portrait,
-                              onChanged: (v) => change(() => prefs.portrait = v),
-                            ),
-                          ),
-                      ],
-                    ),
                     _label('分辨率方案（现在：$w×$h）'),
                     _chips([
                       for (final (i, r) in schemes.indexed)
@@ -384,6 +361,31 @@ Future<void> showLiveSettings(
                             onChanged: (v) => setSheet(() => prefs.stripSize = v),
                           ),
                         ],
+                      ],
+                    ),
+                  ],
+                  if (useVirtual) ...[
+                    _label('方向'),
+                    NeuGroup(
+                      children: [
+                        toggle(
+                          '跟随手机方向',
+                          '手机横过来，电脑屏幕也变成横的；竖过来就变成竖的',
+                          prefs.followPhone,
+                          (v) => change(() {
+                            prefs.followPhone = v;
+                            if (!v) prefs.portrait = phoneIsPortrait;
+                          }),
+                        ),
+                        if (!prefs.followPhone)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            child: NeuSegmented<bool>(
+                              items: const [(false, '横屏'), (true, '竖屏')],
+                              value: prefs.portrait,
+                              onChanged: (v) => change(() => prefs.portrait = v),
+                            ),
+                          ),
                       ],
                     ),
                   ],
