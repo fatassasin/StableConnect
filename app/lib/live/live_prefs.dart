@@ -95,6 +95,8 @@ class LivePrefs {
     this.stripPos = 0.5,
     this.stripSize = 1.0,
     this.pointerSize = 1.0,
+    this.handleX = 1.0,
+    this.handleY = 0.0,
     Set<String>? hiddenPresets,
   }) : hiddenPresets = hiddenPresets ?? {};
 
@@ -170,6 +172,9 @@ class LivePrefs {
 
   /// 模拟指针的大小倍数
   double pointerSize;
+
+  /// 工具栏收起后"三个点"按钮的位置（0–1：左→右、上→下，在安全区里算），默认右上角
+  double handleX, handleY;
 
   /// 不想看到的预设方案（"长×短"）
   Set<String> hiddenPresets;
@@ -273,6 +278,8 @@ class LivePrefs {
         stripPos: range(m['spos'], 0, 1, 0.5),
         stripSize: range(m['ssize'], stripSizeMin, stripSizeMax, 1.0),
         pointerSize: range(m['ptsz'], pointerSizeMin, pointerSizeMax, 1.0),
+        handleX: range(m['hx'], 0, 1, 1.0),
+        handleY: range(m['hy'], 0, 1, 0.0),
         hiddenPresets: {
           for (final h in (m['hide'] as List? ?? []))
             if (h is String) h,
@@ -334,6 +341,8 @@ class LivePrefs {
     'spos': stripPos,
     'ssize': stripSize,
     'ptsz': pointerSize,
+    'hx': handleX,
+    'hy': handleY,
     'hide': hiddenPresets.toList(),
   };
 

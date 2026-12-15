@@ -754,22 +754,47 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     return lines.join('\n');
   }
 
-  /// 工具栏收起后，右上角留一个半透明小按钮，点它把工具栏叫回来
+  /// 工具栏收起后留一个"三个点"小按钮（没有底色，图标带阴影，亮的画面上也看得见）：
+  /// 点它把工具栏叫回来；按住拖动可以放到任意位置，松手后记住（和电脑上的界面编辑器共用）
   Widget _barHandle() {
-    return Positioned(
-      top: 0,
-      right: 0,
+    const size = 48.0;
+    return Positioned.fill(
       child: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(6),
-          child: Material(
-            color: Colors.black38,
-            shape: const CircleBorder(),
-            child: IconButton(
-              icon: const Icon(Icons.more_horiz, color: Colors.white70),
-              tooltip: '显示工具栏',
-              onPressed: () => setState(() => _showBar = true),
-            ),
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final w = max(0.0, box.maxWidth - size), h = max(0.0, box.maxHeight - size);
+              return Stack(
+                children: [
+                  Positioned(
+                    left: _prefs.handleX * w,
+                    top: _prefs.handleY * h,
+                    child: GestureDetector(
+                      key: const ValueKey('bar-handle'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => setState(() => _showBar = true),
+                      onPanUpdate: (d) => setState(() {
+                        if (w > 0) _prefs.handleX = (_prefs.handleX + d.delta.dx / w).clamp(0.0, 1.0);
+                        if (h > 0) _prefs.handleY = (_prefs.handleY + d.delta.dy / h).clamp(0.0, 1.0);
+                      }),
+                      onPanEnd: (_) => _prefs.save(api: widget.api),
+                      child: const Tooltip(
+                        message: '显示工具栏（按住可拖动）',
+                        child: SizedBox.square(
+                          dimension: size,
+                          child: Icon(
+                            Icons.more_horiz,
+                            color: Colors.white,
+                            shadows: [Shadow(color: Colors.black87, blurRadius: 6)],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ),
