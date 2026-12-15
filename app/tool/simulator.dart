@@ -20,6 +20,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stableconnect/app_mode.dart';
@@ -384,8 +385,20 @@ class SimulatorAppState extends State<SimulatorApp> {
     super.dispose();
   }
 
-  void _rebuild() {
-    if (mounted) setState(() {});
+  void _rebuild() => _later(() {});
+
+  /// App 里的页面在打开 / 关掉的那一刻（正在搭界面）改了全屏、方向锁：这时不能马上刷新外面这一圈
+  /// （Flutter 会报错，打包好的编辑器里之后点设备就切不过去了），等这一帧画完再刷新
+  void _later(VoidCallback change) {
+    if (!mounted) return;
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.persistentCallbacks || phase == SchedulerPhase.midFrameMicrotasks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(change);
+      });
+    } else {
+      setState(change);
+    }
   }
 
   /// 换了深色 / 浅色：等 App 先换好配色，外面这一圈再跟着换
@@ -407,10 +420,10 @@ class SimulatorAppState extends State<SimulatorApp> {
   }
 
   /// App 锁了方向：现在的方向不允许的话，像真手机一样自动转过去
-  void _onLockChanged() {
-    if (!device.rotatable || _allowed(_landscape)) return _rebuild();
-    setState(() => _landscape = !_landscape);
-  }
+  void _onLockChanged() => _later(() {
+    // 等到真的刷新时再看现在的方向允不允许（中间可能又换了设备、又改了锁）
+    if (device.rotatable && !_allowed(_landscape) && _allowed(!_landscape)) _landscape = !_landscape;
+  });
 
   void rotate() {
     if (!device.rotatable || !_allowed(!_landscape)) return;

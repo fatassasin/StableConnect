@@ -4,7 +4,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stableconnect/api.dart';
+import 'package:stableconnect/app_mode.dart';
 import 'package:stableconnect/platform/device_shell.dart';
+import 'package:stableconnect/screens/live_screen.dart';
 
 import '../tool/simulator.dart';
 
@@ -101,6 +103,56 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     expect(seen.last.viewInsets.bottom, 0);
     await unmount(tester);
+  });
+
+  testWidgets('进了实时画面、退出实时画面后都能换设备', (tester) async {
+    AppMode.onServerPc = true;
+    addTearDown(() => AppMode.onServerPc = false);
+    tester.view.physicalSize = const Size(2400, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      const SimulatorApp(
+        autoToken: false,
+        app: MaterialApp(home: Scaffold(body: Text('home'))),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final sim = tester.state<SimulatorAppState>(find.byType(SimulatorApp));
+    final api = RemoteApi(host: '127.0.0.1', port: 1, token: 'x');
+    final seg = find.byKey(const ValueKey('device-choice'));
+
+    // 实时画面打开时会开全屏、锁方向；关掉时恢复。换设备 = App 从头打开 = 实时画面被关掉
+    Future<void> openLive() async {
+      tester
+          .state<NavigatorState>(find.byType(Navigator).last)
+          .push(MaterialPageRoute(builder: (_) => LiveScreen(api: api, preview: true)));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    Future<void> pick(String name) async {
+      await tester.tap(find.descendant(of: seg, matching: find.text(name)));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    await openLive();
+    expect(DeviceShell.immersive.value, isTrue);
+    await pick('iPad Pro 11"');
+    expect(sim.device.name, 'iPad Pro 11"');
+    expect(DeviceShell.immersive.value, isFalse);
+
+    await openLive();
+    tester.state<NavigatorState>(find.byType(Navigator).last).pop();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    await pick('电脑窗口');
+    expect(sim.device.name, '电脑窗口');
+    await pick('iPhone 16');
+    expect(sim.device.name, 'iPhone 16');
+    await unmount(tester);
+    DeviceShell.immersive.value = false;
   });
 
   testWidgets('电脑：横着、不转换鼠标、Windows 样式', (tester) async {
