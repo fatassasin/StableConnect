@@ -5,6 +5,7 @@ import '../screens/home_tab.dart' show actionIcon;
 import '../ui/neu.dart';
 import '../ui/reach_icons.dart';
 import '../ui/sfx.dart';
+import '../ui/toast.dart';
 import 'home_layout.dart';
 
 /// "编辑主页"：所有分组和按钮排成一列，按住右边的 ≡ 上下拖动排序
@@ -236,7 +237,7 @@ class LayoutEditorScreenState extends State<LayoutEditorScreen> {
       if (mounted) Navigator.of(context).pop(true);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('保存失败：$e')));
+        ReachToast.show(context, '保存失败', subtitle: '$e', kind: ToastKind.error);
       }
     } finally {
       if (mounted) setState(() => _saving = false);

@@ -85,8 +85,12 @@ class Sfx {
     }
   }();
 
+  /// 实时画面开着时（iPhone / iPad）不放界面音效，只震动。
+  /// 放音效的插件每放完一声就把手机的"声音通道"关掉，会把正在放的电脑声音和麦克风一起掐断
+  static bool live = false;
+
   static void _play(AudioPool? p, {double volume = 1}) {
-    if (p == null) return;
+    if (p == null || (live && Platform.isIOS)) return;
     unawaited(p.start(volume: volume).then((_) {}, onError: (_) {}));
   }
 

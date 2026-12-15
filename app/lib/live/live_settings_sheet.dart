@@ -23,6 +23,8 @@ Future<void> showLiveSettings(
   required bool virtualAvailable,
   StreamInfo? info,
   ValueListenable<ScreenScale>? screenScale,
+  String? notice,
+  VoidCallback? onClearNotice,
   required void Function({bool reconnect}) onChanged,
 }) {
   return showModalBottomSheet<void>(
@@ -36,6 +38,7 @@ Future<void> showLiveSettings(
     constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.85),
     builder: (context) {
       var editingSchemes = false; // 方案后面显示 ×
+      var shownNotice = notice; // 出错提示（最上面）；点 × 清掉
       return StatefulBuilder(
         builder: (context, setSheet) {
           void change(VoidCallback edit, {bool reconnect = false}) {
@@ -149,7 +152,15 @@ Future<void> showLiveSettings(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _label('看哪块屏幕', first: true),
+                  if (shownNotice != null)
+                    _NoticeCard(
+                      text: shownNotice!,
+                      onClear: () {
+                        setSheet(() => shownNotice = null);
+                        onClearNotice?.call();
+                      },
+                    ),
+                  _label('看哪块屏幕', first: shownNotice == null),
                   NeuSegmented<bool>(
                     items: const [(true, '虚拟屏幕'), (false, '电脑主屏')],
                     value: useVirtual,
@@ -167,6 +178,20 @@ Future<void> showLiveSettings(
                         ? '直接看电脑的主屏。分辨率和缩放可以在下面临时改。'
                         : '直接看电脑现在的主屏，分辨率不变。',
                   ),
+                  _label('画质'),
+                  NeuSegmented<String>(
+                    key: const ValueKey('quality-choice'),
+                    items: [for (final q in LivePrefs.qualities.keys) (q, q)],
+                    value: LivePrefs.qualities.containsKey(prefs.quality) ? prefs.quality : '标准',
+                    onChanged: (v) {
+                      if (v != prefs.quality) change(() => prefs.quality = v, reconnect: true);
+                    },
+                  ),
+                  _hint(() {
+                    final mbps = LivePrefs.qualities[prefs.quality] ?? 12;
+                    final gb = (mbps * 0.45).toStringAsFixed(mbps * 0.45 < 1 ? 1 : 0);
+                    return '最多 $mbps Mbps，满速时每小时约 $gb GB（画面不动时少得多）。换了马上重新连接。';
+                  }()),
                   if (useVirtual) ...[
                     _label('分辨率方案（现在：$w×$h）'),
                     _chips([
@@ -446,6 +471,18 @@ Future<void> showLiveSettings(
                         ),
                     ],
                   ),
+                  _label('声音'),
+                  NeuGroup(
+                    children: [
+                      toggle(
+                        '手机放声音时电脑静音',
+                        '喇叭开着时电脑自己不出声，声音只在手机上放；关掉喇叭或退出实时画面后电脑恢复原样',
+                        prefs.pcMute,
+                        (v) => change(() => prefs.pcMute = v),
+                        key: const ValueKey('pc-mute'),
+                      ),
+                    ],
+                  ),
                   _label('顶部工具栏'),
                   ToolbarStrip(
                     key: const ValueKey('toolbar-strip'),
@@ -469,6 +506,42 @@ Future<void> showLiveSettings(
       );
     },
   );
+}
+
+/// 设置最上面的出错提示：红色小图标 + 内容 + ×（清掉后同样的提示一天内不再出现）
+class _NoticeCard extends StatelessWidget {
+  const _NoticeCard({required this.text, required this.onClear});
+
+  final String text;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final red = Neu.light ? const Color(0xFFC8402E) : const Color(0xFFFFB4AA);
+    return NeuGroup(
+      key: const ValueKey('live-notice'),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 4, 6),
+          child: Row(
+            children: [
+              Icon(Icons.error_outline, size: 20, color: red),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(text, style: TextStyle(fontSize: 13.5, height: 1.4, color: Neu.text)),
+              ),
+              IconButton(
+                key: const ValueKey('live-notice-clear'),
+                icon: Icon(Icons.close, size: 20, color: Neu.sub),
+                tooltip: '清掉（一天内不再提示）',
+                onPressed: onClear,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 /// 一组小标题（灰色小字）

@@ -40,7 +40,7 @@ class LiveScreen extends StatefulWidget {
 typedef _Display = ({int w, int h, int scale, bool solo, bool cursor});
 
 /// 画质档位：名字 → 最高码率（Mbps）。网不好时电脑会在这个基础上自动往下降
-const _qualities = {'省流': 2, '流畅': 6, '标准': 12, '清晰': 20};
+const _qualities = LivePrefs.qualities;
 
 class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   final _renderer = RTCVideoRenderer();
@@ -72,6 +72,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   Completer<void>? _aliveAbort; // 断开"在线"连接（/api/stream/alive）用
 
   LivePrefs _prefs = LivePrefs();
+  bool _prefsReady = false; // 设置读到之前工具栏不放按钮（不然先闪一下默认的按钮和顺序）
   StreamInfo? _info;
   bool _ready = false;
 
@@ -103,6 +104,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     DeviceShell.setImmersive(true);
+    if (!widget.preview) Sfx.live = true;
     // 看画面时手机不会自动锁屏；离开这个页面就恢复
     if (!widget.preview) WakelockPlus.enable();
     _renderer.onResize = () {
@@ -125,6 +127,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     final prefs = LivePrefs.load(api: widget.api);
     final info = widget.api.streamInfo().then<StreamInfo?>((i) => i).catchError((_) => null); // 老版本电脑端没有这个接口
     _prefs = await prefs;
+    if (mounted) setState(() => _prefsReady = true);
     _info = await info;
     await rendererReady;
     if (!widget.preview) unawaited(LivePrefs.markLive(true)); // 下次打开 App 可以直接回到这里
@@ -141,6 +144,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     DeviceShell.setImmersive(false);
     DeviceShell.setPreferredOrientations([]);
     _handleTimer?.cancel();
+    if (!widget.preview) Sfx.live = false;
     _stopMic(tell: false);
     _audioSession(leaving: true);
     _screenScale.dispose();
@@ -214,21 +218,19 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   MediaStream? _micStream; // 手机麦克风（开着时）
   String? _sessionMode;
   bool _micStarting = false; // 正在等麦克风权限 / 打开
-  bool _micTold = false; // "麦克风已打开"的提示只说一次
 
   /// iPhone / iPad 的声音模式：
   ///   开着麦克风：边录边放（扬声器外放，不走听筒）；
-  ///   只开喇叭：只放（侧边静音开关拨下也响，和手机上别的声音混着放）；
-  ///   都关 / 离开实时画面：换回界面音效用的"环境音"（静音开关拨下时不响）
+  ///   没开麦克风：只放（侧边静音开关拨下也响，和手机上别的声音混着放）；
+  ///   离开实时画面：换回界面音效用的"环境音"（静音开关拨下时不响）
   Future<void> _audioSession({bool leaving = false}) async {
     if (widget.preview || !Platform.isIOS) return;
+    // 喇叭关着也留在"播放"模式（声音通道一直连着，中途换模式会把它弄断），只是不出声
     final mode = leaving
         ? 'ambient'
         : _micStream != null
         ? 'talk'
-        : _prefs.pcAudio
-        ? 'play'
-        : 'ambient';
+        : 'play';
     if (mode == _sessionMode) return;
     _sessionMode = mode;
     try {
@@ -262,8 +264,9 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     }
   }
 
-  /// 告诉电脑：喇叭（要不要电脑的声音）、麦克风（手机的声音要不要放进电脑的虚拟麦克风）
-  void _sendSound() => _send({'t': 'sound', 'pc': _prefs.pcAudio, 'mic': _micStream != null});
+  /// 告诉电脑：喇叭（要不要电脑的声音）、麦克风（手机的声音要不要放进电脑的虚拟麦克风）、
+  /// 喇叭开着时电脑要不要静音
+  void _sendSound() => _send({'t': 'sound', 'pc': _prefs.pcAudio, 'mic': _micStream != null, 'pcMute': _prefs.pcMute});
 
   void _toggleSpeaker() {
     setState(() => _prefs.pcAudio = !_prefs.pcAudio);
@@ -555,9 +558,6 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
               _prefs.save(api: widget.api);
               _stopMic();
               _showMessage(m['why'] as String? ?? '电脑那边用不了麦克风');
-            } else if (!_micTold) {
-              _micTold = true;
-              _showMessage('麦克风已打开：电脑上的会议软件把麦克风选成 ${m['device'] ?? 'CABLE Output'}');
             }
           case 'error':
             _serverStatus = null;
@@ -567,8 +567,24 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
-  void _showMessage(String text) {
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(text)));
+  /// 出错提示：放在"实时画面设置"最上面（不盖画面），点 × 清掉；清掉的同样提示一天内不再显示。
+  /// 有提示没看时，工具栏的设置按钮（齿轮）和收起后的三个点上亮一个小红点
+  String? _notice;
+
+  Future<void> _showMessage(String text) async {
+    if (await LivePrefs.noticeMuted(text) || !mounted) return;
+    setState(() => _notice = text);
+  }
+
+  /// 自动测试用：假装电脑那边来了一条出错提示
+  @visibleForTesting
+  Future<void> showNoticeForTest(String text) => _showMessage(text);
+
+  void _clearNotice() {
+    final text = _notice;
+    if (text == null) return;
+    setState(() => _notice = null);
+    unawaited(LivePrefs.muteNotice(text));
   }
 
   void _send(Map<String, Object?> message) {
@@ -685,6 +701,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       virtualAvailable: _virtualAvailable,
       info: _info,
       screenScale: _screenScale,
+      notice: _notice,
+      onClearNotice: _clearNotice,
       onChanged: ({bool reconnect = false}) {
         _prefs.save(api: widget.api);
         _applyOrientationLock();
@@ -981,7 +999,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     final scale = _prefs.handleSize;
     // 点得到的范围：至少 40，点越大范围越大
     final size = max(40.0, 48.0 * scale);
-    final hidden = _handleHidden && _prefs.handleAutoHide;
+    final hidden = _handleHidden && _prefs.handleAutoHide && _notice == null; // 有提示没看时不淡出
     return Positioned.fill(
       child: SafeArea(
         child: Padding(
@@ -1014,7 +1032,27 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                             message: '显示工具栏（按住可拖动）',
                             child: SizedBox.square(
                               dimension: size,
-                              child: Center(child: _AdaptiveDots(scale: scale)),
+                              child: Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  _AdaptiveDots(scale: scale),
+                                  // 有出错提示没看：右上角一个小红点（点开工具栏就看到）
+                                  if (_notice != null)
+                                    Positioned(
+                                      top: size / 2 - 10 * scale,
+                                      right: size / 2 - 15 * scale,
+                                      child: Container(
+                                        key: const ValueKey('bar-handle-alert'),
+                                        width: 6 * scale + 2,
+                                        height: 6 * scale + 2,
+                                        decoration: const BoxDecoration(
+                                          color: Color(0xFFFF5A4A),
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -1152,7 +1190,13 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       case 'settings':
         return IconButton(
           key: const ValueKey('bar-settings'),
-          icon: const Icon(Icons.settings, color: white),
+          icon: Badge(
+            key: const ValueKey('bar-settings-alert'),
+            isLabelVisible: _notice != null,
+            smallSize: 8,
+            backgroundColor: const Color(0xFFFF5A4A),
+            child: const Icon(Icons.settings, color: white),
+          ),
           tooltip: '实时画面设置（屏幕、分辨率、操作方式、顶部放哪些按钮）',
           onPressed: _ready ? _openSettings : null,
         );
@@ -1182,48 +1226,48 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   }
 
   Widget _topBar(BuildContext context, NetHealth health) {
+    return Positioned(top: 0, left: 0, right: 0, child: _topBarBody(context, health));
+  }
+
+  Widget _topBarBody(BuildContext context, NetHealth health) {
     const white = Colors.white;
-    return Positioned(
-      top: 0,
-      left: 0,
-      right: 0,
-      child: Container(
-        color: Colors.black54,
-        child: SafeArea(
-          bottom: false,
-          child: IconButtonTheme(
-            // 按钮紧凑一点，竖着拿手机时一排也放得下
-            data: IconButtonThemeData(style: IconButton.styleFrom(visualDensity: VisualDensity.compact)),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
+    return Container(
+      color: Colors.black54,
+      child: SafeArea(
+        bottom: false,
+        child: IconButtonTheme(
+          // 按钮紧凑一点，竖着拿手机时一排也放得下
+          data: IconButtonThemeData(style: IconButton.styleFrom(visualDensity: VisualDensity.compact)),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.close, color: white),
+                    tooltip: '关闭',
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                  Expanded(
+                    child: Align(alignment: Alignment.centerLeft, child: _resolutionMenu()),
+                  ),
+                  if (_zoom > 1.01)
                     IconButton(
-                      icon: const Icon(Icons.close, color: white),
-                      tooltip: '关闭',
-                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.zoom_out_map, color: white),
+                      tooltip: '还原画面大小',
+                      onPressed: () => setState(_resetZoom),
                     ),
-                    Expanded(
-                      child: Align(alignment: Alignment.centerLeft, child: _resolutionMenu()),
-                    ),
-                    if (_zoom > 1.01)
-                      IconButton(
-                        icon: const Icon(Icons.zoom_out_map, color: white),
-                        tooltip: '还原画面大小',
-                        onPressed: () => setState(_resetZoom),
-                      ),
+                  if (_prefsReady)
                     for (final item in _prefs.bar) ?_barButton(item),
-                    IconButton(
-                      icon: const Icon(Icons.expand_less, color: white),
-                      tooltip: '收起工具栏',
-                      onPressed: _collapseBar,
-                    ),
-                  ],
-                ),
-                _netLine(health),
-              ],
-            ),
+                  IconButton(
+                    icon: const Icon(Icons.expand_less, color: white),
+                    tooltip: '收起工具栏',
+                    onPressed: _collapseBar,
+                  ),
+                ],
+              ),
+              _netLine(health),
+            ],
           ),
         ),
       ),

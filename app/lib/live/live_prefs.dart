@@ -88,6 +88,7 @@ class LivePrefs {
     this.autoQuality = true,
     this.pcAudio = true,
     this.mic = false,
+    this.pcMute = false,
     List<String>? barOrder,
     Set<String>? barOff,
     this.netWhenCollapsed = false,
@@ -162,6 +163,9 @@ class LivePrefs {
 
   /// 麦克风：手机录的声音传到电脑，电脑上当麦克风用（多用约 0.1 Mbps）。按钮藏起来也记着开没开
   bool mic;
+
+  /// 手机放电脑声音（喇叭开着）时，电脑自己静音；关掉喇叭或退出实时画面后恢复
+  bool pcMute;
 
   /// 顶部工具栏里按钮的顺序（全部按钮，藏起来的也在）；关闭、分辨率、收起总在两头
   List<String> barOrder;
@@ -258,6 +262,10 @@ class LivePrefs {
 
   /// 不操作多少秒后淡出
   int handleHideSecs;
+
+  /// 画质档位 → 码率上限（Mbps）
+  static const qualities = {'省流': 2, '流畅': 6, '标准': 12, '清晰': 20};
+
   static const handleHideChoices = [3, 5, 10, 30];
   static const handleSizeMin = 0.6, handleSizeMax = 2.0;
 
@@ -356,6 +364,7 @@ class LivePrefs {
         autoQuality: m['aq'] as bool? ?? true,
         pcAudio: m['audio'] as bool? ?? true,
         mic: m['mic'] as bool? ?? false,
+        pcMute: m['pcmute'] as bool? ?? false,
         barOrder: _fixOrder(m['barOrder']),
         barOff: m['barOff'] is List
             ? {
@@ -396,6 +405,41 @@ class LivePrefs {
   Future<void> _saveLocal() => _storage.write(key: _key, value: jsonEncode(toJson()));
 
   /// 记下"现在在不在实时画面"，下次打开 App 时用
+  // ── 实时画面里清掉的提示：同样的提示一天内不再显示（存在手机上） ──
+
+  static const _mutedKey = 'live_muted_notices';
+  static const muteFor = Duration(days: 1);
+  static Map<String, int>? _muted; // 提示内容 → 清掉的时间（毫秒）
+
+  static Future<Map<String, int>> _loadMuted() async {
+    if (_muted != null) return _muted!;
+    final m = <String, int>{};
+    try {
+      final raw = await _storage.read(key: _mutedKey);
+      if (raw != null) {
+        (jsonDecode(raw) as Map<String, dynamic>).forEach((k, v) => m[k] = (v as num).toInt());
+      }
+    } catch (_) {}
+    return _muted ??= m;
+  }
+
+  /// 这条提示是不是一天内被清掉过
+  static Future<bool> noticeMuted(String text) async {
+    final at = (await _loadMuted())[text];
+    return at != null && DateTime.now().millisecondsSinceEpoch - at < muteFor.inMilliseconds;
+  }
+
+  /// 清掉这条提示：一天内不再显示（顺便扔掉过期的记录）
+  static Future<void> muteNotice(String text) async {
+    final m = await _loadMuted();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    m.removeWhere((_, at) => now - at >= muteFor.inMilliseconds);
+    m[text] = now;
+    try {
+      await _storage.write(key: _mutedKey, value: jsonEncode(m));
+    } catch (_) {}
+  }
+
   static Future<void> markLive(bool live) async {
     try {
       await _storage.write(key: _lastKey, value: live ? '1' : '0');
@@ -431,6 +475,7 @@ class LivePrefs {
     'aq': autoQuality,
     'audio': pcAudio,
     'mic': mic,
+    'pcmute': pcMute,
     'barOrder': barOrder,
     'barOff': [...barOff],
     'netf': netWhenCollapsed,

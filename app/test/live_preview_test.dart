@@ -33,6 +33,122 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets('设置读到之前工具栏不放按钮（不会先闪一下默认的按钮和顺序）', (t) async {
+    t.view.physicalSize = const Size(1179, 2556);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    final api = RemoteApi(host: '127.0.0.1', port: 1, token: 'x');
+    await t.pumpWidget(MaterialApp(home: LiveScreen(api: api, preview: true)));
+    expect(find.byKey(const ValueKey('bar-speaker')), findsNothing);
+    expect(find.byKey(const ValueKey('bar-mic')), findsNothing);
+    expect(find.byTooltip('收起工具栏'), findsOneWidget); // 工具栏本身在，只是先空着
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 500)));
+    await t.pump();
+    expect(find.byKey(const ValueKey('bar-speaker')), findsOneWidget);
+    expect(find.byKey(const ValueKey('bar-mic')), findsOneWidget);
+    await t.pump(const Duration(seconds: 4)); // 工具栏自动收起的计时走完
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('实时画面设置里可以选画质，顶部工具栏跟着变', (t) async {
+    t.view.physicalSize = const Size(1179, 2556);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    final api = RemoteApi(host: '127.0.0.1', port: 1, token: 'x');
+    await t.runAsync(() async {
+      await t.pumpWidget(MaterialApp(home: LiveScreen(api: api, preview: true)));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await t.pump();
+    expect(find.descendant(of: find.byKey(const ValueKey('bar-quality')), matching: find.text('标准')), findsOneWidget);
+    await t.tap(find.byIcon(Icons.settings));
+    await t.pumpAndSettle();
+    final choice = find.byKey(const ValueKey('quality-choice'));
+    await t.scrollUntilVisible(choice, 300, scrollable: find.byType(Scrollable).last);
+    expect(find.textContaining('最多 12 Mbps'), findsOneWidget);
+    await t.tap(find.descendant(of: choice, matching: find.text('清晰')));
+    await t.pump();
+    expect(find.textContaining('最多 20 Mbps'), findsOneWidget);
+    Navigator.of(t.element(choice)).pop();
+    await t.pumpAndSettle();
+    expect(find.descendant(of: find.byKey(const ValueKey('bar-quality')), matching: find.text('清晰')), findsOneWidget);
+    await t.pump(const Duration(seconds: 4)); // 重新连接后工具栏自动收起的计时走完
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('出错提示放在实时画面设置最上面，不盖画面；齿轮和三个点上有小红点；清掉后一天内同样的不再出现', (t) async {
+    t.view.physicalSize = const Size(1179, 2556);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    final api = RemoteApi(host: '127.0.0.1', port: 1, token: 'x');
+    await t.runAsync(() async {
+      await t.pumpWidget(MaterialApp(home: LiveScreen(api: api, preview: true)));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await t.pump();
+    bool settingsDot() => t.widget<Badge>(find.byKey(const ValueKey('bar-settings-alert'))).isLabelVisible;
+    expect(settingsDot(), isFalse);
+    final state = t.state(find.byType(LiveScreen)) as dynamic;
+    await t.runAsync(() => state.showNoticeForTest('电脑上还没装虚拟麦克风') as Future<void>);
+    await t.pump();
+    final notice = find.byKey(const ValueKey('live-notice'));
+    expect(notice, findsNothing); // 画面上不显示
+    expect(settingsDot(), isTrue);
+    // 收起工具栏：三个点上也有小红点
+    await t.tap(find.byTooltip('收起工具栏'));
+    await t.pump();
+    expect(find.byKey(const ValueKey('bar-handle-alert')), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('bar-handle')));
+    await t.pump();
+    // 打开设置：最上面就是提示
+    await t.tap(find.byKey(const ValueKey('bar-settings')));
+    await t.pumpAndSettle();
+    expect(notice, findsOneWidget);
+    expect(find.text('电脑上还没装虚拟麦克风'), findsOneWidget);
+    expect(t.getTopLeft(notice).dy, lessThan(t.getTopLeft(find.text('看哪块屏幕')).dy));
+    await t.tap(find.byKey(const ValueKey('live-notice-clear')));
+    await t.pump();
+    expect(notice, findsNothing);
+    expect(settingsDot(), isFalse);
+    Navigator.of(t.element(find.text('看哪块屏幕'))).pop();
+    await t.pumpAndSettle();
+    // 同样的提示再来：不提示；别的提示照常
+    await t.runAsync(() => state.showNoticeForTest('电脑上还没装虚拟麦克风') as Future<void>);
+    await t.pump();
+    expect(settingsDot(), isFalse);
+    await t.runAsync(() => state.showNoticeForTest('电脑那边出错了') as Future<void>);
+    await t.pump();
+    expect(settingsDot(), isTrue);
+    await t.pump(const Duration(seconds: 4));
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('实时画面设置：画质在分辨率上面；下面有"手机放声音时电脑静音"', (t) async {
+    t.view.physicalSize = const Size(1179, 2556);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    final api = RemoteApi(host: '127.0.0.1', port: 1, token: 'x');
+    await t.runAsync(() async {
+      await t.pumpWidget(MaterialApp(home: LiveScreen(api: api, preview: true)));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await t.pump();
+    await t.tap(find.byIcon(Icons.settings));
+    await t.pumpAndSettle();
+    final quality = find.byKey(const ValueKey('quality-choice'));
+    final screen = find.text('看哪块屏幕');
+    expect(t.getTopLeft(quality).dy, greaterThan(t.getTopLeft(screen).dy));
+    final mute = find.byKey(const ValueKey('pc-mute'));
+    await t.scrollUntilVisible(mute, 300, scrollable: find.byType(Scrollable).last);
+    expect(find.text('手机放声音时电脑静音'), findsOneWidget);
+    await t.tap(mute);
+    await t.pump();
+    Navigator.of(t.element(mute)).pop();
+    await t.pumpAndSettle();
+    await t.pump(const Duration(seconds: 4));
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('实时画面设置里勾上"隐藏网络信息"：工具栏和收起后都不显示连接情况', (t) async {
     t.view.physicalSize = const Size(1179, 2556);
     t.view.devicePixelRatio = 3;
