@@ -31,8 +31,6 @@ namespace StableConnect.Remote;
 /// </summary>
 public static class ScreenStream
 {
-    /// <summary>"虚拟屏幕当主屏"能不能用。现在不能：换主屏后合成触摸落到别的显示器上，修好再打开</summary>
-    public const bool PrimaryModeWorks = false;
 
     /// <summary>
     /// Virtual=true 时看虚拟屏幕（Width×Height），否则看电脑主屏（Width/Height 为 0 = 保持原样）。

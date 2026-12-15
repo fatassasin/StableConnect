@@ -42,7 +42,6 @@ public sealed class InputInjector : IDisposable
     {
         this.target = target;
         this.log = log;
-        SetTest();
         LogTarget();
     }
 
@@ -51,9 +50,7 @@ public sealed class InputInjector : IDisposable
         lock (gate)
         {
             ReleaseAllTouches();
-            ReleaseMouseFinger();
             target = screen;
-            SetTest();
         }
         LogTarget();
     }
@@ -64,56 +61,7 @@ public sealed class InputInjector : IDisposable
         log($"操作：点击范围 {target.Width}×{target.Height}，左上角在 ({target.X},{target.Y})；整个桌面 ({vx},{vy}) {vw}×{vh}");
         var sh = DisplayTopology.Shift;
         if (sh != (0, 0))
-            log($"操作：虚拟屏幕当主屏中（整个桌面比原来挪了 ({-sh.X},{-sh.Y})），触摸方式 = {touchMode}");
-    }
-
-    // ── 主屏触摸试验 ──────────────────────────────────────────────────────────
-    // 虚拟屏幕被设成主屏后，Windows 放合成触摸的手指时还是按换主屏之前的桌面布局来（查到的触摸范围是新的，
-    // 但手指实际按旧布局落下：点手机中央会落到原来主屏的左边）。data\touch-test.txt 存在时才允许换主屏，
-    // 文件里写触摸方式（不写 = fix）：
-    //   fix   = 按换主屏之前的布局换算坐标
-    //   abs   = 不换算，按现在的位置
-    //   mouse = 不用合成触摸，单指当鼠标（按下 = 左键按下，拖动 = 移动，抬起 = 松开）
-
-    /// <summary>试验开关文件（遥控器启动时设好路径）</summary>
-    public static string TestFile = "";
-
-    public static bool TestOn => TestFile.Length > 0 && File.Exists(TestFile);
-
-    string touchMode = "fix";
-    long? mouseFinger;                // mouse 方式下当鼠标用的那根手指
-
-    void SetTest()
-    {
-        touchMode = "fix";
-        if (!TestOn) return;
-        try
-        {
-            var m = File.ReadAllText(TestFile).Trim().ToLowerInvariant();
-            if (m is "abs" or "mouse") touchMode = m;
-        }
-        catch (IOException) { }
-    }
-
-    void ReleaseMouseFinger()
-    {
-        if (mouseFinger == null) return;
-        Button("left", false);
-        mouseFinger = null;
-    }
-
-    void TouchAsMouse(JsonElement points)
-    {
-        foreach (var p in points.EnumerateArray())
-        {
-            long id = p.GetProperty("id").GetInt64();
-            string s = p.GetProperty("s").GetString() ?? "move";
-            if (mouseFinger != null && id != mouseFinger) continue; // 只认第一根手指
-            if (mouseFinger == null && s != "down") continue;
-            MoveTo(target.X + Num(p, "x") * target.Width, target.Y + Num(p, "y") * target.Height);
-            if (s == "down") { mouseFinger = id; Button("left", true); }
-            else if (s == "up") { Button("left", false); mouseFinger = null; }
-        }
+            log($"操作：虚拟屏幕当主屏中（整个桌面比原来挪了 ({-sh.X},{-sh.Y})），触摸坐标按原来的布局换算");
     }
 
     /// <summary>这一段收到的操作次数，例如"触摸 12、鼠标移动 30"；一条都没有时说明消息没到电脑</summary>
@@ -238,7 +186,6 @@ public sealed class InputInjector : IDisposable
 
     void Touch(JsonElement points)
     {
-        if (touchMode == "mouse" && DisplayTopology.Shift != (0, 0)) { TouchAsMouse(points); return; }
         var at = target;
         if (touchDevice == IntPtr.Zero)
         {
@@ -298,76 +245,22 @@ public sealed class InputInjector : IDisposable
     const uint MaxContacts = 10;
 
     // ── 换主屏后的坐标换算 ─────────────────────────────────────────────────────
-    // 换主屏 = 整个桌面挪了一下，但 Windows 放合成触摸手指时还按挪之前的位置算。所以坐标要加回挪走的那一段。
+    // 虚拟屏幕设成主屏 = 整个桌面挪了一下。Windows 查到的触摸范围是新的，但放合成触摸的手指时还按挪之前的
+    // 布局算（不换算的话，点手机中央会落到原来主屏的左边）。所以坐标要加回挪走的那一段。
     // 每次新的一下都重新取（中途重连、恢复原来的显示器都会变），变了才写运行记录。
 
     (int X, int Y) shift;
-    bool shiftLogged;
 
     void CheckShift()
     {
-        (int X, int Y) now = touchMode == "fix" ? DisplayTopology.Shift : (0, 0);
-        if (now == shift && shiftLogged) return;
+        var now = DisplayTopology.Shift;
+        if (now == shift) return;
         shift = now;
-        shiftLogged = true;
-        var r = DeviceRect();
-        var d = Desktop();
-        log($"触摸：坐标{(now == (0, 0) ? "不换算" : $"整体加 ({now.X},{now.Y})（按换主屏前的布局）")}；" +
-            $"Windows 说触摸范围 {(r is { } rr ? Fmt(rr) : "查不到")}，现在桌面 {Fmt(d)}");
-    }
-
-    /// <summary>现在的整个桌面（所有显示器拼起来）</summary>
-    static RECT Desktop()
-    {
-        int vx = GetSystemMetrics(76), vy = GetSystemMetrics(77);
-        return new RECT { Left = vx, Top = vy, Right = vx + GetSystemMetrics(78), Bottom = vy + GetSystemMetrics(79) };
-    }
-
-    static string Fmt(RECT r) => $"({r.Left},{r.Top}) {r.Right - r.Left}×{r.Bottom - r.Top}";
-
-    /// <summary>
-    /// 我们的合成触摸设备在 Windows 眼里对应桌面的哪一块（只写进运行记录排查用）。系统列表里它叫
-    /// "Microsoft HID RID\…\编号"（建一次编号加一，取编号最大的 = 最新建的）；找不到就看系统的虚拟触摸板
-    /// </summary>
-    static RECT? DeviceRect()
-    {
-        uint n = 0;
-        if (!GetPointerDevices(ref n, null) || n == 0) return null;
-        var all = new POINTER_DEVICE_INFO[n];
-        if (!GetPointerDevices(ref n, all)) return null;
-        IntPtr best = IntPtr.Zero, fallback = IntPtr.Zero;
-        long bestNo = -1;
-        foreach (var d in all.Take((int)n))
-        {
-            if (d.pointerDeviceType != 3 /* 触摸 */ || d.maxActiveContacts != MaxContacts) continue;
-            var name = d.productString ?? "";
-            if (name.Contains("VIRTUAL_DIGITIZER")) { fallback = d.device; continue; }
-            if (!name.Contains("HID RID")) continue;
-            var tail = name[(name.LastIndexOf('\\') + 1)..];
-            if (long.TryParse(tail, out var no) && no > bestNo) { bestNo = no; best = d.device; }
-        }
-        var h = best != IntPtr.Zero ? best : fallback;
-        if (h == IntPtr.Zero || !GetPointerDeviceRects(h, out _, out var disp)) return null;
-        return disp;
+        log(now == (0, 0) ? "触摸：桌面已恢复，坐标不再换算" : $"触摸：坐标整体加 ({now.X},{now.Y})（按换主屏前的布局）");
     }
 
     /// <summary>桌面坐标 → 送给 Windows 的坐标</summary>
     POINT Map(int x, int y) => new() { X = x + shift.X, Y = y + shift.Y };
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct POINTER_DEVICE_INFO
-    {
-        public uint displayOrientation;
-        public IntPtr device;
-        public uint pointerDeviceType;
-        public IntPtr monitor;
-        public uint startingCursorId;
-        public ushort maxActiveContacts;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 520)] public string productString;
-    }
-
-    [DllImport("user32", SetLastError = true)] static extern bool GetPointerDevices(ref uint count, [Out] POINTER_DEVICE_INFO[]? devices);
-    [DllImport("user32", SetLastError = true)] static extern bool GetPointerDeviceRects(IntPtr device, out RECT deviceRect, out RECT displayRect);
 
     uint? FreeSlot()
     {
@@ -484,7 +377,6 @@ public sealed class InputInjector : IDisposable
             touchKeepAlive?.Dispose();
             touchKeepAlive = null;
             ReleaseAllTouches();
-            ReleaseMouseFinger(); // mouse 试验方式下拖到一半断开：别让左键一直按着
             if (touchDevice != IntPtr.Zero) { DestroySyntheticPointerDevice(touchDevice); touchDevice = IntPtr.Zero; }
         }
     }
