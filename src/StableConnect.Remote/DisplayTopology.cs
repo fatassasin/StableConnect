@@ -181,10 +181,16 @@ public static class DisplayTopology
         });
     }
 
-    public static void RestoreNow(Action<string> log)
+    /// <returns>true = 刚才真的改回去了（显示器要重新对接信号）</returns>
+    public static bool RestoreNow(Action<string> log)
     {
         CancelRestore();
-        lock (Lock) { if (saved != null) RestoreLocked(log); }
+        lock (Lock)
+        {
+            if (saved == null) return false;
+            RestoreLocked(log);
+            return true;
+        }
     }
 
     static void CancelRestore() => Interlocked.Exchange(ref restoreTimer, null)?.Cancel();

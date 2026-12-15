@@ -137,7 +137,13 @@ public static class VirtualDisplay
             try
             {
                 if (cts.IsCancellationRequested || Find() == null) return;
-                DisplayTopology.RestoreNow(log); // 先把其他显示器开回来，免得一块屏都不剩
+                // 先把主屏换回来。4K 高刷显示器换完要一两秒重新对接信号，这时马上再改一次显示设置
+                // （拿掉虚拟屏幕），显示器可能一直停在"无信号"（Windows 却以为它好好的，只能关电源重开）。所以等 2 秒再拿
+                if (DisplayTopology.RestoreNow(log))
+                {
+                    await Task.Delay(2000);
+                    if (cts.IsCancellationRequested) return; // 这 2 秒里又有人要看了
+                }
                 log("虚拟屏幕：没人看了，关闭");
                 // 先马上从桌面上拿掉（瞬间）；驱动留一会儿，期间再看不用重新开
                 if (Detach(log)) ScheduleDriverOff(log);
@@ -177,7 +183,7 @@ public static class VirtualDisplay
         try
         {
             if (!IsInstalled || FindAdapter(attachedOnly: false) == null) return; // 驱动没开（只是从桌面拿掉的也要关驱动）
-            DisplayTopology.RestoreNow(log);
+            if (DisplayTopology.RestoreNow(log)) Thread.Sleep(2000); // 同上：等显示器对接好信号再拿掉虚拟屏幕
             log("虚拟屏幕：遥控器要退出了，关闭");
             Detach(log);
             RunHelperAsync("off").Wait(TimeSpan.FromSeconds(5));
