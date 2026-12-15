@@ -22,8 +22,21 @@ sealed class PhoneMic : IDisposable
     long packets, dropped;
     bool disposed;
 
-    /// <summary>虚拟麦克风的名字（VB-CABLE 装好后，电脑的"播放设备"里有一个叫 CABLE Input 的）</summary>
+    /// <summary>虚拟麦克风的名字（VB-CABLE 装好后，电脑的"播放设备"里有一个叫 CABLE Input 的；
+    /// 中文 Windows 上它叫"扬声器 (VB-Audio Virtual Cable)"）</summary>
     public const string CableName = "CABLE Input";
+    const string CableCard = "VB-Audio Virtual Cable";
+
+    /// <summary>是不是 VB-CABLE 的那个播放设备（不要 16 声道的那个）</summary>
+    static bool IsCable(MMDevice d)
+    {
+        string name = d.FriendlyName, card = "";
+        try { card = d.DeviceFriendlyName; } catch { }
+        if (name.Replace(" ", "").Contains("16ch", StringComparison.OrdinalIgnoreCase)) return false;
+        return name.Contains(CableName, StringComparison.OrdinalIgnoreCase)
+            || card.Equals(CableCard, StringComparison.OrdinalIgnoreCase)
+            || name.Contains(CableCard, StringComparison.OrdinalIgnoreCase);
+    }
 
     PhoneMic(MMDevice device, Action<string> log)
     {
@@ -47,7 +60,7 @@ sealed class PhoneMic : IDisposable
         {
             using var devices = new MMDeviceEnumerator();
             var cable = devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)
-                .FirstOrDefault(d => d.FriendlyName.Contains(CableName, StringComparison.OrdinalIgnoreCase));
+                .FirstOrDefault(IsCable);
             if (cable == null)
             {
                 log("麦克风：电脑上没找到虚拟麦克风 VB-CABLE（CABLE Input），手机的声音没地方放");

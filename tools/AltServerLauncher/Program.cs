@@ -64,13 +64,15 @@ static class Program
         var module = LoadLibraryW(dll);
         if (module == IntPtr.Zero) { Log($"无法加载 {dll}（错误 {Marshal.GetLastWin32Error()}）"); return 1; }
         var start = Marshal.GetDelegateForFunctionPointer<StartFn>(GetProcAddress(module, "DNSServiceStart"));
+        // 看门狗整个重启时，新的一份会继承旧的端口号：先清掉，等新版 Bonjour 写进新的
+        Environment.SetEnvironmentVariable(PortVar, null);
         Log("Bonjour 启动结果：" + start());
 
         string? port = null;
         for (int i = 0; i < 100 && string.IsNullOrEmpty(port); i++)
         {
             Thread.Sleep(100);
-            port = Environment.GetEnvironmentVariable("MDNS_TCP_SERVERPORT_CENTENNIAL");
+            port = Environment.GetEnvironmentVariable(PortVar);
         }
         if (string.IsNullOrEmpty(port)) { Log("Bonjour 没有就绪"); return 2; }
         Log("Bonjour 已就绪，端口 " + port);
@@ -101,19 +103,46 @@ static class Program
     }
 
     static int childId, healing;
+    const string PortVar = "MDNS_TCP_SERVERPORT_CENTENNIAL";
+
+    /// <summary>看门狗的记录（整个重启后新的一份接着用）：上次重启时间|间隔分钟|重启后还没检查（1/0）</summary>
+    static string HealStatePath => Path.Combine(AppContext.BaseDirectory, "heal-state.txt");
+
+    static (DateTime Last, TimeSpan Gap, bool Pending) LoadHealState()
+    {
+        try
+        {
+            var parts = File.ReadAllText(HealStatePath).Trim().Split('|');
+            return (DateTime.Parse(parts[0]), TimeSpan.FromMinutes(double.Parse(parts[1])), parts[2] == "1");
+        }
+        catch { return (DateTime.MinValue, TimeSpan.FromMinutes(10), false); }
+    }
+
+    static void SaveHealState(DateTime last, TimeSpan gap, bool pending)
+    {
+        try { File.WriteAllText(HealStatePath, $"{last:O}|{gap.TotalMinutes}|{(pending ? 1 : 0)}"); } catch { }
+    }
 
     /// <summary>
     /// 看门狗：苹果设备服务（Apple Mobile Device Service）用一阵子会把 Wi-Fi 上的 iPhone 弄丢——
     /// 手机明明在 Wi-Fi 上报着名（_apple-mobdev2），它的设备列表却是空的，AltStore 就续签 / 更新不了。
-    /// 以前要手动重启它。现在每 30 秒看一次：连着 1 分钟"手机在报名、列表却是空的"，
-    /// 就重启设备服务和 AltServer（10 分钟最多一次）。
+    /// 每 30 秒看一次：连着 1 分钟"手机在报名、列表却是空的"，就把整个启动器重启一遍——
+    /// 新版 Bonjour、设备服务、AltServer 全部重来（只重启设备服务和 AltServer 不够：本进程里的 Bonjour 会一直坏着）。
+    /// 重启了也没找到（比如手机开了"私有 Wi-Fi 地址"）就越隔越久，从 10 分钟起，最多 4 小时。
     /// </summary>
     static async Task WatchPhone()
     {
         await Task.Delay(TimeSpan.FromMinutes(1)); // 刚启动时设备服务要一会儿才找到手机
+        var (lastHeal, gap, pending) = LoadHealState();
+        if (pending)
+        {
+            int after = UsbmuxDeviceCount();
+            Log("整个重启后设备服务看到 " + after + " 台设备");
+            gap = after > 0 ? TimeSpan.FromMinutes(10) : TimeSpan.FromTicks(Math.Min(gap.Ticks * 2, TimeSpan.FromHours(4).Ticks));
+            if (after <= 0) Log($"重启也没找到手机（看看手机 Wi-Fi 里的\"私有 Wi-Fi 地址\"是不是又开了），{gap.TotalMinutes:0} 分钟后再试");
+            SaveHealState(lastHeal, gap, false);
+        }
         int misses = 0;
-        var lastHeal = DateTime.MinValue;
-        var gap = TimeSpan.FromMinutes(10); // 重启了也没用（比如手机开了"私有 Wi-Fi 地址"）就越隔越久，最多 4 小时
         while (true)
         {
             try
@@ -124,16 +153,13 @@ static class Program
                 if (misses >= 3 && DateTime.Now - lastHeal > gap)
                 {
                     misses = 0;
-                    lastHeal = DateTime.Now;
-                    Log("手机在 Wi-Fi 上，苹果设备服务却看不到它：重启设备服务和 AltServer");
-                    RestartAppleMobileDeviceService();
-                    Interlocked.Exchange(ref healing, 1);
-                    try { using var p = Process.GetProcessById(childId); p.Kill(); } catch { Interlocked.Exchange(ref healing, 0); }
-                    await Task.Delay(TimeSpan.FromSeconds(60));
-                    int after = UsbmuxDeviceCount();
-                    Log("重启后设备服务看到 " + after + " 台设备");
-                    gap = after > 0 ? TimeSpan.FromMinutes(10) : TimeSpan.FromTicks(Math.Min(gap.Ticks * 2, TimeSpan.FromHours(4).Ticks));
-                    if (after <= 0) Log($"重启也没找到手机（看看手机 Wi-Fi 里的\"私有 Wi-Fi 地址\"是不是又开了），{gap.TotalMinutes:0} 分钟后再试");
+                    SaveHealState(DateTime.Now, gap, true);
+                    Log("手机在 Wi-Fi 上，苹果设备服务却看不到它：整个重启（Bonjour、设备服务、AltServer）");
+                    // 新开一份自己：它会关掉这一份和 AltServer，再全部重新启动（管理员权限跟着继承）
+                    var psi = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, WorkingDirectory = AppContext.BaseDirectory };
+                    psi.Environment.Remove(PortVar);
+                    Process.Start(psi);
+                    return;
                 }
             }
             catch (Exception e) { Log("看门狗出错：" + e.Message); }
