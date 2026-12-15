@@ -88,7 +88,8 @@ class LivePrefs {
     this.autoQuality = true,
     this.pcAudio = true,
     this.mic = false,
-    List<String>? bar,
+    List<String>? barOrder,
+    Set<String>? barOff,
     this.netWhenCollapsed = false,
     this.codec = 'h264',
     this.fastRecover = false,
@@ -102,7 +103,8 @@ class LivePrefs {
     this.handleY = 0.0,
     Set<String>? hiddenPresets,
   }) : hiddenPresets = hiddenPresets ?? {},
-       bar = bar ?? [...defaultBar];
+       barOrder = barOrder ?? [...barItems.keys],
+       barOff = barOff ?? {...defaultBarOff};
 
   /// true = 看虚拟屏幕（分辨率可调）；false = 看电脑主屏
   bool virtualScreen;
@@ -158,30 +160,63 @@ class LivePrefs {
   /// 麦克风：手机录的声音传到电脑，电脑上当麦克风用（多用约 0.1 Mbps）。按钮藏起来也记着开没开
   bool mic;
 
-  /// 顶部工具栏放哪些按钮（按这个顺序）；关闭、分辨率、设置、收起总在
-  List<String> bar;
+  /// 顶部工具栏里按钮的顺序（全部按钮，藏起来的也在）；关闭、分辨率、收起总在两头
+  List<String> barOrder;
 
-  /// 顶部工具栏能放的按钮和名字
+  /// 顶部工具栏里藏起来的按钮
+  Set<String> barOff;
+
+  /// 顶部工具栏能放的按钮和名字（这个顺序也是默认顺序）
   static const barItems = {
-    'input': '触控 / 鼠标切换',
+    'input': '触控 / 鼠标',
     'keyboard': '键盘',
-    'speaker': '喇叭（电脑的声音）',
-    'mic': '麦克风（手机的声音传到电脑）',
+    'speaker': '喇叭',
+    'mic': '麦克风',
+    'settings': '实时画面设置',
     'quality': '画质',
     'reconnect': '重新连接',
   };
-  static const defaultBar = ['input', 'keyboard', 'speaker', 'mic', 'quality'];
 
-  bool onBar(String item) => bar.contains(item);
+  /// 默认藏起来的
+  static const defaultBarOff = {'reconnect'};
 
-  /// 显示 / 隐藏一个按钮（顺序照 [barItems]）
+  /// 不能藏的（藏了就打不开设置、改不回来了）
+  static const barFixed = {'settings'};
+
+  /// 顶部工具栏现在显示的按钮（按顺序）
+  List<String> get bar => [
+    for (final k in barOrder)
+      if (!barOff.contains(k)) k,
+  ];
+
+  bool onBar(String item) => !barOff.contains(item);
+
   void setOnBar(String item, bool on) {
-    final set = {...bar};
-    on ? set.add(item) : set.remove(item);
-    bar = [
-      for (final k in barItems.keys)
-        if (set.contains(k)) k,
+    if (barFixed.contains(item)) return;
+    on ? barOff.remove(item) : barOff.add(item);
+  }
+
+  void resetBar() {
+    barOrder = [...barItems.keys];
+    barOff = {...defaultBarOff};
+  }
+
+  /// 存的顺序里去掉不认识的、补上新加的按钮
+  static List<String> _fixOrder(Object? v) {
+    final list = [
+      if (v is List)
+        for (final k in v)
+          if (barItems.containsKey(k)) k as String,
     ];
+    final seen = <String>{};
+    final out = [
+      for (final k in list)
+        if (seen.add(k)) k,
+    ];
+    for (final k in barItems.keys) {
+      if (!seen.contains(k)) out.add(k);
+    }
+    return out;
   }
 
   /// 收起工具栏（三个点）后左上角也显示网络信息小标签
@@ -307,11 +342,12 @@ class LivePrefs {
         autoQuality: m['aq'] as bool? ?? true,
         pcAudio: m['audio'] as bool? ?? true,
         mic: m['mic'] as bool? ?? false,
-        bar: m['bar'] is List
-            ? [
-                for (final k in m['bar'] as List)
-                  if (barItems.containsKey(k)) k as String,
-              ]
+        barOrder: _fixOrder(m['barOrder']),
+        barOff: m['barOff'] is List
+            ? {
+                for (final k in m['barOff'] as List)
+                  if (barItems.containsKey(k) && !barFixed.contains(k)) k as String,
+              }
             : null,
         netWhenCollapsed: m['netf'] as bool? ?? false,
         codec: m['codec'] == 'h265' ? 'h265' : 'h264',
@@ -378,7 +414,8 @@ class LivePrefs {
     'aq': autoQuality,
     'audio': pcAudio,
     'mic': mic,
-    'bar': bar,
+    'barOrder': barOrder,
+    'barOff': [...barOff],
     'netf': netWhenCollapsed,
     'codec': codec,
     'kf': fastRecover,

@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +9,7 @@ import '../api.dart';
 import '../ui/line_icons.dart';
 import '../ui/neu.dart';
 import '../ui/sfx.dart';
+import '../ui/sheet_parts.dart';
 
 /// 键盘栏上的一个键：名字 + 一组按键（比如 ['ctrl', 'shift', 't']）。
 /// Esc、Tab、方向键、Ctrl 这些基本键也是一条，和自己建的快捷键一起排序、删除。
@@ -305,53 +305,6 @@ class _KeyCapState extends State<KeyCap> {
   }
 }
 
-// ── 编辑页用的颜色（跟着日间 / 夜间） ────────────────────────────────────────
-
-Color get _cardFill => Neu.light ? const Color(0x66FFFFFF) : const Color(0x0EFFFFFF);
-Color get _cardBorder => Neu.light ? const Color(0x80FFFFFF) : const Color(0x12FFFFFF);
-Color get _line => Neu.light ? const Color(0x14000000) : const Color(0x10FFFFFF);
-
-/// 一个扁平的圆角按钮（编辑页、录入窗口用）：primary = 实心
-class _FlatButton extends StatelessWidget {
-  const _FlatButton({super.key, required this.onTap, required this.child, this.primary = false, this.height = 46});
-
-  final VoidCallback onTap;
-  final Widget child;
-  final bool primary;
-  final double height;
-
-  @override
-  Widget build(BuildContext context) => GestureDetector(
-    behavior: HitTestBehavior.opaque,
-    onTap: () {
-      Sfx.press();
-      onTap();
-    },
-    child: Container(
-      height: height,
-      padding: const EdgeInsets.symmetric(horizontal: 18),
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: primary ? Neu.text : _cardFill,
-        borderRadius: BorderRadius.circular(height / 2),
-        border: primary ? null : Border.all(color: _cardBorder),
-      ),
-      child: DefaultTextStyle.merge(
-        style: TextStyle(
-          color: primary ? Neu.bg : Neu.text,
-          fontSize: 15,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 0.3,
-        ),
-        child: IconTheme.merge(
-          data: IconThemeData(color: primary ? Neu.bg : Neu.text),
-          child: child,
-        ),
-      ),
-    ),
-  );
-}
-
 // ── 编辑键盘栏 ───────────────────────────────────────────────────────────────
 
 /// 打开编辑页：拖动排顺序、删除、点一个改、新建（录入组合键）。返回改好的列表（没改 = null）
@@ -379,96 +332,6 @@ class _ShortcutEditorState extends State<_ShortcutEditor> {
   late final _list = [for (final s in widget.initial) s.copy()];
   bool _changed = false;
 
-  // ── 拖动排序 ──
-  // 不用 Flutter 自带的 ReorderableListView：它按整块屏幕的坐标算位置，界面编辑器里手机是缩小显示的，
-  // 拖起来的那一行会比鼠标跑得快、对不上。这里按列表自己的坐标算，缩小了也跟得住
-  static const _rowH = 56.0;
-  final _scroll = ScrollController();
-  final _viewportKey = GlobalKey();
-  int? _dragFrom; // 正在拖的那一行（拖之前的位置）
-  double _dragDy = 0; // 往下拖了多少（列表里的长度）
-  double _dragStartY = 0;
-  Offset _pointer = Offset.zero;
-  Timer? _autoScroll;
-
-  @override
-  void dispose() {
-    _autoScroll?.cancel();
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  /// 手指在列表内容里的高度（算上已经滚过去的部分）
-  double _listY(Offset global) {
-    final box = _viewportKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null || !box.attached) return 0;
-    return box.globalToLocal(global).dy + (_scroll.hasClients ? _scroll.offset : 0);
-  }
-
-  int get _dragTo => (_dragFrom! + (_dragDy / _rowH).round()).clamp(0, _list.length - 1);
-
-  void _dragStart(int i, Offset global) {
-    Sfx.press();
-    _pointer = global;
-    setState(() {
-      _dragFrom = i;
-      _dragDy = 0;
-      _dragStartY = _listY(global);
-    });
-    _autoScroll?.cancel();
-    _autoScroll = Timer.periodic(const Duration(milliseconds: 16), (_) => _edgeScroll());
-  }
-
-  void _dragUpdate(Offset global) {
-    _pointer = global;
-    final before = _dragFrom == null ? null : _dragTo;
-    setState(() => _dragDy = _listY(global) - _dragStartY);
-    if (before != null && before != _dragTo) Sfx.tick(0.5); // 换到新位置时轻轻一响
-  }
-
-  /// 拖到列表上下边缘：列表跟着慢慢滚
-  void _edgeScroll() {
-    final box = _viewportKey.currentContext?.findRenderObject() as RenderBox?;
-    if (_dragFrom == null || box == null || !_scroll.hasClients) return;
-    final y = box.globalToLocal(_pointer).dy;
-    const edge = 48.0, fastest = 9.0;
-    final h = box.size.height;
-    final v = y < edge
-        ? -fastest * ((edge - y) / edge).clamp(0.0, 1.0)
-        : y > h - edge
-        ? fastest * ((y - (h - edge)) / edge).clamp(0.0, 1.0)
-        : 0.0;
-    if (v == 0) return;
-    final pos = _scroll.position;
-    final next = (pos.pixels + v).clamp(pos.minScrollExtent, pos.maxScrollExtent);
-    if (next == pos.pixels) return;
-    _scroll.jumpTo(next);
-    setState(() => _dragDy = _listY(_pointer) - _dragStartY);
-  }
-
-  void _dragEnd() {
-    _autoScroll?.cancel();
-    final from = _dragFrom;
-    if (from == null) return;
-    final to = _dragTo;
-    setState(() {
-      if (to != from) _list.insert(to, _list.removeAt(from));
-      _dragFrom = null;
-      _dragDy = 0;
-    });
-    if (to != from) _save();
-  }
-
-  /// 拖动时其它行让位后在第几格
-  double _slot(int i) {
-    final from = _dragFrom;
-    if (from == null || i == from) return i.toDouble();
-    final to = _dragTo;
-    if (from < to && i > from && i <= to) return i - 1.0;
-    if (to < from && i >= to && i < from) return i + 1.0;
-    return i.toDouble();
-  }
-
   void _save() {
     _changed = true;
     ShortcutStore.save(widget.api, _list);
@@ -490,81 +353,54 @@ class _ShortcutEditorState extends State<_ShortcutEditor> {
     _save();
   }
 
-  Widget _row(int i) {
+  Widget _row(int i, Widget grip) {
     final s = _list[i];
     final combo = comboLabel(s.keys);
-    final lifted = _dragFrom == i;
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 150),
-      height: _rowH,
-      // 拿起来的那一行：浮起来、带影子；其它行上面一条细线（最上面那格没有）
-      decoration: lifted
-          ? BoxDecoration(
-              color: Neu.p.dialog,
-              borderRadius: BorderRadius.circular(14),
-              boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 18, offset: Offset(0, 6))],
-            )
-          : BoxDecoration(
-              border: _slot(i) == 0 ? null : Border(top: BorderSide(color: _line, width: 0.8)),
+    return Row(
+      children: [
+        // 删除：红色圆圈里一道横线
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            Sfx.press();
+            setState(() => _list.removeAt(i));
+            _save();
+          },
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+            child: Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(color: Neu.red, shape: BoxShape.circle),
+              child: const Center(child: LIcon(LineIcon.minus, size: 16, color: Colors.white, weight: 2.6)),
             ),
-      child: Row(
-        children: [
-          // 删除：红色圆圈里一道横线
-          GestureDetector(
+          ),
+        ),
+        Expanded(
+          child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: () {
-              Sfx.press();
-              setState(() => _list.removeAt(i));
-              _save();
-            },
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
-              child: Container(
-                width: 22,
-                height: 22,
-                decoration: BoxDecoration(color: Neu.red, shape: BoxShape.circle),
-                child: const Center(child: LIcon(LineIcon.minus, size: 16, color: Colors.white, weight: 2.6)),
-              ),
+            onTap: () => _edit(i),
+            child: Row(
+              children: [
+                IgnorePointer(child: KeyCap.of(s, onTap: () {})),
+                const SizedBox(width: 12),
+                if (combo != s.name)
+                  Expanded(
+                    child: Text(
+                      combo,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Neu.sub, fontSize: 13.5, letterSpacing: 0.2),
+                    ),
+                  )
+                else
+                  const Spacer(),
+              ],
             ),
           ),
-          Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => _edit(i),
-              child: Row(
-                children: [
-                  IgnorePointer(child: KeyCap.of(s, onTap: () {})),
-                  const SizedBox(width: 12),
-                  if (combo != s.name)
-                    Expanded(
-                      child: Text(
-                        combo,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: Neu.sub, fontSize: 13.5, letterSpacing: 0.2),
-                      ),
-                    )
-                  else
-                    const Spacer(),
-                ],
-              ),
-            ),
-          ),
-          // 按住 ≡ 上下拖
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            dragStartBehavior: DragStartBehavior.down,
-            onVerticalDragStart: (d) => _dragStart(i, d.globalPosition),
-            onVerticalDragUpdate: (d) => _dragUpdate(d.globalPosition),
-            onVerticalDragEnd: (_) => _dragEnd(),
-            onVerticalDragCancel: _dragEnd,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 16, 16, 16),
-              child: LIcon(LineIcon.grip, size: 22, color: Neu.faint),
-            ),
-          ),
-        ],
-      ),
+        ),
+        grip, // 按住 ≡ 上下拖
+      ],
     );
   }
 
@@ -579,86 +415,23 @@ class _ShortcutEditorState extends State<_ShortcutEditor> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // 顶上的小横条
-            Center(
-              child: Container(
-                margin: const EdgeInsets.only(top: 8),
-                width: 36,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: Neu.faint.withValues(alpha: 0.5),
-                  borderRadius: BorderRadius.circular(3),
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(22, 14, 16, 2),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '键盘栏',
-                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: Neu.text, letterSpacing: 0.5),
-                    ),
-                  ),
-                  _FlatButton(
-                    key: const ValueKey('shortcut-done'),
-                    height: 36,
-                    onTap: () => Navigator.pop(context, _changed ? _list : null),
-                    child: const Text('完成'),
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(22, 2, 22, 12),
-              child: Text(
-                '按住右边的 ≡ 上下拖排顺序，点一行修改。手机、iPad 和界面编辑器共用',
-                style: TextStyle(color: Neu.sub, fontSize: 12.5, height: 1.4),
-              ),
+            SheetHeader(
+              title: '键盘栏',
+              hint: '按住右边的 ≡ 上下拖排顺序，点一行修改。手机、iPad 和界面编辑器共用',
+              doneKey: const ValueKey('shortcut-done'),
+              onDone: () => Navigator.pop(context, _changed ? _list : null),
             ),
             Flexible(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: _cardFill,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: _cardBorder),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: SingleChildScrollView(
-                    key: _viewportKey,
-                    controller: _scroll,
-                    physics: _dragFrom == null ? null : const NeverScrollableScrollPhysics(),
-                    child: SizedBox(
-                      height: _list.length * _rowH,
-                      child: Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          // 拿起来的那一行放最后画，盖在别的行上面
-                          for (final i in [
-                            for (var j = 0; j < _list.length; j++)
-                              if (j != _dragFrom) j,
-                            ?_dragFrom,
-                          ])
-                            AnimatedPositioned(
-                              key: ObjectKey(_list[i]),
-                              // 拖着的那一行紧跟手指；其它行让位、松手归位时滑一下
-                              duration: i == _dragFrom ? Duration.zero : const Duration(milliseconds: 180),
-                              curve: Curves.easeOutCubic,
-                              left: 0,
-                              right: 0,
-                              top: i == _dragFrom
-                                  ? (i * _rowH + _dragDy).clamp(-_rowH * 0.3, (_list.length - 0.7) * _rowH)
-                                  : _slot(i) * _rowH,
-                              height: _rowH,
-                              child: _row(i),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
+                child: DragReorderList(
+                  count: _list.length,
+                  itemKey: (i) => _list[i],
+                  itemBuilder: (_, i, grip) => _row(i, grip),
+                  onReorder: (from, to) {
+                    setState(() => _list.insert(to, _list.removeAt(from)));
+                    _save();
+                  },
                 ),
               ),
             ),
@@ -668,7 +441,7 @@ class _ShortcutEditorState extends State<_ShortcutEditor> {
                 spacing: 10,
                 children: [
                   Expanded(
-                    child: _FlatButton(
+                    child: FlatButton(
                       key: const ValueKey('shortcut-add'),
                       primary: true,
                       onTap: () => _edit(),
@@ -679,7 +452,7 @@ class _ShortcutEditorState extends State<_ShortcutEditor> {
                       ),
                     ),
                   ),
-                  _FlatButton(
+                  FlatButton(
                     onTap: () {
                       setState(() {
                         _list
@@ -894,7 +667,7 @@ class _ShortcutRecorderState extends State<ShortcutRecorder> {
                       color: Neu.p.inset,
                       borderRadius: BorderRadius.circular(18),
                       border: Border.all(
-                        color: _captureFocus.hasFocus ? Neu.text.withValues(alpha: 0.35) : _cardBorder,
+                        color: _captureFocus.hasFocus ? Neu.text.withValues(alpha: 0.35) : sheetCardBorder,
                         width: 1.2,
                       ),
                     ),
@@ -981,9 +754,9 @@ class _ShortcutRecorderState extends State<ShortcutRecorder> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 decoration: BoxDecoration(
-                  color: _cardFill,
+                  color: sheetCardFill,
                   borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: _cardBorder),
+                  border: Border.all(color: sheetCardBorder),
                 ),
                 child: TextField(
                   key: const ValueKey('shortcut-name'),
@@ -1002,12 +775,12 @@ class _ShortcutRecorderState extends State<ShortcutRecorder> {
                 spacing: 10,
                 children: [
                   Expanded(
-                    child: _FlatButton(onTap: () => Navigator.pop(context), child: const Text('取消')),
+                    child: FlatButton(onTap: () => Navigator.pop(context), child: const Text('取消')),
                   ),
                   Expanded(
                     child: Opacity(
                       opacity: keys.isEmpty ? 0.4 : 1,
-                      child: _FlatButton(
+                      child: FlatButton(
                         key: const ValueKey('shortcut-save'),
                         primary: true,
                         onTap: () {
@@ -1056,9 +829,9 @@ class _Choice extends StatelessWidget {
         height: height,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: selected ? Neu.text : _cardFill,
+          color: selected ? Neu.text : sheetCardFill,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: selected ? Neu.text : _cardBorder),
+          border: Border.all(color: selected ? Neu.text : sheetCardBorder),
         ),
         child: icon != null
             ? LIcon(icon!, size: 17, color: fg, weight: 2)

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../api.dart';
 import '../ui/neu.dart';
 import 'live_prefs.dart';
+import 'toolbar_items.dart';
 
 /// 正在看的那块屏幕现在的缩放，以及 Windows 允许选的档位（电脑连上后告诉我们）
 typedef ScreenScale = ({int current, List<int> allowed});
@@ -410,21 +411,19 @@ Future<void> showLiveSettings(
                     ],
                   ),
                   _label('顶部工具栏'),
-                  NeuGroup(
-                    children: [
-                      for (final e in LivePrefs.barItems.entries)
-                        toggle(
-                          e.value,
-                          switch (e.key) {
-                            'speaker' => '藏起来也记着开没开：开着就照样放电脑的声音',
-                            'mic' => '藏起来也记着开没开：开着就照样把手机的声音传到电脑',
-                            _ => null,
-                          },
-                          prefs.onBar(e.key),
-                          (v) => change(() => prefs.setOnBar(e.key, v)),
-                          key: ValueKey('bar-${e.key}-toggle'),
-                        ),
-                    ],
+                  ToolbarStrip(
+                    key: const ValueKey('toolbar-strip'),
+                    prefs: prefs,
+                    onToggle: (k) =>
+                        change(() => k == 'speaker' ? prefs.pcAudio = !prefs.pcAudio : prefs.mic = !prefs.mic),
+                    onEdit: () => showToolbarEditor(context, prefs: prefs, onChanged: () => change(() {})),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+                    child: Text(
+                      '点喇叭、麦克风直接开关。点最后的小铅笔，改放哪些按钮、排顺序',
+                      style: TextStyle(fontSize: 12, color: Neu.sub, height: 1.4),
+                    ),
                   ),
                 ],
               ),

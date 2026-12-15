@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stableconnect/api.dart';
 import 'package:stableconnect/screens/live_screen.dart';
+import 'package:stableconnect/ui/line_icons.dart';
 
 void main() {
   testWidgets('电脑上的预览：有工具栏、黑屏、不连画面', (t) async {
@@ -76,26 +77,63 @@ void main() {
     await t.pump();
     expect(find.byIcon(Icons.mic), findsOneWidget);
 
-    // 设置最下面"顶部工具栏"：藏起麦克风、加上重新连接
-    await t.tap(find.byIcon(Icons.settings));
+    // 设置最下面"顶部工具栏"：横着一排图标，点麦克风直接关掉
+    await t.tap(find.byKey(const ValueKey('bar-settings')));
     await t.pumpAndSettle();
-    final micToggle = find.byKey(const ValueKey('bar-mic-toggle'));
-    await t.scrollUntilVisible(micToggle, 300, scrollable: find.byType(Scrollable).last);
-    await t.tap(micToggle);
+    final strip = find.byKey(const ValueKey('toolbar-strip'));
+    await t.scrollUntilVisible(strip, 300, scrollable: find.byType(Scrollable).first);
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('strip-mic')));
+    await t.pump();
+    expect(find.descendant(of: strip, matching: find.byIcon(Icons.mic_off)), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('strip-mic')));
+    await t.pump();
+    expect(find.descendant(of: strip, matching: find.byIcon(Icons.mic)), findsOneWidget);
+
+    // ✎ 编辑页：藏起麦克风、加上重新连接，把喇叭拖到最前面
+    await t.drag(find.descendant(of: strip, matching: find.byType(Scrollable)), const Offset(-400, 0));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('strip-edit')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('bar-mic-toggle')));
     await t.tap(find.byKey(const ValueKey('bar-reconnect-toggle')));
     await t.pump();
-    Navigator.of(t.element(micToggle)).pop();
+    final grips = find.byWidgetPredicate((w) => w is LIcon && w.icon == LineIcon.grip);
+    final g = await t.startGesture(t.getCenter(grips.at(2))); // 第 3 行：喇叭
+    await g.moveBy(const Offset(0, -20));
+    await t.pump();
+    await g.moveBy(const Offset(0, -100)); // 往上两行
+    await t.pump();
+    await g.up();
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('toolbar-done')));
+    await t.pumpAndSettle();
+    // 设置里的那一排也变了：没有麦克风
+    expect(find.byKey(const ValueKey('strip-mic')), findsNothing);
+    Navigator.of(t.element(strip)).pop();
     await t.pumpAndSettle();
     expect(find.byKey(const ValueKey('bar-mic')), findsNothing);
     expect(find.byIcon(Icons.refresh), findsOneWidget);
+    // 喇叭现在在最前面（关闭、分辨率后面第一个）
+    final xs = [
+      for (final k in ['bar-speaker', 'bar-input', 'bar-keyboard', 'bar-settings'])
+        t.getCenter(find.byKey(ValueKey(k))).dx,
+    ];
+    expect(xs, orderedEquals([...xs]..sort()));
 
-    // 再放回来：还是开着
-    await t.tap(find.byIcon(Icons.settings));
+    // 再放回来：麦克风还是开着
+    await t.tap(find.byKey(const ValueKey('bar-settings')));
     await t.pumpAndSettle();
-    await t.scrollUntilVisible(micToggle, 300, scrollable: find.byType(Scrollable).last);
-    await t.tap(micToggle);
+    await t.scrollUntilVisible(strip, 300, scrollable: find.byType(Scrollable).first);
+    await t.drag(find.descendant(of: strip, matching: find.byType(Scrollable)), const Offset(-400, 0));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('strip-edit')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('bar-mic-toggle')));
     await t.pump();
-    Navigator.of(t.element(micToggle)).pop();
+    await t.tap(find.byKey(const ValueKey('toolbar-done')));
+    await t.pumpAndSettle();
+    Navigator.of(t.element(strip)).pop();
     await t.pumpAndSettle();
     expect(find.byIcon(Icons.mic), findsOneWidget);
     expect(find.byIcon(Icons.volume_off), findsOneWidget);

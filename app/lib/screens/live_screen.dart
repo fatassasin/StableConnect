@@ -207,6 +207,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   MediaStreamTrack? _remoteAudio; // 电脑的声音
   MediaStream? _micStream; // 手机麦克风（开着时）
   String? _sessionMode;
+  bool _micStarting = false; // 正在等麦克风权限 / 打开
   bool _micTold = false; // "麦克风已打开"的提示只说一次
 
   /// iPhone / iPad 的声音模式：
@@ -261,22 +262,33 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   void _toggleSpeaker() {
     setState(() => _prefs.pcAudio = !_prefs.pcAudio);
     _prefs.save(api: widget.api);
-    _remoteAudio?.enabled = _prefs.pcAudio; // 手机这边马上静音 / 出声，不等电脑
-    _sendSound();
-    _audioSession();
+    _applySound();
   }
 
-  Future<void> _toggleMic() async {
-    final on = !_prefs.mic;
-    setState(() => _prefs.mic = on);
+  void _toggleMic() {
+    setState(() => _prefs.mic = !_prefs.mic);
     _prefs.save(api: widget.api);
-    on ? await _startMic() : await _stopMic();
+    _applySound();
+  }
+
+  /// 喇叭、麦克风的开关变了（工具栏上点的，或者设置里点的）：照着开关办
+  void _applySound() {
+    _remoteAudio?.enabled = _prefs.pcAudio; // 手机这边马上静音 / 出声，不等电脑
+    if (_prefs.mic && _micStream == null) {
+      _startMic();
+    } else if (!_prefs.mic && _micStream != null) {
+      _stopMic();
+    } else {
+      _sendSound();
+      _audioSession();
+    }
   }
 
   /// 打开手机麦克风，录的声音从声音通道发给电脑（不用重连）
   Future<void> _startMic() async {
     final tx = _audioTx;
-    if (widget.preview || tx == null || _micStream != null) return;
+    if (widget.preview || tx == null || _micStream != null || _micStarting) return;
+    _micStarting = true;
     try {
       final stream = await navigator.mediaDevices.getUserMedia({
         'audio': {'echoCancellation': true, 'noiseSuppression': true, 'autoGainControl': true},
@@ -300,6 +312,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       setState(() => _prefs.mic = false);
       _prefs.save(api: widget.api);
       _showMessage('打不开手机的麦克风：请到 iPhone 设置 → Reach 里允许使用麦克风');
+    } finally {
+      _micStarting = false;
     }
   }
 
@@ -668,6 +682,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       onChanged: ({bool reconnect = false}) {
         _prefs.save(api: widget.api);
         _applyOrientationLock();
+        _applySound();
         setState(() {
           if (_prefs.inputMode == InputMode.touch) _resetZoom();
         });
@@ -1081,6 +1096,27 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
           tooltip: on ? '麦克风开着：你说的话传到电脑（点一下关）' : '麦克风关着（点一下把手机的声音传到电脑）',
           onPressed: _toggleMic,
         );
+      case 'settings':
+        return IconButton(
+          key: const ValueKey('bar-settings'),
+          icon: const Icon(Icons.settings, color: white),
+          tooltip: '实时画面设置（屏幕、分辨率、操作方式、顶部放哪些按钮）',
+          onPressed: _ready ? _openSettings : null,
+        );
+      case 'quality':
+        return PopupMenuButton<String>(
+          key: const ValueKey('bar-quality'),
+          tooltip: '画质',
+          initialValue: _prefs.quality,
+          onSelected: _changeQuality,
+          itemBuilder: (_) => [
+            for (final q in _qualities.keys) PopupMenuItem(value: q, child: Text('$q（${_qualities[q]} Mbps）')),
+          ],
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
+            child: Text(_prefs.quality, style: const TextStyle(color: white)),
+          ),
+        );
       case 'reconnect':
         return IconButton(
           key: const ValueKey('bar-reconnect'),
@@ -1124,27 +1160,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                         tooltip: '还原画面大小',
                         onPressed: () => setState(_resetZoom),
                       ),
-                    for (final item in _prefs.bar)
-                      if (item != 'quality') ?_barButton(item),
-                    IconButton(
-                      icon: const Icon(Icons.settings, color: white),
-                      tooltip: '实时画面设置（屏幕、分辨率、操作方式、顶部放哪些按钮）',
-                      onPressed: _ready ? _openSettings : null,
-                    ),
-                    if (_prefs.onBar('quality'))
-                      PopupMenuButton<String>(
-                        tooltip: '画质',
-                        initialValue: _prefs.quality,
-                        onSelected: _changeQuality,
-                        itemBuilder: (_) => [
-                          for (final q in _qualities.keys)
-                            PopupMenuItem(value: q, child: Text('$q（${_qualities[q]} Mbps）')),
-                        ],
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
-                          child: Text(_prefs.quality, style: const TextStyle(color: white)),
-                        ),
-                      ),
+                    for (final item in _prefs.bar) ?_barButton(item),
                     IconButton(
                       icon: const Icon(Icons.expand_less, color: white),
                       tooltip: '收起工具栏',
