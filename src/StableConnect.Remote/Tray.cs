@@ -59,7 +59,17 @@ static class Tray
 
     static ContextMenuStrip BuildMenu()
     {
-        var menu = new ContextMenuStrip { ShowImageMargin = false };
+        // 和 App 一样的深色圆角菜单（不跟着 Windows 的浅色主题变）
+        var menu = new ContextMenuStrip
+        {
+            ShowImageMargin = false,
+            ShowCheckMargin = true, // "开机自动启动"前面的勾
+            Renderer = new DarkMenuRenderer(),
+            BackColor = DarkMenuRenderer.Bg,
+            ForeColor = DarkMenuRenderer.Text,
+            Padding = new Padding(0, 6, 0, 6),
+        };
+        menu.HandleCreated += (_, _) => DarkMenuRenderer.RoundCorners(menu.Handle);
         var title = new ToolStripMenuItem("Reach 遥控器") { Enabled = false };
         title.Font = new Font(title.Font, FontStyle.Bold);
         statusItem = new ToolStripMenuItem("正在启动……") { Enabled = false };
@@ -76,6 +86,8 @@ static class Tray
         menu.Items.Add(autoStartItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("退出遥控器", null, (_, _) => quit()));
+        foreach (ToolStripItem item in menu.Items)
+            if (item is ToolStripMenuItem) item.Padding = new Padding(4, 5, 12, 5);
         // 每次打开菜单时重新读一下注册表，别处改了也能显示对
         menu.Opening += (_, _) => autoStartItem.Checked = AutoStart.IsOn;
         return menu;
@@ -138,6 +150,113 @@ static class Tray
     {
         try { Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true }); }
         catch (Exception e) { Logger.Log($"打不开文件夹 {path}：{e.Message}"); }
+    }
+}
+
+/// <summary>
+/// 托盘菜单的样子：深色底（#1E1F23，和 App 的面板一样）、浅灰字、鼠标停的那一行一块圆角的浅一点的底，
+/// 窗口四角由 Windows 11 画成圆角（老 Windows 不支持就还是方的，不影响用）
+/// </summary>
+sealed class DarkMenuRenderer : ToolStripProfessionalRenderer
+{
+    public static readonly Color Bg = Color.FromArgb(0x1E, 0x1F, 0x23);
+    public static readonly Color Text = Color.FromArgb(0xE8, 0xE8, 0xEA);
+    static readonly Color Sub = Color.FromArgb(0x8E, 0x8E, 0x96);
+    static readonly Color Hover = Color.FromArgb(0x2D, 0x2E, 0x33);
+    static readonly Color Line = Color.FromArgb(0x33, 0x34, 0x39);
+
+    public DarkMenuRenderer() : base(new DarkColors()) => RoundedEdges = false;
+
+    protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+    {
+        using var b = new SolidBrush(Bg);
+        e.Graphics.FillRectangle(b, e.AffectedBounds);
+    }
+
+    protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e) { } // 边框交给 Windows 画（圆角）
+
+    protected override void OnRenderImageMargin(ToolStripRenderEventArgs e)
+    {
+        using var b = new SolidBrush(Bg);
+        e.Graphics.FillRectangle(b, e.AffectedBounds);
+    }
+
+    protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+    {
+        if (!e.Item.Selected || !e.Item.Enabled) return;
+        var r = new Rectangle(4, 1, e.Item.Width - 8, e.Item.Height - 2);
+        using var path = Rounded(r, 6);
+        using var b = new SolidBrush(Hover);
+        e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        e.Graphics.FillPath(b, path);
+    }
+
+    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+    {
+        e.TextColor = e.Item.Enabled || e.Item.Font.Bold ? Text : Sub; // 最上面加粗的标题是白字
+        base.OnRenderItemText(e);
+    }
+
+    protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+    {
+        // 白色的勾，不要默认的蓝框
+        var r = e.ImageRectangle;
+        var g = e.Graphics;
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using var pen = new Pen(Text, 1.8f) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round };
+        float x = r.X + r.Width * 0.18f, y = r.Y + r.Height * 0.52f;
+        g.DrawLines(pen, [new PointF(x, y), new PointF(r.X + r.Width * 0.42f, r.Y + r.Height * 0.76f), new PointF(r.X + r.Width * 0.84f, r.Y + r.Height * 0.26f)]);
+    }
+
+    protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+    {
+        int y = e.Item.Height / 2;
+        using var pen = new Pen(Line);
+        e.Graphics.DrawLine(pen, 10, y, e.Item.Width - 10, y);
+    }
+
+    static System.Drawing.Drawing2D.GraphicsPath Rounded(Rectangle r, int radius)
+    {
+        int d = radius * 2;
+        var p = new System.Drawing.Drawing2D.GraphicsPath();
+        p.AddArc(r.X, r.Y, d, d, 180, 90);
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+
+    /// <summary>Windows 11：菜单窗口画成圆角，边框用深灰（不是默认的浅色细线）</summary>
+    public static void RoundCorners(IntPtr hwnd)
+    {
+        try
+        {
+            int round = 2; // DWMWCP_ROUND
+            DwmSetWindowAttribute(hwnd, 33, ref round, sizeof(int)); // DWMWA_WINDOW_CORNER_PREFERENCE
+            int border = Line.R | (Line.G << 8) | (Line.B << 16); // COLORREF = 0x00BBGGRR
+            DwmSetWindowAttribute(hwnd, 34, ref border, sizeof(int)); // DWMWA_BORDER_COLOR
+        }
+        catch (Exception) { } // 老 Windows 没有这个功能
+    }
+
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+    sealed class DarkColors : ProfessionalColorTable
+    {
+        public override Color ToolStripDropDownBackground => Bg;
+        public override Color MenuBorder => Line;
+        public override Color MenuItemBorder => Color.Transparent;
+        public override Color MenuItemSelected => Hover;
+        public override Color ImageMarginGradientBegin => Bg;
+        public override Color ImageMarginGradientMiddle => Bg;
+        public override Color ImageMarginGradientEnd => Bg;
+        public override Color SeparatorDark => Line;
+        public override Color SeparatorLight => Line;
+        public override Color CheckBackground => Bg;
+        public override Color CheckSelectedBackground => Hover;
+        public override Color CheckPressedBackground => Hover;
     }
 }
 

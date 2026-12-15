@@ -329,21 +329,32 @@ public sealed class InputInjector : IDisposable
 
     void Keys(JsonElement keys)
     {
+        var error = PressCombo(keys.EnumerateArray().Select(k => k.GetString() ?? ""));
+        if (error != null) log(error);
+    }
+
+    /// <summary>
+    /// 按一下一组键（比如 ctrl、shift、esc）：按顺序按下，再倒着松开。
+    /// 实时画面的数据通道和 /api/combo（界面编辑器里没有画面连接时用）都走这里。认不出的键返回原因，什么都不按
+    /// </summary>
+    public static string? PressCombo(IEnumerable<string> keys)
+    {
         var vks = new List<ushort>();
-        foreach (var k in keys.EnumerateArray())
+        foreach (var k in keys)
         {
-            var name = (k.GetString() ?? "").ToLowerInvariant();
+            var name = k.ToLowerInvariant();
             if (KeyNames.TryGetValue(name, out var vk)) vks.Add(vk);
             else if (name.Length == 1 && char.IsAsciiLetterOrDigit(name[0])) vks.Add(char.ToUpperInvariant(name[0]));
             else if (name.Length >= 2 && name[0] == 'f' && int.TryParse(name[1..], out int fn) && fn is >= 1 and <= 12) vks.Add((ushort)(0x6F + fn));
             // 符号键（快捷键里录的 Ctrl + / 、Ctrl + = 之类）：按现在的键盘布局找是哪个键
             else if (name.Length == 1 && VkKeyScanW(name[0]) is var scan && scan != -1) vks.Add((ushort)(scan & 0xFF));
-            else { log("不认识的按键：" + name); return; }
+            else return "不认识的按键：" + name;
         }
+        if (vks.Count == 0) return "没有要按的键";
         var inputs = new List<INPUT>();
         foreach (var vk in vks) inputs.Add(Key(vk, false));
         for (int i = vks.Count - 1; i >= 0; i--) inputs.Add(Key(vks[i], true));
-        if (inputs.Count > 0) SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<INPUT>());
+        return SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<INPUT>()) == 0 ? "电脑没收下这组按键" : null;
     }
 
     static readonly Dictionary<string, ushort> KeyNames = new()

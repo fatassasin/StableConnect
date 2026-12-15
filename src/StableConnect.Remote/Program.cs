@@ -190,6 +190,15 @@ api.MapPost("/key/{name}", (string name, int? times) =>
     return Ok("好");
 });
 
+// 按一组键：POST /api/combo?k=ctrl,shift,esc（实时画面的快捷键菜单在没有画面连接时用，比如界面编辑器里）
+api.MapPost("/combo", (string? k) =>
+{
+    var keys = (k ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    if (keys.Length is 0 or > 6) return Results.BadRequest(new { error = "按键不对" });
+    var error = InputInjector.PressCombo(keys);
+    return error == null ? Ok("好") : Results.BadRequest(new { error });
+});
+
 // 主音量：GET 读 {level:0~100, muted}；PUT /api/volume?level=40（&muted=1/0）设好后返回同样的东西
 api.MapGet("/volume", () =>
 {

@@ -61,8 +61,7 @@ static class PcMute
 
     static void Mute()
     {
-        using var en = new MMDeviceEnumerator();
-        using var dev = en.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+        using var dev = AudioDevices.Enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
         var vol = dev.AudioEndpointVolume;
         if (vol.Mute) return; // 本来就静音：不碰
         File.WriteAllText(markPath, dev.ID); // 先留记号再静音：中途退出也能恢复
@@ -71,22 +70,39 @@ static class PcMute
         log($"声音：手机在放，电脑（{dev.FriendlyName}）先静音");
     }
 
-    static void Unmute(string id)
+    /// <summary>
+    /// 恢复出声。失败时（比如声卡一时读不了）记号留着、过几秒再试，最多试 5 次；
+    /// 以前失败了也把记号删掉，电脑就一直静音着（重启遥控器也不会恢复）
+    /// </summary>
+    static void Unmute(string id, int attempt = 1)
     {
-        mutedId = null;
         try
         {
-            using var en = new MMDeviceEnumerator();
-            using var dev = en.GetDevice(id);
+            using var dev = AudioDevices.Enumerator.GetDevice(id);
             if (dev.State == DeviceState.Active && dev.AudioEndpointVolume.Mute)
             {
                 dev.AudioEndpointVolume.Mute = false;
                 log($"声音：电脑（{dev.FriendlyName}）恢复出声");
             }
-        }
-        finally
-        {
+            if (mutedId == id) mutedId = null;
             try { File.Delete(markPath); } catch { }
+        }
+        catch (Exception e)
+        {
+            mutedId = id; // 还算我们静音着：下次没人要静音时接着恢复
+            if (attempt >= 5)
+            {
+                log($"声音：电脑恢复出声试了 {attempt} 次都失败（{e.Message}），下次启动遥控器再试");
+                return;
+            }
+            log($"声音：电脑恢复出声失败（{e.Message}），3 秒后再试");
+            _ = Task.Delay(3000).ContinueWith(_ =>
+            {
+                lock (gate)
+                {
+                    if (wanting.Count == 0 && mutedId == id) Unmute(id, attempt + 1);
+                }
+            });
         }
     }
 }

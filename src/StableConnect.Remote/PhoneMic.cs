@@ -70,7 +70,7 @@ sealed class PhoneMic : IDisposable
     {
         try
         {
-            using var devices = new MMDeviceEnumerator();
+            var devices = AudioDevices.Enumerator; // 整个遥控器共用一个，不释放
             var cable = devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active)
                 .FirstOrDefault(IsCable);
             if (cable == null)
