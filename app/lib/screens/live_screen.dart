@@ -278,6 +278,15 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     _sessionMode = mode;
     try {
       if (mode == 'call') {
+        // 麦克风静音的方式：默认那种（系统的"人声处理"静音）每次静音 / 取消静音 iPhone 都会"滴"一声，
+        // 声音模块刚启动时也会切一下，所以以前打开 App 第一次进实时画面会"滴"。
+        // 换成"重启声音模块、不带麦克风"：不出声，而且关着麦克风时真的不录音（屏幕上方不再亮橙点）
+        try {
+          await Helper.setMicrophoneMuteMode(MicrophoneMuteMode.restartEngine);
+          await Helper.setMicrophoneMuted(!_prefs.mic);
+        } catch (_) {
+          // 这台设备设不了：照旧（顶多"滴"一声），下面的声音模式照样设
+        }
         await Helper.setAppleAudioConfiguration(
           AppleAudioConfiguration(
             appleAudioCategory: AppleAudioCategory.playAndRecord,
@@ -296,6 +305,16 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       }
     } catch (_) {
       // 设不了就用系统默认的，不影响画面
+    }
+  }
+
+  /// iPhone / iPad：声音模块那一层的麦克风开关（静音 = 声音模块不带麦克风重启，不录音、不"滴"）
+  Future<void> _admMute(bool muted) async {
+    if (widget.preview || !Platform.isIOS) return;
+    try {
+      await Helper.setMicrophoneMuted(muted);
+    } catch (_) {
+      // 设不了：麦克风照旧，不影响画面和声音
     }
   }
 
@@ -333,6 +352,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     if (widget.preview || tx == null || _micStream != null || _micStarting) return;
     _micStarting = true;
     try {
+      await _admMute(false);
       final stream = await navigator.mediaDevices.getUserMedia({
         'audio': {'echoCancellation': true, 'noiseSuppression': true, 'autoGainControl': true},
         'video': false,
@@ -370,6 +390,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       await t.stop();
     }
     await stream.dispose();
+    if (tell) await _admMute(true); // 离开实时画面时不用（声音模块跟着连接一起关）
     if (tell) _sendSound();
     if (mounted) setState(() {});
   }

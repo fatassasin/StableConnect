@@ -33,10 +33,15 @@ sealed class PcAudio : IDisposable
     int accN;
     long framesIn, packetsSent;
 
-    PcAudio(Action<uint, byte[]> send, Action<string> log)
+    // 先不传（发静音）：进实时画面时屏幕还在准备，这几秒 Windows 的提示音不要传到手机上
+    readonly Stopwatch clock = Stopwatch.StartNew();
+    long holdUntilMs; // 到这个时刻（clock 的毫秒）之前发静音；long.MaxValue = 一直不传，等 ReleaseAfter
+
+    PcAudio(Action<uint, byte[]> send, Action<string> log, bool hold)
     {
         this.send = send;
         this.log = log;
+        holdUntilMs = hold ? long.MaxValue : 0;
         capture = new WasapiLoopbackCapture();
         var f = capture.WaveFormat;
         inRate = f.SampleRate;
@@ -61,9 +66,9 @@ sealed class PcAudio : IDisposable
     }
 
     /// <summary>开始录、开始发；电脑没有声卡 / 录不了时返回 null（只写一行运行记录，画面照常）</summary>
-    public static PcAudio? Start(Action<uint, byte[]> send, Action<string> log)
+    public static PcAudio? Start(Action<uint, byte[]> send, Action<string> log, bool hold = false)
     {
-        try { return new PcAudio(send, log); }
+        try { return new PcAudio(send, log, hold); }
         catch (Exception e)
         {
             log("声音：录不了电脑的声音（" + e.Message + "），这次只传画面");
@@ -130,12 +135,30 @@ sealed class PcAudio : IDisposable
         }
     }
 
+    /// <summary>过 ms 毫秒后开始真的传电脑的声音（在这之前发静音）</summary>
+    public void ReleaseAfter(int ms) => Interlocked.Exchange(ref holdUntilMs, clock.ElapsedMilliseconds + ms);
+
+    // 开头几秒电脑放出的声音有多响（写进运行记录）：手机刚进实时画面听到怪声时，看这一行就知道是不是电脑那边放的
+    const long WatchMs = 8000;
+    float startPeak;
+    long startPeakAt;
+    bool startPeakHeld; // 最响那一下在"先不传"的时候（没传给手机）
+    int startLogged; // 1 = 已经写过（录音线程和关闭时都可能来写，只写一次）
+
+    void LogStartPeak(long ms)
+    {
+        if (Interlocked.Exchange(ref startLogged, 1) == 1) return;
+        double db = startPeak > 0 ? 20 * Math.Log10(startPeak) : -999;
+        log(db < -60
+            ? $"声音：开头 {ms / 1000.0:0.#} 秒电脑没放出声音"
+            : $"声音：开头 {ms / 1000.0:0.#} 秒电脑放出的声音最响 {db:0} dB（开始后第 {startPeakAt / 1000.0:0.0} 秒{(startPeakHeld ? "，那时屏幕还在准备，没传给手机" : "")}）");
+    }
+
     /// <summary>每 20 毫秒压一包发出去（有多少声音用多少，不够补静音）</summary>
     void Pump()
     {
         var pcm = new float[FrameSamples * 2];
         var packet = new byte[1500];
-        var clock = Stopwatch.StartNew();
         long due = 0; // 下一包该在第几毫秒发
         while (!stopped)
         {
@@ -148,6 +171,7 @@ sealed class PcAudio : IDisposable
             // 卡了很久（电脑忙）：不补发一大堆，从现在重新算
             if (now - due > 200) due = now;
             due += 20;
+            bool held = now < Interlocked.Read(ref holdUntilMs);
             lock (gate)
             {
                 for (int i = 0; i < FrameSamples; i++)
@@ -155,8 +179,15 @@ sealed class PcAudio : IDisposable
                     var (l, r) = ready.Count > 0 ? ready.Dequeue() : (0f, 0f);
                     pcm[2 * i] = l;
                     pcm[2 * i + 1] = r;
+                    if (startLogged == 0)
+                    {
+                        float m = Math.Max(Math.Abs(l), Math.Abs(r));
+                        if (m > startPeak) { startPeak = m; startPeakAt = now; startPeakHeld = held; }
+                    }
                 }
+                if (held) Array.Clear(pcm); // 先不传：读出来的声音丢掉，发静音（手机那边时间线照样连续）
             }
+            if (startLogged == 0 && now >= WatchMs) LogStartPeak(WatchMs);
             try
             {
                 int n = encoder.Encode(pcm, FrameSamples, packet, packet.Length);
@@ -177,6 +208,7 @@ sealed class PcAudio : IDisposable
     {
         if (stopped) return;
         stopped = true;
+        LogStartPeak(Math.Min(WatchMs, packetsSent * 20)); // 没看满几秒就退出了：把已经发出去的这段报一下
         try { capture.StopRecording(); } catch { }
         try { capture.Dispose(); } catch { }
         log($"声音：停止（发了 {packetsSent} 包，约 {packetsSent / 50} 秒）");

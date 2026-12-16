@@ -212,6 +212,7 @@ public static class ScreenStream
         PcAudio? audio;            // 正在录电脑的声音（手机上喇叭开着）
         PhoneMic? mic;             // 正在把手机的声音放进虚拟麦克风（手机上麦克风开着）
         bool speakerWanted, micWanted, pcMuteWanted; // pcMuteWanted：喇叭开着时电脑静音
+        bool screenReady; // 第一次准备屏幕做完了（之前电脑的声音先不传，见 PcAudio.Hold）
         readonly object soundGate = new();
 
         public Session(IPAddress? bindIp, IPAddress? phoneIp, Options options, string ffmpegPath, Action<string> log, string offerSdp)
@@ -481,7 +482,7 @@ public static class ScreenStream
                     audio = PcAudio.Start((duration, data) =>
                     {
                         if (closed == 0) pc.SendAudio(duration, data);
-                    }, log);
+                    }, log, hold: !screenReady);
                 else if (!speakerWanted && audio != null)
                 {
                     audio.Dispose();
@@ -626,6 +627,13 @@ public static class ScreenStream
         }
 
         /// <summary>（重新）准备屏幕并启动 FFmpeg。连续几次换分辨率时只做最后一次</summary>
+        /// <summary>
+        /// 进实时画面时，电脑在准备屏幕（开虚拟屏、设主屏、挪窗口、叠窗口），Windows 会趁这几秒响提示音
+        /// （"滴"一声、任务栏挪屏的通知声），喇叭开着就跟着传到手机上。所以这段时间电脑的声音先不传，
+        /// 屏幕准备好之后再等这么久才开始传
+        /// </summary>
+        const int SoundHoldAfterReadyMs = 2500;
+
         async Task RestartCaptureAsync(bool first)
         {
             await captureGate.WaitAsync();
@@ -701,6 +709,15 @@ public static class ScreenStream
                     await Task.Delay(500); // 刚换完分辨率，等显卡切好再开始抓
                 }
                 if (closed != 0) return;
+                if (first)
+                {
+                    // 屏幕准备好了：再过一会儿（等任务栏挪好、窗口叠好、Windows 的提示音响完）开始把电脑的声音传给手机
+                    lock (soundGate)
+                    {
+                        screenReady = true;
+                        audio?.ReleaseAfter(SoundHoldAfterReadyMs);
+                    }
+                }
                 if (first) // 按手机上排好的顺序把窗口叠好（只改前后，不挪位置）；放在后台做，读浏览器标签页要一点时间，不耽误开画面
                     _ = Task.Run(() => { try { WindowOrder.Apply(log); } catch (Exception e) { log($"窗口：叠放顺序没排成（{e.Message}）"); } });
 
