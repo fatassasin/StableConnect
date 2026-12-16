@@ -635,13 +635,22 @@ public static class ScreenStream
                 (int W, int H, int Scale, bool Solo, bool Cursor) target;
                 lock (this) target = wanted;
                 var size = options.Virtual ? (target.W, target.H) : MainDisplay.Resolve(target.W, target.H);
-                bool soloSame = (!options.Virtual || target.Solo == soloApplied) && target.Cursor == cursorApplied;
+                bool soloSame = !options.Virtual || target.Solo == soloApplied;
 
-                // 只改缩放、分辨率没变：不用重启抓屏（画面尺寸不变，桌面内容会自己重新排版）
+                // 分辨率、窗口都没变（只改缩放，或者手机在鼠标 / 触屏之间切换、要不要在画面里画鼠标变了）：
+                // 屏幕不用重新准备。缩放直接改（画面尺寸不变，桌面会自己重新排版）；
+                // 鼠标要不要画是抓屏的参数，只重开一下抓屏（第一帧就是完整画面），不提示"正在准备"
                 if (!first && screen != null && ffmpeg != null && soloSame && screen.Width == size.Item1 && screen.Height == size.Item2)
                 {
                     if (options.Virtual) SetVirtualScale(screen, target.Scale);
                     else screen = MainDisplay.Apply(target.W, target.H, target.Scale, log);
+                    if (target.Cursor != cursorApplied)
+                    {
+                        await StopFfmpegAsync();
+                        if (closed != 0) return;
+                        cursorApplied = target.Cursor;
+                        if (!paused) StartFfmpeg(screen);
+                    }
                     SendScreenInfo();
                     return;
                 }
