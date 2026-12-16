@@ -85,7 +85,7 @@ if ($conclusion -ne "success") {
     Bar 1 ("失败（$conclusion）  " + (Fmt $elapsed)) "Red"
     Write-Host ""
     Write-Host ""
-    Write-Host "  打包没成功，告诉 Claude 一声就行。" -ForegroundColor Red
+    Write-Host "  打包没成功：运行 tools\retry-ci.ps1 重打一次；还不行就告诉 Claude。" -ForegroundColor Red
     exit 1
 }
 Bar 1 ("100%  " + (Fmt $elapsed) + "  打包完成")
