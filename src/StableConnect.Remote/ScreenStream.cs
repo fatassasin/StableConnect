@@ -48,7 +48,7 @@ public static class ScreenStream
     /// Primary = 看虚拟屏幕时把它设成主屏（任务栏、右下角系统菜单、贴边小工具跟过去），看完恢复。
     public sealed record Options(int Fps, int Mbps, bool Virtual, int Width, int Height, int Scale, bool Solo, bool Cursor = true,
         bool Remember = true, string Codec = "h264", bool FastRecover = false, int Fec = 0, bool Adapt = true,
-        bool Primary = true, int Audio = 0, bool FixedFps = false, bool AutoTop = false); // Audio：0 = 不要声音，1 = 带声音、电脑声音开着，2 = 带声音、先不放电脑声音
+        bool Primary = true, int Audio = 0, bool FixedFps = false, bool AutoTop = false, string? Device = null); // Audio：0 = 不要声音，1 = 带声音、电脑声音开着，2 = 带声音、先不放电脑声音
 
     static readonly object Gate = new();
     static Session? current;
@@ -212,6 +212,7 @@ public static class ScreenStream
         PcAudio? audio;            // 正在录电脑的声音（手机上喇叭开着）
         PhoneMic? mic;             // 正在把手机的声音放进虚拟麦克风（手机上麦克风开着）
         bool speakerWanted, micWanted, pcMuteWanted; // pcMuteWanted：喇叭开着时电脑静音
+        bool bgSilent;                          // 手机在后台、设置里关了"后台播放声音"：先不发电脑声音（电脑照旧静音，回来接着放）
         bool screenReady; // 第一次准备屏幕做完了（之前电脑的声音先不传，见 PcAudio.Hold）
         readonly object soundGate = new();
 
@@ -478,12 +479,13 @@ public static class ScreenStream
             lock (soundGate)
             {
                 if (closed != 0 || started == 0) return;
-                if (speakerWanted && audio == null)
+                bool sendSound = speakerWanted && !bgSilent;
+                if (sendSound && audio == null)
                     audio = PcAudio.Start((duration, data) =>
                     {
                         if (closed == 0) pc.SendAudio(duration, data);
                     }, log, hold: !screenReady);
-                else if (!speakerWanted && audio != null)
+                else if (!sendSound && audio != null)
                 {
                     audio.Dispose();
                     audio = null;
@@ -499,7 +501,8 @@ public static class ScreenStream
                     mic = null;
                 }
                 // 录得到电脑声音、喇叭开着、设置里要静音：电脑自己不出声
-                PcMute.Want(this, audio != null && speakerWanted && pcMuteWanted);
+                // 手机在后台暂时不收声音时电脑也照旧静音（不然手机切出去电脑突然外放）
+                PcMute.Want(this, (audio != null || bgSilent) && speakerWanted && pcMuteWanted);
             }
             // 告诉手机麦克风能不能用（没装虚拟麦克风时手机上提示，按钮变回关）
             if (micProblem != null) Send(new { t = "mic", ok = false, why = micProblem });
@@ -569,15 +572,34 @@ public static class ScreenStream
             }
             if (json.StartsWith("{\"t\":\"pause\""))
             {
-                // 手机切到后台 {"t":"pause","on":true} / 回来 {"t":"pause","on":false}
-                bool on = json.Contains("true");
+                // 手机切到后台 {"t":"pause","on":true,"audio":false} / 回来 {"t":"pause","on":false}
+                // audio = 后台还放不放电脑的声音（没带 = 放）
+                bool on = json.Contains("\"on\":true");
+                bool silent = on && json.Contains("\"audio\":false");
                 if (on != paused) { paused = on; _ = Task.Run(ApplyPauseAsync); }
+                bool soundChanged;
+                lock (soundGate) { soundChanged = silent != bgSilent; bgSilent = silent; }
+                if (soundChanged && audioTrack)
+                {
+                    log(silent ? "声音：手机在后台，先不发电脑声音" : "声音：手机回来了，接着发电脑声音");
+                    _ = Task.Run(ApplySound);
+                }
                 return;
             }
             if (json.StartsWith("{\"t\":\"astat\""))
             {
                 // 手机每几秒报一次它那边的声音：收到电脑声音多少包、放出来多少秒、发出麦克风多少包（看完写进运行记录）
                 phoneAudioStat = json;
+                return;
+            }
+            if (json == "{\"t\":\"field\"}")
+            {
+                // 读取电脑输入框：手机键盘栏的输入框里显示电脑上那个输入框光标前面的字
+                _ = Task.Run(() =>
+                {
+                    var text = FocusedText.Read();
+                    Send(new { t = "field", ok = text != null, s = text ?? "" });
+                });
                 return;
             }
             if (json.StartsWith("{\"t\":\"sound\""))
@@ -641,7 +663,7 @@ public static class ScreenStream
             {
                 if (closed != 0) return;
                 // 动窗口之前记下现在的前后顺序，退出后放回（"画面"页里的"退出后窗口放回原样"）
-                if (first) WindowOrder.Remember(this, log);
+                if (first) WindowOrder.Remember(this, options.Device, log);
                 (int W, int H, int Scale, bool Solo, bool Cursor) target;
                 lock (this) target = wanted;
                 var size = options.Virtual ? (target.W, target.H) : MainDisplay.Resolve(target.W, target.H);
@@ -665,7 +687,8 @@ public static class ScreenStream
                     return;
                 }
 
-                Send(new { t = "status", msg = $"正在准备 {size.Item1}×{size.Item2} 的{(options.Virtual ? "虚拟屏幕" : "主屏")}…" });
+                // 只在刚进画面时提示"正在准备"；中途换分辨率（比如手机转方向）不提示，手机上先停在上一帧，新画面一来就换
+                if (first) Send(new { t = "status", msg = $"正在准备 {size.Item1}×{size.Item2} 的{(options.Virtual ? "虚拟屏幕" : "主屏")}…" });
                 await StopFfmpegAsync();
                 if (closed != 0) return;
 
@@ -688,7 +711,9 @@ public static class ScreenStream
                     // 然后窗口、任务栏才重新排版（看起来像分辨率先被挤一下再恢复）
                     bool scaleChanged = SetVirtualScale(screen, target.Scale);
                     var tScreen = clock.Elapsed.TotalSeconds;
-                    if (options.Primary && DisplayTopology.MakePrimary(screen.DeviceName, log))
+                    // 中途换分辨率（转方向）时虚拟屏幕本来就是主屏（在 0,0）：不用再设，也不用等桌面"换好主屏"（以前白等 0.6 秒）
+                    bool alreadyPrimary = !first && screen.X == 0 && screen.Y == 0;
+                    if (options.Primary && !alreadyPrimary && DisplayTopology.MakePrimary(screen.DeviceName, log))
                     {
                         // 桌面整体挪了位置：重新拿虚拟屏幕的位置和句柄（抓画面、点哪里、挪窗口都要用新的）
                         screen = await VirtualDisplay.RefreshAfterPrimaryAsync(screen);
@@ -721,7 +746,7 @@ public static class ScreenStream
                     }
                 }
                 if (first) // 按手机上排好的顺序把窗口叠好（只改前后，不挪位置）；放在后台做，读浏览器标签页要一点时间，不耽误开画面
-                    _ = Task.Run(() => { try { WindowOrder.Apply(log); } catch (Exception e) { log($"窗口：叠放顺序没排成（{e.Message}）"); } });
+                    _ = Task.Run(() => { try { WindowOrder.Apply(options.Device, log); } catch (Exception e) { log($"窗口：叠放顺序没排成（{e.Message}）"); } });
 
                 if (input == null) input = new InputInjector(screen, log);
                 else input.SetTarget(screen);

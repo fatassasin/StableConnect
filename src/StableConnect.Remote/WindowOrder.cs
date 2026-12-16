@@ -7,7 +7,7 @@ using System.Windows.Automation;
 namespace StableConnect.Remote;
 
 /// <summary>
-/// 窗口叠放顺序：手机"画面"页里排好一串程序（越上面越在最前），存在 data\prefs-winorder.json：
+/// 窗口叠放顺序：手机"画面"页里排好一串程序（越上面越在最前），存在 data\prefs-winorder-设备.json（每种设备各一份，见 DevicePrefs）：
 ///   {"order": ["chrome#某个网页", "Code", ...], "tabs": {"chrome#某个网页": ["标签页1", "标签页2"]}}
 /// 普通程序一个程序一条（程序名，不带 .exe）；浏览器（Chrome、Edge…）每个窗口单独一条，
 /// "程序名#当时的网页标题"，用窗口里有哪些标签页来认（切了标签页、换了网页也认得出来，只要还有一个标签页对得上）。
@@ -24,9 +24,8 @@ public static class WindowOrder
     static readonly HashSet<string> Browsers = new(StringComparer.OrdinalIgnoreCase)
         { "chrome", "msedge", "brave", "vivaldi", "opera", "firefox" };
 
-    static string? prefsPath;
-
-    public static void Init(string dataDir) => prefsPath = Path.Combine(dataDir, "prefs-winorder.json");
+    /// <summary>这台设备的窗口设置文件（phone / ipad / pc 各一份）</summary>
+    static string PrefsPath(string? dev) => DevicePrefs.ReadPath("winorder", dev);
 
     /// <summary>现在开着的程序窗口（普通程序按程序归在一起，浏览器每个窗口一条），从最前到最后</summary>
     public static List<AppWindow> List()
@@ -56,17 +55,17 @@ public static class WindowOrder
     }
 
     // ── 退出实时画面后，前后顺序放回进画面前的样子 ──────────────────────────
-    // 开关存在 prefs-winorder.json 的 "restore"（手机"画面"页里，默认开）。
+    // 开关存在 prefs-winorder-设备.json 的 "restore"（手机"画面"页里，默认开）。
     // 位置由 WindowMover 放回；这里管前后顺序和前台窗口，只管还开着的窗口。
 
-    sealed record Snapshot(List<IntPtr> Order, IntPtr Foreground);
+    sealed record Snapshot(List<IntPtr> Order, IntPtr Foreground, string? Device);
     static readonly object snapLock = new();
     static Snapshot? remembered;
     static object? snapOwner;              // 哪一次实时画面在用这份记录（换了新连接，旧的就不放回了）
     static CancellationTokenSource? snapTimer;
 
     /// <summary>进入实时画面、动窗口之前记下现在的前后顺序。几秒内重连（上次的还没放回）就接着用上次进画面前的</summary>
-    public static void Remember(object owner, Action<string> log)
+    public static void Remember(object owner, string? dev, Action<string> log)
     {
         lock (snapLock)
         {
@@ -74,7 +73,7 @@ public static class WindowOrder
             snapOwner = owner;
             if (remembered != null) return;
             var order = WindowMover.ZOrder().Where(WindowMover.IsCandidate).ToList();
-            remembered = new Snapshot(order, GetForegroundWindow());
+            remembered = new Snapshot(order, GetForegroundWindow(), dev);
             log($"窗口：记下进画面前的前后顺序（{order.Count} 个窗口）");
         }
     }
@@ -108,7 +107,7 @@ public static class WindowOrder
             snapOwner = null;
         }
         if (s == null) return;
-        if (!RestoreEnabled())
+        if (!RestoreEnabled(s.Device))
         {
             log("窗口：前后顺序保持实时画面里的样子（\"退出后窗口放回原样\"关着）");
             return;
@@ -136,21 +135,22 @@ public static class WindowOrder
     }
 
     /// <summary>"退出后窗口放回原样"开着没有（没设过 = 开）</summary>
-    static bool RestoreEnabled()
+    static bool RestoreEnabled(string? dev)
     {
         try
         {
-            if (prefsPath == null || !File.Exists(prefsPath)) return true;
-            using var doc = JsonDocument.Parse(File.ReadAllText(prefsPath));
+            var path = PrefsPath(dev);
+            if (!File.Exists(path)) return true;
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
             return !(doc.RootElement.TryGetProperty("restore", out var r) && r.ValueKind == JsonValueKind.False);
         }
         catch { return true; }
     }
 
     /// <summary>按保存的顺序叠好窗口（进入实时画面时调用）</summary>
-    public static void Apply(Action<string> log)
+    public static void Apply(string? dev, Action<string> log)
     {
-        var (order, savedTabs) = Saved();
+        var (order, savedTabs) = Saved(dev);
         if (order.Count == 0) return;
         var rank = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < order.Count; i++) rank.TryAdd(order[i], i);
@@ -293,13 +293,14 @@ public static class WindowOrder
         lock (found) return [.. found];
     }
 
-    static (List<string> Order, Dictionary<string, string[]> Tabs) Saved()
+    static (List<string> Order, Dictionary<string, string[]> Tabs) Saved(string? dev)
     {
         var tabs = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            if (prefsPath == null || !File.Exists(prefsPath)) return ([], tabs);
-            using var doc = JsonDocument.Parse(File.ReadAllText(prefsPath));
+            var path = PrefsPath(dev);
+            if (!File.Exists(path)) return ([], tabs);
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
             if (!doc.RootElement.TryGetProperty("order", out var o) || o.ValueKind != JsonValueKind.Array) return ([], tabs);
             var order = o.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToList();
             if (doc.RootElement.TryGetProperty("tabs", out var t) && t.ValueKind == JsonValueKind.Object)

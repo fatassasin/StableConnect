@@ -532,6 +532,14 @@ Future<void> showLiveSettings(
                         (v) => change(() => prefs.kbInput = v),
                         key: const ValueKey('kb-input'),
                       ),
+                      if (prefs.kbInput)
+                        toggle(
+                          '读取电脑输入框',
+                          null,
+                          prefs.kbRead,
+                          (v) => change(() => prefs.kbRead = v),
+                          key: const ValueKey('kb-read'),
+                        ),
                     ],
                   ),
                   _label('声音'),

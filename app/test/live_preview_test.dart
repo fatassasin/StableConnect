@@ -34,6 +34,33 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets('电脑上的预览：点一下画面换背景（拍不到电脑画面就跳过），拖动不换', (t) async {
+    t.view.physicalSize = const Size(1179, 2556);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    final api = RemoteApi(host: '127.0.0.1', port: 1, token: 'x');
+    await t.runAsync(() async {
+      await t.pumpWidget(MaterialApp(home: LiveScreen(api: api, preview: true)));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await t.pump();
+    expect(find.byKey(const ValueKey('preview-bg-0')), findsOneWidget);
+    final center = t.getCenter(find.byKey(const ValueKey('live-preview')));
+    await t.runAsync(() async {
+      await t.tapAt(center);
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+    });
+    await t.pump();
+    expect(find.byKey(const ValueKey('preview-bg-2')), findsOneWidget);
+    await t.tapAt(center);
+    await t.pump();
+    expect(find.byKey(const ValueKey('preview-bg-3')), findsOneWidget);
+    await t.dragFrom(center, const Offset(0, 200));
+    await t.pump();
+    expect(find.byKey(const ValueKey('preview-bg-3')), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('设置读到之前工具栏不放按钮（不会先闪一下默认的按钮和顺序）', (t) async {
     t.view.physicalSize = const Size(1179, 2556);
     t.view.devicePixelRatio = 3;

@@ -632,6 +632,9 @@ class KeyboardPanel extends StatefulWidget {
     this.showClose = true,
     this.showInput = true,
     this.onInputChanged,
+    this.readField = false,
+    this.pcField,
+    this.onReadChanged,
   });
 
   final SendInput send;
@@ -648,6 +651,14 @@ class KeyboardPanel extends StatefulWidget {
 
   /// 在"编辑键盘栏"页里改了"打字时显示输入框"
   final ValueChanged<bool>? onInputChanged;
+
+  /// 读取电脑输入框：输入框里显示电脑上那个输入框光标前面已经有的字（打字后问电脑 {"t":"field"}），
+  /// 电脑回的字放进 [pcField]（读不到 = null，就只显示这次打的字）
+  final bool readField;
+  final ValueNotifier<String?>? pcField;
+
+  /// 在"编辑键盘栏"页里改了"读取电脑输入框"
+  final ValueChanged<bool>? onReadChanged;
 
   /// 读、存快捷键列表（存在电脑上，各设备共用）
   final RemoteApi? api;
@@ -671,6 +682,13 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
   String _echo = ''; // 刚打出去的字（输入框里灰色显示，最多留一小段）
   bool _typing = false; // 正在打字：快捷键换成输入框
   Timer? _idle;
+  // 读取电脑输入框：电脑回来的字（光标前面一段）+ 问过之后又打的字
+  String? _pcText;
+  String _sinceRead = '';
+  Timer? _readTimer;
+
+  /// 打字停下来多久问一次电脑输入框里有什么（电脑那边要先把字打进去）
+  static const readDelay = Duration(milliseconds: 250);
 
   /// 停下来多久换回快捷键
   static const typingIdle = Duration(milliseconds: 2500);
@@ -684,6 +702,7 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
   void initState() {
     super.initState();
     _controller.addListener(_onChanged);
+    widget.pcField?.addListener(_onPcField);
     _reset();
     WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
     ShortcutStore.load(widget.api).then((l) {
@@ -694,9 +713,36 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
   @override
   void dispose() {
     _idle?.cancel();
+    _readTimer?.cancel();
+    widget.pcField?.removeListener(_onPcField);
     _controller.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(KeyboardPanel old) {
+    super.didUpdateWidget(old);
+    if (old.pcField != widget.pcField) {
+      old.pcField?.removeListener(_onPcField);
+      widget.pcField?.addListener(_onPcField);
+    }
+  }
+
+  void _onPcField() {
+    if (!mounted || !_typing || !widget.readField) return;
+    setState(() => _pcText = widget.pcField!.value);
+  }
+
+  /// 过一会儿问电脑：那个输入框里光标前面有什么
+  void _scheduleRead() {
+    if (!widget.readField || !widget.showInput || widget.pcField == null) return;
+    _readTimer?.cancel();
+    _readTimer = Timer(readDelay, () {
+      if (!mounted || !_typing) return;
+      _sinceRead = '';
+      widget.send({'t': 'field'});
+    });
   }
 
   void _reset() {
@@ -745,6 +791,7 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
       widget.send({'t': 'text', 's': s});
       _addEcho(s);
       _startTyping();
+      _scheduleRead();
     }
   }
 
@@ -757,6 +804,12 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
     if (!widget.showInput) return;
     if (!combo && keys.length == 1 && keys.first == 'backspace') {
       if (_echo.isNotEmpty) setState(() => _echo = _echo.characters.skipLast(1).toString());
+      if (_sinceRead.isNotEmpty) {
+        _sinceRead = _sinceRead.characters.skipLast(1).toString();
+      } else if (_pcText case final t? when t.isNotEmpty) {
+        setState(() => _pcText = t.characters.skipLast(1).toString());
+      }
+      _scheduleRead();
       // 打的字全删光了：马上换回快捷键
       if (_typing) _echo.isEmpty ? _stopTyping() : _startTyping();
     } else {
@@ -778,14 +831,18 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
     // 还在拼字：等拼完
     final v = _controller.value;
     if (v.composing.isValid && !v.composing.isCollapsed) return;
+    _readTimer?.cancel();
     setState(() {
       _typing = false;
       _echo = '';
+      _pcText = null;
+      _sinceRead = '';
     });
   }
 
   void _addEcho(String s) {
     if (!widget.showInput) return;
+    _sinceRead += s;
     final all = (_echo + s).replaceAll('\n', ' ').characters;
     setState(() => _echo = all.length > 60 ? all.skip(all.length - 60).toString() : all.toString());
   }
@@ -797,6 +854,8 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
       _shortcuts,
       showInput: widget.showInput,
       onShowInput: widget.onInputChanged,
+      readField: widget.onReadChanged == null ? null : widget.readField,
+      onReadField: widget.onReadChanged,
     );
     if (!mounted) return;
     if (r != null) setState(() => _shortcuts = r);
@@ -831,8 +890,9 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
     Widget side(LineIcon icon, String tip, VoidCallback onTap, {Key? key}) =>
         KeyCap(key: key, icon: icon, tooltip: tip, scale: k, ghost: true, onTap: onTap);
 
-    // 真正收字的输入框。没在打字时 1×1 看不见；打字时（键盘栏展开着）占掉快捷键那一排，前面灰色的是刚打出去的字
-    final boxed = widget.showInput && _typing && _open;
+    // 真正收字的输入框。没在打字时 1×1 看不见；打字时占掉快捷键那一排（键盘栏收起时也出来，浮在画面上），
+    // 前面灰色的是刚打出去的字
+    final boxed = widget.showInput && _typing;
     final fontSize = 15.0 * k.clamp(0.7, 1.3);
     final field = TextField(
       key: _fieldKey,
@@ -854,26 +914,30 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
     );
     // 两种样子之间换来换去，输入框靠 _fieldKey 原样搬过去，键盘不会收
     final echoStyle = TextStyle(color: Colors.white60, fontSize: fontSize);
+    // 读到了电脑输入框：显示电脑那边光标前面的字（加上刚打、电脑还没回的）；读不到就显示这次打的字
+    final pc = widget.readField ? _pcText : null;
+    final echoText = (pc != null ? pc + _sinceRead : _echo).replaceAll('\n', ' ');
     final inputBox = Container(
       key: const ValueKey('keyboard-input'),
       height: h,
       padding: EdgeInsets.symmetric(horizontal: 8 * k),
       decoration: BoxDecoration(
-        color: const Color(0x33FFFFFF),
+        // 半透明黑（和顶部工具栏一样），一圈淡淡的边
+        color: Colors.black54,
         borderRadius: BorderRadius.circular(7 * k),
-        border: Border.all(color: const Color(0x33FFFFFF), width: 0.8),
+        border: Border.all(color: const Color(0x1FFFFFFF), width: 0.8),
       ),
       child: LayoutBuilder(
         builder: (context, c) {
           final tp = TextPainter(
-            text: TextSpan(text: _echo, style: echoStyle),
+            text: TextSpan(text: echoText, style: echoStyle),
             textDirection: TextDirection.ltr,
             maxLines: 1,
           )..layout();
           final long = tp.width > c.maxWidth * 0.6;
           tp.dispose();
           final echo = Text(
-            _echo,
+            echoText,
             key: const ValueKey('keyboard-echo'),
             maxLines: 1,
             softWrap: false,

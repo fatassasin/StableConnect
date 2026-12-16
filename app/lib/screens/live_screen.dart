@@ -54,6 +54,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   String _status = '正在连接…';
   String? _error;
   String? _serverStatus; // 电脑发来的进度（比如"正在准备 1920×1080 的屏幕…"）
+  final _pcField = ValueNotifier<String?>(null); // 读取电脑输入框：电脑上那个输入框光标前面的字
   String _stats = '';
   NetStatus? _net; // 电脑发来的网络情况（线路、画质、丢包、延迟）
   double? _receivedFps; // 手机实际收到并显示的帧数
@@ -150,6 +151,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _bgTimer?.cancel();
+    _pcField.dispose();
     _orientationDebounce.cancel();
     DeviceShell.setImmersive(false);
     DeviceShell.setPreferredOrientations([]);
@@ -188,7 +190,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         return;
       }
       _inBackground = true;
-      _send({'t': 'pause', 'on': true});
+      // 设置里关了"后台播放声音"：电脑这段时间先不发声音
+      _send({'t': 'pause', 'on': true, 'audio': _prefs.bgAudio});
       if (_prefs.bgKeep > 0) {
         _bgTimer = Timer(Duration(seconds: _prefs.bgKeep), () {
           if (_inBackground) _disconnect(leaving: true);
@@ -279,15 +282,6 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     _sessionMode = mode;
     try {
       if (mode == 'call') {
-        // 麦克风静音的方式：默认那种（系统的"人声处理"静音）每次静音 / 取消静音 iPhone 都会"滴"一声，
-        // 声音模块刚启动时也会切一下，所以以前打开 App 第一次进实时画面会"滴"。
-        // 换成"重启声音模块、不带麦克风"：不出声，而且关着麦克风时真的不录音（屏幕上方不再亮橙点）
-        try {
-          await Helper.setMicrophoneMuteMode(MicrophoneMuteMode.restartEngine);
-          await Helper.setMicrophoneMuted(!_prefs.mic);
-        } catch (_) {
-          // 这台设备设不了：照旧（顶多"滴"一声），下面的声音模式照样设
-        }
         await Helper.setAppleAudioConfiguration(
           AppleAudioConfiguration(
             appleAudioCategory: AppleAudioCategory.playAndRecord,
@@ -301,8 +295,18 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
             appleAudioMode: AppleAudioMode.videoChat,
           ),
         );
-        // 顺便把声音通道打开（外放；连着蓝牙耳机时走耳机）
-        await Helper.setSpeakerphoneOnButPreferBluetooth();
+        // 不调插件的"外放、蓝牙耳机优先"（setSpeakerphoneOnButPreferBluetooth）：它会把声音模式重设一遍、
+        // 去掉"和别的 App 混着放"，再马上启用声音通道——后台在放的 YouTube、音乐就被暂停了。
+        // 上面的 defaultToSpeaker 已经是外放（连着蓝牙耳机时走耳机），声音通道等 WebRTC 声音模块启动时按上面的设置自己打开。
+        // 麦克风静音的方式：默认那种（系统的"人声处理"静音）每次静音 / 取消静音 iPhone 都会"滴"一声，
+        // 声音模块刚启动时也会切一下，所以以前打开 App 第一次进实时画面会"滴"。
+        // 换成"重启声音模块、不带麦克风"：不出声，而且关着麦克风时真的不录音（屏幕上方不再亮橙点）
+        try {
+          await Helper.setMicrophoneMuteMode(MicrophoneMuteMode.restartEngine);
+          await Helper.setMicrophoneMuted(!_prefs.mic);
+        } catch (_) {
+          // 这台设备设不了：照旧（顶多"滴"一声），声音模式已经设好了
+        }
       } else {
         await Sfx.restoreSession();
       }
@@ -611,6 +615,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
             _serverStatus = m['msg'] as String?;
           case 'net':
             _net = NetStatus.fromJson(m);
+          case 'field':
+            _pcField.value = m['ok'] == true ? (m['s'] as String? ?? '') : null;
           case 'mic':
             if (m['ok'] == false) {
               // 电脑上没装虚拟麦克风：提示，按钮变回关
@@ -651,6 +657,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   }
 
   void _send(Map<String, Object?> message) {
+    if (widget.preview) return _previewInput(message);
     final c = _channel;
     if (c == null || c.state != RTCDataChannelState.RTCDataChannelOpen) return;
     c.send(RTCDataChannelMessage(jsonEncode(message)));
@@ -667,6 +674,68 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   }
 
   /// 预览：假装连上了，画面区域按要的分辨率画成黑的
+  // ── 界面编辑器预览：点屏幕换背景（看键盘栏、工具栏这些半透明的东西盖在不同画面上的样子） ──
+
+  /// 这次打开界面编辑器期间记住选的背景
+  static int _previewBgLast = 0;
+  int _previewBg = _previewBgLast;
+  static Uint8List? _previewShot; // 电脑现在的画面（选到这个背景时拍一张）
+  Offset? _tapAt; // 按下的位置（占画面的比例 0~1）
+  DateTime? _tapTime;
+  double _tapMoved = 0;
+
+  /// 预览时手指 / 鼠标在画面上的操作不发给电脑：只认"点一下"，点一下换一个背景
+  void _previewInput(Map<String, Object?> m) {
+    final now = DateTime.now();
+    bool quick() => _tapTime != null && now.difference(_tapTime!) < const Duration(milliseconds: 400);
+    switch (m['t']) {
+      case 'touch':
+        final pts = (m['p'] as List).cast<Map>();
+        if (pts.length != 1) {
+          _tapTime = null;
+          return;
+        }
+        final e = pts.first;
+        final at = Offset((e['x'] as num).toDouble(), (e['y'] as num).toDouble());
+        if (e['s'] == 'down') {
+          _tapAt = at;
+          _tapTime = now;
+        } else if (e['s'] == 'up') {
+          // 坐标是 0~1（占画面的比例）：挪动不到 3% 算点一下
+          final near = _tapAt != null && (at - _tapAt!).distance < 0.03;
+          if (quick() && near) _nextPreviewBg();
+          _tapTime = null;
+        } else if (e['s'] == 'cancel') {
+          _tapTime = null;
+        }
+      case 'btn':
+        if (m['b'] != 'left') return;
+        if (m['d'] == true) {
+          _tapTime = now;
+          _tapMoved = 0;
+        } else {
+          if (quick() && _tapMoved < 20) _nextPreviewBg();
+          _tapTime = null;
+        }
+      case 'move':
+        _tapMoved += ((m['dx'] as num?)?.abs() ?? 0) + ((m['dy'] as num?)?.abs() ?? 0);
+    }
+  }
+
+  Future<void> _nextPreviewBg() async {
+    var next = (_previewBg + 1) % _PreviewScreen.count;
+    if (next == _PreviewScreen.realScreen) {
+      try {
+        _previewShot = await widget.api.screenshot(scale: 0.5, quality: 80);
+      } catch (_) {
+        _previewShot = null;
+      }
+      if (_previewShot?.isNotEmpty != true) next++; // 拍不到：跳过这个
+    }
+    if (!mounted) return;
+    setState(() => _previewBg = _previewBgLast = next);
+  }
+
   void _fakeConnect() {
     if (!mounted) return;
     setState(() {
@@ -705,6 +774,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     _requested = want;
     _send({'t': 'res', 'w': want.w, 'h': want.h, 'scale': want.scale, 'solo': want.solo, 'cursor': want.cursor});
     if (old == null || want.w != old.w || want.h != old.h) {
+      // 已经有画面时换分辨率（比如转方向）不提示：先停在上一帧，新画面一来就换
+      if (old != null && _renderer.videoWidth > 0) return;
       setState(() => _serverStatus = want.w > 0 ? '正在切换到 ${want.w}×${want.h}…' : '正在恢复原来的分辨率…');
     } else if (want.solo != old.solo) {
       setState(() => _serverStatus = want.solo ? '正在把窗口挪到虚拟屏幕…' : '正在把窗口放回原处…');
@@ -919,7 +990,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                               ..translateByDouble(_pan.dx, _pan.dy, 0, 1)
                               ..scaleByDouble(_zoom, _zoom, 1, 1),
                             child: widget.preview
-                                ? _PreviewScreen(rect: rect)
+                                ? _PreviewScreen(rect: rect, background: _previewBg, shot: _previewShot)
                                 : Stack(
                                     children: [
                                       Positioned.fill(child: RTCVideoView(_renderer)),
@@ -1035,6 +1106,12 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                   showInput: _prefs.kbInput,
                   onInputChanged: (v) {
                     setState(() => _prefs.kbInput = v);
+                    _prefs.save(api: widget.api);
+                  },
+                  readField: _prefs.kbRead,
+                  pcField: _pcField,
+                  onReadChanged: (v) {
+                    setState(() => _prefs.kbRead = v);
                     _prefs.save(api: widget.api);
                   },
                   onClose: () => setState(() => _keyboard = false),
@@ -1590,32 +1667,97 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   }
 }
 
-/// 预览时的"画面"：黑屏 + 细边框，标出电脑屏幕在哪
+/// 预览时的"画面"（界面编辑器里不传画面）。点屏幕换背景，看半透明的键盘栏、工具栏盖在各种画面上的样子：
+/// 黑屏、电脑现在的画面、浅色网页、深色代码编辑器、桌面壁纸
 class _PreviewScreen extends StatelessWidget {
-  const _PreviewScreen({required this.rect});
+  const _PreviewScreen({required this.rect, this.background = 0, this.shot});
 
   final Rect rect;
+  final int background;
+  final Uint8List? shot;
+
+  static const count = 5;
+  static const realScreen = 1;
 
   @override
   Widget build(BuildContext context) {
+    final Widget content = switch (background) {
+      realScreen when shot != null => Image.memory(shot!, fit: BoxFit.cover, gaplessPlayback: true),
+      2 => const CustomPaint(painter: _FakePagePainter(dark: false)),
+      3 => const CustomPaint(painter: _FakePagePainter(dark: true)),
+      4 => const DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xFF0B2A5B), Color(0xFF1F6FD1), Color(0xFF8FC3F2)],
+          ),
+        ),
+      ),
+      _ => const ColoredBox(
+        color: Colors.black,
+        child: Center(
+          child: Text('预览：点屏幕换背景', style: TextStyle(color: Colors.white38)),
+        ),
+      ),
+    };
     return Stack(
       children: [
         Positioned.fromRect(
           rect: rect,
-          child: DecoratedBox(
+          child: Container(
             key: const ValueKey('live-preview'),
-            decoration: BoxDecoration(
-              color: Colors.black,
-              border: Border.all(color: Colors.white24),
-            ),
-            child: const Center(
-              child: Text('预览：电脑上不传画面', style: TextStyle(color: Colors.white38)),
+            foregroundDecoration: BoxDecoration(border: Border.all(color: Colors.white24)),
+            child: ClipRect(
+              child: SizedBox.expand(key: ValueKey('preview-bg-$background'), child: content),
             ),
           ),
         ),
       ],
     );
   }
+}
+
+/// 假的网页（浅色）/ 代码编辑器（深色）：一行行长短不一的"字"
+class _FakePagePainter extends CustomPainter {
+  const _FakePagePainter({required this.dark});
+
+  final bool dark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = dark ? const Color(0xFF1E1E1E) : Colors.white);
+    final u = size.shortestSide / 40; // 一行的高度
+    // 顶上一条（浏览器地址栏 / 编辑器标签页）
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, size.width, u * 1.8),
+      Paint()..color = dark ? const Color(0xFF2D2D2D) : const Color(0xFFF1F3F4),
+    );
+    final colors = dark
+        ? const [Color(0xFF569CD6), Color(0xFFCE9178), Color(0xFF9CDCFE), Color(0xFF6A9955), Color(0xFFD4D4D4)]
+        : const [Color(0xFF202124), Color(0xFF5F6368), Color(0xFF1A73E8), Color(0xFF5F6368), Color(0xFF3C4043)];
+    final widths = [0.55, 0.8, 0.35, 0.7, 0.62, 0.2, 0.75, 0.5, 0.85, 0.4];
+    var y = u * 3;
+    var i = 0;
+    while (y < size.height - u) {
+      final w = widths[i % widths.length];
+      final indent = dark ? (i % 4) * u * 1.2 : 0.0;
+      final left = (dark ? u * 3 : size.width * 0.12) + indent;
+      final right = dark ? size.width * 0.9 : size.width * 0.88;
+      final paint = Paint()
+        ..color = colors[i % colors.length].withValues(alpha: dark ? 0.9 : (i % 6 == 0 ? 0.9 : 0.55));
+      final h = (!dark && i % 6 == 0) ? u * 0.9 : u * 0.5; // 网页里隔几行一个标题
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(Rect.fromLTWH(left, y, (right - left) * w, h), Radius.circular(h / 3)),
+        paint,
+      );
+      y += (!dark && i % 6 == 5) ? u * 2.2 : u * 1.25;
+      i++;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_FakePagePainter old) => old.dark != dark;
 }
 
 /// 三个灰点：每个点只显示它正下方那一小块画面"去色 → 反色 → 往中灰拉"后的样子，

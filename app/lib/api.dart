@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
+import 'app_mode.dart';
 import 'update.dart';
 
 /// 调用电脑端遥控器（StableConnect.Remote）接口时出现的、可以直接给用户看的错误
@@ -183,10 +184,11 @@ class RemoteApi {
     return _decode(res);
   }
 
-  /// 存在电脑上的一组设置（比如 'live' = 实时画面设置）。没存过 = null
+  /// 存在电脑上的一组设置（比如 'live' = 实时画面设置）。没存过 = null。
+  /// iPhone、iPad、电脑（界面编辑器）各存各的（带上 dev=这台设备是哪种），互不同步
   Future<Map<String, dynamic>?> prefs(String name) async {
     final res = await _send(
-      () => _client.get(_uri(['prefs', name]), headers: _headers),
+      () => _client.get(_uri(['prefs', name], {'dev': AppMode.device}), headers: _headers),
       timeout: const Duration(seconds: 4),
     );
     if (res.statusCode == 204 || res.bodyBytes.isEmpty) return null;
@@ -196,7 +198,7 @@ class RemoteApi {
   Future<String> savePrefs(String name, Map<String, dynamic> value) async {
     final res = await _send(
       () => _client.put(
-        _uri(['prefs', name]),
+        _uri(['prefs', name], {'dev': AppMode.device}),
         headers: {..._headers, 'Content-Type': 'application/json'},
         body: jsonEncode(value),
       ),
@@ -280,6 +282,8 @@ class RemoteApi {
     if (fec != 0) query['fec'] = fec < 0 ? 'auto' : '$fec';
     // 带声音通道：1 = 电脑的声音马上放，2 = 先不放（喇叭关着）。之后用数据通道开关，麦克风也走这里
     if (audio > 0) query['audio'] = '$audio';
+    // 这台设备是哪种：电脑按它读这台设备自己的设置（比如窗口顺序）
+    query['dev'] = AppMode.device;
     final res = await _send(
       () => _client.post(
         _uri(['stream', 'offer'], query),

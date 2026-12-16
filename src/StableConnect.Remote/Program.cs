@@ -80,7 +80,7 @@ ThreadPool.RegisterWaitForSingleObject(quitSignal, (_, _) =>
 MainDisplay.Init(dataDir, Log);
 DisplayTopology.Init(dataDir, Log);
 VirtualDisplay.KeepPath = Path.Combine(dataDir, "prefs-pc.json"); // 界面编辑器里的电脑设置（虚拟屏驱动常驻）
-WindowOrder.Init(dataDir);
+DevicePrefs.Init(dataDir);
 // 手机 App 的新版：自动从 GitHub 下载打包好的安装包
 AppUpdates.Init(dataDir, config.UpdateRepo, Log);
 PcMute.Init(dataDir, Log); // 手机放声音时电脑静音；上次没恢复的先恢复
@@ -371,15 +371,15 @@ api.MapDelete("/layout", () =>
 // 现在开着的程序窗口（按程序归在一起，从最前到最后）：手机"画面"页排窗口顺序用
 api.MapGet("/windows", () => Results.Json(new { windows = WindowOrder.List() }));
 
-// 存在电脑上的一组设置（比如 live = 实时画面设置），各设备共用：data\prefs-名字.json
+// 存在电脑上的一组设置（比如 live = 实时画面设置）。&dev=phone / ipad / pc：每种设备各存各的（见 DevicePrefs）
 static bool PrefsName(string name) => name.Length is > 0 and <= 20 && name.All(c => c is >= 'a' and <= 'z');
-api.MapGet("/prefs/{name}", (string name) =>
+api.MapGet("/prefs/{name}", (string name, string? dev) =>
 {
     if (!PrefsName(name)) return Results.NotFound(new { error = "没有这组设置" });
-    string path = Path.Combine(dataDir, $"prefs-{name}.json");
+    string path = DevicePrefs.ReadPath(name, dev);
     return File.Exists(path) ? Results.Text(File.ReadAllText(path), "application/json") : Results.NoContent();
 });
-api.MapPut("/prefs/{name}", async (string name, HttpRequest req) =>
+api.MapPut("/prefs/{name}", async (string name, string? dev, HttpRequest req) =>
 {
     if (!PrefsName(name)) return Results.NotFound(new { error = "没有这组设置" });
     using var buffer = new MemoryStream();
@@ -394,7 +394,7 @@ api.MapPut("/prefs/{name}", async (string name, HttpRequest req) =>
     {
         return Results.BadRequest(new { error = "设置格式不对" });
     }
-    string path = Path.Combine(dataDir, $"prefs-{name}.json");
+    string path = DevicePrefs.WritePath(name, dev);
     await File.WriteAllBytesAsync(path + ".tmp", buffer.ToArray());
     File.Move(path + ".tmp", path, overwrite: true);
     if (name == "pc") ScreenStream.KeepChanged(Log); // 虚拟屏驱动常驻开关可能改了
@@ -456,7 +456,7 @@ api.MapGet("/ipa", () =>
 //   加 &fpsfix=1：一直按 fps 发（网差自动降画质时只降码率，不降帧数）。不带 = 码率低的档帧数跟着降
 //   加 &audio=1：带声音，电脑正在放的声音传给手机（Opus，约 96 kbps）；&audio=2：带声音但先不放电脑声音。
 //     两种都能收手机的麦克风（放进虚拟麦克风 VB-CABLE）。之后手机点喇叭 / 麦克风按钮时用数据通道 {"t":"sound",...} 开关
-api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? fpsfix, int? qauto, int? mbps, int? @virtual, int? w, int? h, int? scale, int? solo, int? cursor, int? remember, string? codec, int? kf, string? fec, int? adapt, int? primary, int? audio) =>
+api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? fpsfix, int? qauto, int? mbps, int? @virtual, int? w, int? h, int? scale, int? solo, int? cursor, int? remember, string? codec, int? kf, string? fec, int? adapt, int? primary, int? audio, string? dev) =>
 {
     var body = await JsonSerializer.DeserializeAsync<Dictionary<string, string>>(req.Body);
     if (body == null || !body.TryGetValue("sdp", out var offer) || string.IsNullOrWhiteSpace(offer))
@@ -484,7 +484,8 @@ api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? fpsfix, int?
         Primary: primary == 1,
         Audio: audio is 1 or 2 ? audio.Value : 0,
         FixedFps: fpsfix == 1,
-        AutoTop: qauto == 1);
+        AutoTop: qauto == 1,
+        Device: dev); // &dev=phone / ipad / pc：按这台设备自己的设置排窗口
     try
     {
         var answer = await ScreenStream.StartAsync(offer, tailscaleIp, req.HttpContext.Connection.RemoteIpAddress, options, Log);

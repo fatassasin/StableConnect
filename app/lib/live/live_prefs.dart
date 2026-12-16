@@ -118,6 +118,7 @@ class LivePrefs {
     this.handleAutoHide = false,
     this.handleHideSecs = 5,
     this.bgKeep = 300,
+    this.bgAudio = true,
     this.kbButton = false,
     this.kbX = 1.0,
     this.kbY = 0.8,
@@ -125,6 +126,7 @@ class LivePrefs {
     this.keyBarSize = 1.0,
     this.kbBarNoClose = true,
     this.kbInput = true,
+    this.kbRead = true,
     this.holdDrag = true,
     this.holdMs = 500,
     Set<String>? hiddenPresets,
@@ -316,6 +318,9 @@ class LivePrefs {
   /// 后台常驻：切到别的 App / 锁屏后保持连接多少秒（这段时间画面暂停不耗流量，回来不用重连）。
   /// 0 = 马上断开，-1 = 一直保持。在 App 设置里改
   int bgKeep;
+
+  /// 切到后台（实时画面保持着）时还放不放电脑的声音。关 = 电脑先不发声音（省流量），回来接着放
+  bool bgAudio;
   static const bgKeepChoices = [0, 60, 300, 900, 1800, 3600, -1];
 
   static String bgKeepLabel(int seconds) => switch (seconds) {
@@ -342,6 +347,9 @@ class LivePrefs {
   /// 打字时键盘栏的快捷键换成一个输入框：看得见正在拼的拼音和刚打出去的字（字照样边打边发到电脑），
   /// 停下来一会儿就换回快捷键
   bool kbInput;
+
+  /// 输入框里显示电脑上那个输入框已经有的字（光标前面一段），打字时看得到前面写了什么。关 = 只显示这次打的字
+  bool kbRead;
 
   /// 按住不动一会儿再移动 = 按着鼠标左键拖（拖窗口、选文字、拖文件、拖滑块）。触控、鼠标模式都能用
   bool holdDrag;
@@ -496,6 +504,7 @@ class LivePrefs {
         handleAutoHide: m['hhide'] as bool? ?? false,
         handleHideSecs: handleHideChoices.contains(m['hsec']) ? m['hsec'] as int : 5,
         bgKeep: bgKeepChoices.contains(m['bgk']) ? m['bgk'] as int : 300,
+        bgAudio: m['bga'] as bool? ?? true,
         kbButton: m['kbb'] as bool? ?? false,
         kbX: range(m['kbx'], 0, 1, 1.0),
         kbY: range(m['kby'], 0, 1, 0.8),
@@ -503,6 +512,7 @@ class LivePrefs {
         keyBarSize: range(m['kbar'], keyBarSizeMin, keyBarSizeMax, 1.0),
         kbBarNoClose: m['kbnc'] as bool? ?? true,
         kbInput: m['kbtype'] as bool? ?? true,
+        kbRead: m['kbread'] as bool? ?? true,
         holdDrag: m['hdrag'] as bool? ?? true,
         holdMs: range(m['hms'], holdMsMin.toDouble(), holdMsMax.toDouble(), 500).round(),
         hiddenPresets: {
@@ -614,6 +624,7 @@ class LivePrefs {
     'hhide': handleAutoHide,
     'hsec': handleHideSecs,
     'bgk': bgKeep,
+    'bga': bgAudio,
     'kbb': kbButton,
     'kbx': kbX,
     'kby': kbY,
@@ -621,6 +632,7 @@ class LivePrefs {
     'kbar': keyBarSize,
     'kbnc': kbBarNoClose,
     'kbtype': kbInput,
+    'kbread': kbRead,
     'hdrag': holdDrag,
     'hms': holdMs,
     'hide': hiddenPresets.toList(),

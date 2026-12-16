@@ -60,6 +60,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool? _rememberRate, _fastRecover, _autoQuality;
   int? _fec;
   int? _bgKeep; // 后台常驻多少秒
+  bool? _bgAudio; // 后台播放声音
 
   /// 虚拟屏驱动常驻（只在电脑上的界面编辑器里显示，存在电脑的 prefs-pc.json）。null = 还在读
   bool? _vkeep;
@@ -103,6 +104,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _fastRecover = p.fastRecover;
         _fec = p.fec;
         _bgKeep = p.bgKeep;
+        _bgAudio = p.bgAudio;
       });
     }
   }
@@ -519,6 +521,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ],
                   ),
                 ),
+                if ((_bgKeep ?? 300) != 0)
+                  _toggle('后台播放声音', null, _bgAudio ?? true, (v) {
+                    setState(() => _bgAudio = v);
+                    _setLive((p) => p.bgAudio = v);
+                  }, key: const ValueKey('bg-audio')),
               ],
             ),
             Padding(

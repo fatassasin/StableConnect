@@ -116,8 +116,9 @@ public static class VirtualDisplay
                 int r = SetMode(screen.DeviceName, width, height);
                 if (r != 0) throw new InvalidOperationException($"切换分辨率失败（{r}）");
                 screen = await WaitForScreenAsync(TimeSpan.FromSeconds(5), s => s.Width == width && s.Height == height);
-                // 系统报告已切换后，桌面还要一小会儿才真正按新尺寸画好
-                await Task.Delay(800);
+                // 系统报告已切换后，桌面还要一小会儿才真正按新尺寸画好（以前等 0.8 秒，转方向时嫌慢；
+                // 万一第一帧没排好，后面的帧马上就是好的）
+                await Task.Delay(300);
                 log($"虚拟屏幕：{width}×{height}");
             }
             return screen;
