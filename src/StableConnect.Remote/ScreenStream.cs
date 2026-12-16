@@ -1007,6 +1007,8 @@ public static class ScreenStream
                 mic = null;
             }
             PcMute.Want(this, false);
+            // 默认麦克风要是被换成了虚拟麦克风（Reach mic），换回真麦克风
+            _ = Task.Run(() => MicDefault.Check("实时画面结束"));
             try { pc.close(); } catch { }
             pacer.Dispose();
             lock (Gate) { if (current == this) current = null; }

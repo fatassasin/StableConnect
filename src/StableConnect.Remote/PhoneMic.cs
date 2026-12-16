@@ -68,6 +68,7 @@ sealed class PhoneMic : IDisposable
     /// <summary>找虚拟麦克风、开始放；没装 VB-CABLE 时返回原因</summary>
     public static (PhoneMic? Mic, string? Why) Start(Action<string> log)
     {
+        MicDefault.Check("打开手机麦克风"); // 记下这时电脑默认麦克风是谁
         try
         {
             var devices = AudioDevices.Enumerator; // 整个遥控器共用一个，不释放
