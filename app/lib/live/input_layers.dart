@@ -654,19 +654,21 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
           ? () => setState(() => _held.contains(s.keys.first) ? _held.remove(s.keys.first) : _held.add(s.keys.first))
           : () => _key(s.keys),
     );
-    Widget side(LineIcon icon, String tip, VoidCallback onTap, {Key? key, bool solid = false}) => solid
-        ? KeyCap(key: key, icon: icon, tooltip: tip, scale: k, floating: true, onTap: onTap)
-        : KeyCap(key: key, icon: icon, tooltip: tip, scale: k, ghost: true, onTap: onTap);
+    // 栏右边的小按钮只有图标、没有外框；收起后浮在画面上也一样，尽量不起眼
+    Widget side(LineIcon icon, String tip, VoidCallback onTap, {Key? key}) =>
+        KeyCap(key: key, icon: icon, tooltip: tip, scale: k, ghost: true, onTap: onTap);
 
     return Container(
-      // 收起时没有底色，只剩右边两个小按钮浮在画面上，不挡电脑上的输入框
+      // 收起时没有底色，只剩右边的小按钮浮在画面上，不挡电脑上的输入框。
+      // 收起时也要给一个（透明的）底：给 null 的话 Container 少一层，里面接字的输入框整个被重建，
+      // 手机键盘跟着就收起来了
       decoration: _open
           ? const BoxDecoration(
               // 和顶部工具栏一样的半透明黑
               color: Colors.black54,
               border: Border(top: BorderSide(color: Color(0x1FFFFFFF), width: 0.8)),
             )
-          : null,
+          : const BoxDecoration(),
       child: SafeArea(
         top: false,
         bottom: !floating,
@@ -716,17 +718,8 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
               if (_open)
                 side(LineIcon.chevronDown, '收起键盘栏', () => _setOpen(false), key: const ValueKey('shortcut-collapse'))
               else
-                side(
-                  LineIcon.chevronUp,
-                  '展开键盘栏',
-                  () => _setOpen(true),
-                  key: const ValueKey('shortcut-expand'),
-                  solid: true,
-                ),
-              if (widget.showClose) ...[
-                const SizedBox(width: 4),
-                side(LineIcon.keyboardHide, '收起键盘', widget.onClose, solid: !_open),
-              ],
+                side(LineIcon.chevronUp, '展开键盘栏', () => _setOpen(true), key: const ValueKey('shortcut-expand')),
+              if (widget.showClose) ...[const SizedBox(width: 4), side(LineIcon.keyboardHide, '收起键盘', widget.onClose)],
             ],
           ),
         ),

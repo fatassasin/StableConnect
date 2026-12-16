@@ -446,9 +446,19 @@ void main() {
     await show(false);
     expect(find.byTooltip('收起键盘'), findsNothing);
     expect(find.byKey(const ValueKey('shortcut-collapse')), findsOneWidget);
+    await t.pump();
+    final field = t.state(find.byType(EditableText));
+    expect(t.testTextInput.isVisible, isTrue);
     await t.tap(find.byKey(const ValueKey('shortcut-collapse')));
     await t.pump();
     expect(find.byKey(const ValueKey('shortcut-expand')), findsOneWidget);
     expect(find.byTooltip('收起键盘'), findsNothing);
+    // 收起、展开键盘栏不能把手机键盘也收起来（接字的输入框不能被重建）
+    expect(identical(t.state(find.byType(EditableText)), field), isTrue);
+    expect(t.testTextInput.isVisible, isTrue);
+    await t.tap(find.byKey(const ValueKey('shortcut-expand')));
+    await t.pump();
+    expect(identical(t.state(find.byType(EditableText)), field), isTrue);
+    expect(t.testTextInput.isVisible, isTrue);
   });
 }

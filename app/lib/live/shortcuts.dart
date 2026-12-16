@@ -203,9 +203,6 @@ class _Tone {
   static const held = _Tone(Color(0xF2FFFFFF), Color(0xFFFFFFFF), Color(0x00000000), Color(0xFF1B1C1F));
   static const ghost = _Tone(Color(0x00000000), Color(0x22FFFFFF), Color(0x00000000), Color(0xE6FFFFFF));
 
-  /// 键盘栏收起后浮在画面上的小按钮：和画面上的键盘按钮一样
-  static const floating = _Tone(Color(0xB31C1D20), Color(0xD91C1D20), Color(0x33FFFFFF), Colors.white);
-
   /// 编辑页（日间 / 夜间底色）里的键帽预览：实心深灰，浅色底上也看得清
   static const sheet = _Tone(Color(0xFF34363C), Color(0xFF2A2C31), Color(0x00000000), Color(0xFFF0F1F3));
 }
@@ -224,7 +221,6 @@ class KeyCap extends StatefulWidget {
     this.ghost = false,
     this.tooltip,
     this.scale = 1,
-    this.floating = false,
     this.onSheet = false,
   });
 
@@ -261,9 +257,6 @@ class KeyCap extends StatefulWidget {
   /// 整体大小倍数（键盘栏高度设置）
   final double scale;
 
-  /// 键盘栏收起后单独浮在画面上（没有栏的底色衬着）
-  final bool floating;
-
   /// 放在编辑页里（不在画面上）
   final bool onSheet;
 
@@ -284,8 +277,6 @@ class _KeyCapState extends State<KeyCap> {
         ? _Tone.ghost
         : widget.held
         ? _Tone.held
-        : widget.floating
-        ? _Tone.floating
         : widget.onSheet
         ? _Tone.sheet
         : _Tone.normal;
