@@ -25,6 +25,8 @@ namespace StableConnect.Remote;
 ///   5. 手机每秒发一个心跳 {"t":"hb"}；4 秒收不到（App 在后台被划掉、手机锁屏）就马上结束，
 ///      窗口立刻放回原处、虚拟屏幕立刻关掉。手机自己退出时发 {"t":"bye"}，同样马上收拾。
 ///      手机还一直连着 /api/stream/alive：App 被划掉时系统马上断开它，1.5 秒内没心跳就收拾，不用等满 4 秒。
+///   6. 手机切到后台（设置里选了保持一段时间）发 {"t":"pause","on":true}：只停抓屏，屏幕、窗口、声音都不动；
+///      回来发 on=false 接着抓。手机真被系统挂起了就收不到心跳，照第 5 条收拾。
 ///
 /// 同一时间只允许一个人看；新的连接进来会关掉旧的。
 /// 网络端口只开在 Tailscale 地址上（和遥控器本身一样），视频和操作都经过 WebRTC 自带的加密（DTLS）。
@@ -184,6 +186,7 @@ public static class ScreenStream
         int started, closed;
         long lastSeen = Environment.TickCount64; // 最后一次收到手机消息的时间
         bool heartbeats;                        // 手机会发心跳（老版本 App 不发，就不按心跳判断）
+        volatile bool paused;                   // 手机切到后台：画面暂停（抓屏停掉不耗流量），屏幕、窗口、声音都不动
         static readonly TimeSpan HeartbeatTimeout = TimeSpan.FromSeconds(4);
         const int FecSpare = 148; // 纠错包后面给加密留的空位（和视频库自己留的一样）
 
@@ -413,6 +416,32 @@ public static class ScreenStream
             });
         }
 
+        /// <summary>
+        /// 暂停：停掉抓屏（不发画面、不耗流量），虚拟屏幕、窗口、声音都留着；
+        /// 继续：重新开始抓屏，第一帧就是完整画面，手机马上能看
+        /// </summary>
+        async Task ApplyPauseAsync()
+        {
+            await captureGate.WaitAsync();
+            try
+            {
+                if (closed != 0) return;
+                if (paused && ffmpeg != null)
+                {
+                    await StopFfmpegAsync();
+                    log("看屏幕：手机切到后台，画面暂停（屏幕和窗口不动）");
+                }
+                else if (!paused && ffmpeg == null && screen is { } s)
+                {
+                    StartFfmpeg(s);
+                    SendScreenInfo();
+                    log("看屏幕：手机回来了，画面继续");
+                }
+            }
+            catch (Exception e) { log("看屏幕：暂停 / 继续出错 " + e.Message); }
+            finally { captureGate.Release(); }
+        }
+
         /// <summary>换一档码率：用新码率重启 FFmpeg（屏幕不动，画面顿一下）</summary>
         async Task ChangeLevelAsync(int step)
         {
@@ -537,6 +566,13 @@ public static class ScreenStream
                 Close("手机退出了实时画面", now: true);
                 return;
             }
+            if (json.StartsWith("{\"t\":\"pause\""))
+            {
+                // 手机切到后台 {"t":"pause","on":true} / 回来 {"t":"pause","on":false}
+                bool on = json.Contains("true");
+                if (on != paused) { paused = on; _ = Task.Run(ApplyPauseAsync); }
+                return;
+            }
             if (json.StartsWith("{\"t\":\"astat\""))
             {
                 // 手机每几秒报一次它那边的声音：收到电脑声音多少包、放出来多少秒、发出麦克风多少包（看完写进运行记录）
@@ -628,6 +664,10 @@ public static class ScreenStream
                     // 开屏要好几秒，手机可能已经退出了：这时不能再挪窗口（退出时已经放回过一次，
                     // 再挪过去就没人放回了），刚才"马上关屏"也被开屏取消了，要重新关
                     if (closed != 0) { UndoAfterClose(); return; }
+                    // 先把缩放设好，再设主屏、挪窗口：屏幕接回桌面时 Windows 会把缩放改回默认，
+                    // 以前是窗口挪过去以后才改缩放、紧接着就开始抓画面，手机上看到的头一下是旧缩放的样子，
+                    // 然后窗口、任务栏才重新排版（看起来像分辨率先被挤一下再恢复）
+                    bool scaleChanged = SetVirtualScale(screen, target.Scale);
                     var tScreen = clock.Elapsed.TotalSeconds;
                     if (options.Primary && DisplayTopology.MakePrimary(screen.DeviceName, log))
                     {
@@ -638,7 +678,10 @@ public static class ScreenStream
                     var tPrimary = clock.Elapsed.TotalSeconds;
                     ApplyWindows(screen, target.Solo);
                     if (closed != 0) { UndoAfterClose(); return; }
-                    SetVirtualScale(screen, target.Scale);
+                    scaleChanged |= SetVirtualScale(screen, target.Scale); // 设主屏后万一又被改回去，再设一次（一样就什么都不做）
+                    // 缩放刚改过：等窗口、任务栏按新缩放排好再开始抓，手机上第一眼就是排好的样子
+                    if (scaleChanged) await Task.Delay(600);
+                    if (closed != 0) { UndoAfterClose(); return; }
                     var tAll = clock.Elapsed.TotalSeconds;
                     // 记下每一步用了多久，找哪里慢
                     log($"看屏幕：准备用了 {tAll:0.0} 秒（虚拟屏幕 {tScreen:0.0}、设主屏 {tPrimary - tScreen:0.0}、挪窗口 {tAll - tPrimary:0.0}）");
@@ -683,7 +726,7 @@ public static class ScreenStream
                 }
 
                 cursorApplied = target.Cursor;
-                StartFfmpeg(screen);
+                if (!paused) StartFfmpeg(screen); // 手机在后台：等它回来再开始抓
                 SendScreenInfo();
             }
             catch (Exception e)
@@ -721,15 +764,15 @@ public static class ScreenStream
             soloApplied = solo;
         }
 
-        /// <summary>虚拟屏幕的缩放：0 = 系统推荐值</summary>
-        void SetVirtualScale(VirtualDisplay.Screen s, int scale)
+        /// <summary>虚拟屏幕的缩放：0 = 系统推荐值。真的改了返回 true</summary>
+        bool SetVirtualScale(VirtualDisplay.Screen s, int scale)
         {
             var info = DisplayScale.Get(s.DeviceName);
-            if (info == null) return;
+            if (info == null) return false;
             int target = scale > 0 ? scale : info.Recommended;
-            if (info.Current == target) return;
+            if (info.Current == target) return false;
             var done = DisplayScale.Set(s.DeviceName, target);
-            if (done == null) { log("虚拟屏幕：改缩放失败"); return; }
+            if (done == null) { log("虚拟屏幕：改缩放失败"); return false; }
             // 读回来确认 Windows 真的换了（最多等 1.5 秒）
             int? now = null;
             for (int i = 0; i < 15; i++)
@@ -741,6 +784,7 @@ public static class ScreenStream
             log(now == done
                 ? $"虚拟屏幕：缩放 {done}%（已生效）"
                 : $"虚拟屏幕：要改成 {done}%，但 Windows 现在还是 {now?.ToString() ?? "?"}%");
+            return true;
         }
 
         void Send(object message)

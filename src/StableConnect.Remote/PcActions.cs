@@ -39,6 +39,12 @@ static class PcActions
     public static void Shutdown(int delaySeconds) =>
         RunHidden("shutdown.exe", $"/s /t {delaySeconds} /c \"Reach：手机发起了关机，{delaySeconds} 秒后关机\"");
 
+    public static void Restart(int delaySeconds) =>
+        RunHidden("shutdown.exe", $"/r /t {delaySeconds} /c \"Reach：手机发起了重启，{delaySeconds} 秒后重启\"");
+
+    /// <summary>注销当前用户（遥控器也跟着退出，要在电脑上重新登录）</summary>
+    public static void Logoff() => RunHidden("shutdown.exe", "/l");
+
     /// <summary>shutdown /a 在没有待执行的关机时会返回错误码，这里用返回值告诉调用方</summary>
     public static bool CancelShutdown() => RunHidden("shutdown.exe", "/a") == 0;
 

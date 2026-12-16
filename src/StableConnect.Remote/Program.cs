@@ -181,6 +181,20 @@ api.MapPost("/shutdown", (int? delay) =>
 api.MapPost("/shutdown/cancel", () =>
     PcActions.CancelShutdown() ? Ok("已取消关机") : Ok("当前没有待执行的关机"));
 
+api.MapPost("/restart", (int? delay) =>
+{
+    int seconds = Math.Clamp(delay ?? 60, 0, 3600);
+    PcActions.Restart(seconds);
+    return Ok($"{seconds} 秒后重启，可以取消");
+});
+
+// 注销：先回话再注销（注销会把遥控器自己也关掉）
+api.MapPost("/logoff", () =>
+{
+    _ = Task.Run(async () => { await Task.Delay(800); PcActions.Logoff(); });
+    return Ok("马上注销");
+});
+
 // /api/key/up、/api/key/down?times=5、/api/key/mute、/api/key/playpause ……
 api.MapPost("/key/{name}", (string name, int? times) =>
 {
