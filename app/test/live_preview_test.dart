@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stableconnect/api.dart';
+import 'package:stableconnect/live/input_layers.dart';
 import 'package:stableconnect/screens/live_screen.dart';
 import 'package:stableconnect/ui/line_icons.dart';
 import 'package:stableconnect/ui/neu.dart';
@@ -169,6 +170,53 @@ void main() {
     await t.pump();
     Navigator.of(t.element(mute)).pop();
     await t.pumpAndSettle();
+    await t.pump(const Duration(seconds: 4));
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('实时画面设置里打开"画面上的键盘按钮"：点它打开 / 收起键盘，一直都在', (t) async {
+    t.view.physicalSize = const Size(1179, 2556);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    final api = RemoteApi(host: '127.0.0.1', port: 1, token: 'x');
+    await t.runAsync(() async {
+      await t.pumpWidget(MaterialApp(home: LiveScreen(api: api, preview: true)));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await t.pump();
+    expect(find.byKey(const ValueKey('kb-float')), findsNothing); // 默认关着
+    await t.tap(find.byIcon(Icons.settings));
+    await t.pumpAndSettle();
+    final toggle = find.byKey(const ValueKey('kb-button'));
+    await t.scrollUntilVisible(toggle, 300, scrollable: find.byType(Scrollable).last);
+    await t.tap(toggle);
+    await t.pump();
+    expect(find.text('键盘按钮大小'), findsOneWidget);
+    expect(find.text('键盘上方按键栏高度'), findsOneWidget);
+    expect(find.byKey(const ValueKey('bg-keep-60')), findsNothing); // 后台常驻在 App 设置里
+    expect((t.state(find.byType(LiveScreen)) as dynamic).prefsForTest.kbButton, isTrue);
+    Navigator.of(t.element(toggle)).pop();
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('kb-float')), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('kb-float')));
+    await t.pump();
+    expect(find.byType(KeyboardPanel), findsOneWidget);
+    // 键盘开着时按钮还在（图标变成收起键盘），再点一下收起
+    expect(find.byKey(const ValueKey('kb-float')), findsOneWidget);
+    expect(
+      find.descendant(of: find.byKey(const ValueKey('kb-float')), matching: find.byIcon(Icons.keyboard_hide_rounded)),
+      findsOneWidget,
+    );
+    await t.tap(find.byKey(const ValueKey('kb-float')));
+    await t.pump();
+    expect(find.byType(KeyboardPanel), findsNothing);
+    // 用键盘栏上的"收起键盘"关掉：按钮还在，还能再打开
+    await t.tap(find.byKey(const ValueKey('kb-float')));
+    await t.pump();
+    await t.tap(find.byTooltip('收起键盘'));
+    await t.pump();
+    expect(find.byType(KeyboardPanel), findsNothing);
+    expect(find.byKey(const ValueKey('kb-float')), findsOneWidget);
     await t.pump(const Duration(seconds: 4));
     await t.pumpWidget(const SizedBox());
   });

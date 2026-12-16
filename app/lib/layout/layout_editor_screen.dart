@@ -617,7 +617,9 @@ class _IconWell extends StatelessWidget {
   );
 }
 
-/// 小图标按钮（改名、删除、隐藏……）
+/// 小图标按钮（改名、删除、隐藏……）。
+/// 点得到的范围 44×44（苹果建议的最小触控尺寸），整块都算；不用 IconButton：
+/// 它在 iPad 上点的范围偏小，还带长按提示，手指稍微偏一点就点到了外面那一行（打开改名窗口）
 class _SmallIcon extends StatelessWidget {
   const _SmallIcon({required this.tooltip, required this.icon, required this.onTap});
 
@@ -626,14 +628,24 @@ class _SmallIcon extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => IconButton(
-    tooltip: tooltip,
-    visualDensity: VisualDensity.compact,
-    icon: Icon(icon, size: 20, color: Neu.sub),
-    onPressed: () {
-      Sfx.press();
-      onTap();
-    },
+  Widget build(BuildContext context) => Tooltip(
+    message: tooltip,
+    triggerMode: TooltipTriggerMode.manual, // 只当名字用，不抢手势
+    child: Semantics(
+      button: true,
+      label: tooltip,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          Sfx.press();
+          onTap();
+        },
+        child: SizedBox.square(
+          dimension: 44,
+          child: Center(child: Icon(icon, size: 21, color: Neu.sub)),
+        ),
+      ),
+    ),
   );
 }
 
@@ -878,6 +890,20 @@ class _AddSheetState<T> extends State<_AddSheet<T>> {
 
 // ── 管理程序：从电脑装的程序里挑 / 自己填路径；删掉不要的（包括默认的记事本、计算器）──────
 
+/// 打开"管理程序"（主页编辑和快捷键编辑共用；程序列表存在电脑上，主页和快捷键用同一份）
+Future<void> showManageApps(
+  BuildContext context, {
+  required RemoteApi api,
+  required List<String> apps,
+  required ValueChanged<String> onAdded,
+  required ValueChanged<String> onRemoved,
+}) => showModalBottomSheet<void>(
+  context: context,
+  isScrollControlled: true,
+  showDragHandle: true,
+  builder: (_) => _AppsSheet(api: api, apps: apps, onAdded: onAdded, onRemoved: onRemoved),
+);
+
 class _AppsSheet extends StatefulWidget {
   const _AppsSheet({required this.api, required this.apps, required this.onAdded, required this.onRemoved});
 
@@ -967,7 +993,7 @@ class _AppsSheetState extends State<_AppsSheet> {
             ),
             const SizedBox(height: 6),
             Text(
-              '这里的程序会出现在主页"打开程序"里，点一下就在电脑上打开。加和删马上存到电脑上。',
+              '这里的程序主页"打开程序"和快捷键共用，点一下就在电脑上打开。加和删马上存到电脑上。',
               style: TextStyle(fontSize: 12, color: Neu.faint, height: 1.5),
             ),
             if (_error != null) ...[

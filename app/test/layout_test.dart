@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stableconnect/layout/home_layout.dart';
@@ -153,6 +154,8 @@ void main() {
     final saved = <HomeLayout?>[];
     final editor = await openEditor(tester, saved);
 
+    await tester.ensureVisible(find.text('静音'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('静音'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '安静');
@@ -164,6 +167,8 @@ void main() {
     expect(mute.icon, 'star');
     expect(find.text('原来叫「静音」'), findsOneWidget);
 
+    await tester.drag(find.byType(ReorderableListView), const Offset(0, 3000)); // 回到最上面
+    await tester.pumpAndSettle();
     // 删除"电源"分组（里面有按钮，要确认）
     await tester.tap(find.descendant(of: find.byKey(const ValueKey('section-电源')), matching: find.byTooltip('删除分组')));
     await tester.pumpAndSettle();
@@ -179,5 +184,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(LayoutEditorScreen), findsNothing);
     expect(saved, isEmpty);
+  });
+
+  testWidgets('编辑主页：鼠标 / 手指慢慢点眼睛（按下后画面重画过）只切换显示，不弹改名改图标；点眼睛方框的边角也一样', (t) async {
+    final editor = await openEditor(t, []);
+    final eye = find.descendant(of: find.byKey(const ValueKey('button-锁屏')), matching: find.byTooltip('隐藏'));
+    final box = t.getRect(eye);
+    for (final (at, hidden) in [(box.center, true), (box.topLeft + const Offset(2, 2), false)]) {
+      final g = await t.startGesture(at, kind: PointerDeviceKind.mouse);
+      await t.pump(const Duration(milliseconds: 80)); // 按下去：外面那行变成凹下的样子
+      await g.up();
+      await t.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byType(BottomSheet), findsNothing);
+      final lock = editor.layout.sections[0].items.firstWhere((i) => i.action == 'lock');
+      expect(lock.hidden, hidden);
+    }
   });
 }

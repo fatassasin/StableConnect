@@ -117,6 +117,12 @@ class LivePrefs {
     this.barSize = 1.0,
     this.handleAutoHide = false,
     this.handleHideSecs = 5,
+    this.bgKeep = 300,
+    this.kbButton = false,
+    this.kbX = 1.0,
+    this.kbY = 0.8,
+    this.kbSize = 1.0,
+    this.keyBarSize = 1.0,
     Set<String>? hiddenPresets,
   }) : hiddenPresets = hiddenPresets ?? {},
        barOrder = barOrder ?? [...barItems.keys],
@@ -303,6 +309,29 @@ class LivePrefs {
   /// 不操作多少秒后淡出
   int handleHideSecs;
 
+  /// 后台常驻：切到别的 App / 锁屏后保持连接多少秒（这段时间画面暂停不耗流量，回来不用重连）。
+  /// 0 = 马上断开，-1 = 一直保持。在 App 设置里改
+  int bgKeep;
+  static const bgKeepChoices = [0, 60, 300, 900, 1800, 3600, -1];
+
+  static String bgKeepLabel(int seconds) => switch (seconds) {
+    0 => '马上断开',
+    -1 => '一直保持',
+    < 3600 => '${seconds ~/ 60} 分钟',
+    _ => '${seconds ~/ 3600} 小时',
+  };
+
+  /// 画面上一个可以拖动的键盘按钮，点一下打开 / 收起键盘
+  bool kbButton;
+
+  /// 键盘按钮的位置（0–1：左→右、上→下，在安全区里算）和大小倍数
+  double kbX, kbY, kbSize;
+  static const kbSizeMin = 0.3, kbSizeMax = 1.8;
+
+  /// 键盘上方那一排按键的高度倍数（按键跟着一起变大变小）
+  double keyBarSize;
+  static const keyBarSizeMin = 0.3, keyBarSizeMax = 1.5;
+
   /// 画质档位 → 码率上限（Mbps）。
   /// "自动"：按网速自己调（网差先变糊一点保证不卡），在家最高 20 Mbps，不在家最高 6 Mbps（电脑那边封顶，省流量）；
   /// 其他档：一直按这个码率发（网好时最清楚，网差会卡、会花，但不会变糊）
@@ -446,6 +475,12 @@ class LivePrefs {
         barSize: range(m['bsz'], barSizeMin, barSizeMax, 1.0),
         handleAutoHide: m['hhide'] as bool? ?? false,
         handleHideSecs: handleHideChoices.contains(m['hsec']) ? m['hsec'] as int : 5,
+        bgKeep: bgKeepChoices.contains(m['bgk']) ? m['bgk'] as int : 300,
+        kbButton: m['kbb'] as bool? ?? false,
+        kbX: range(m['kbx'], 0, 1, 1.0),
+        kbY: range(m['kby'], 0, 1, 0.8),
+        kbSize: range(m['kbsz'], kbSizeMin, kbSizeMax, 1.0),
+        keyBarSize: range(m['kbar'], keyBarSizeMin, keyBarSizeMax, 1.0),
         hiddenPresets: {
           for (final h in (m['hide'] as List? ?? []))
             if (h is String) h,
@@ -554,6 +589,12 @@ class LivePrefs {
     'bsz': barSize,
     'hhide': handleAutoHide,
     'hsec': handleHideSecs,
+    'bgk': bgKeep,
+    'kbb': kbButton,
+    'kbx': kbX,
+    'kby': kbY,
+    'kbsz': kbSize,
+    'kbar': keyBarSize,
     'hide': hiddenPresets.toList(),
   };
 

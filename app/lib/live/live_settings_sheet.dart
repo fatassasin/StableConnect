@@ -460,6 +460,40 @@ Future<void> showLiveSettings(
                         ),
                     ],
                   ),
+                  _label('键盘'),
+                  NeuGroup(
+                    key: const ValueKey('keyboard-group'),
+                    children: [
+                      toggle(
+                        '画面上的键盘按钮',
+                        '点一下打开键盘，按住可拖动',
+                        prefs.kbButton,
+                        (v) => change(() => prefs.kbButton = v),
+                        key: const ValueKey('kb-button'),
+                      ),
+                      if (prefs.kbButton)
+                        rangeSlider(
+                          title: '键盘按钮大小',
+                          value: prefs.kbSize,
+                          min: LivePrefs.kbSizeMin,
+                          max: LivePrefs.kbSizeMax,
+                          divisions: 15,
+                          low: '小',
+                          high: '大',
+                          onChanged: (v) => setSheet(() => prefs.kbSize = v),
+                        ),
+                      rangeSlider(
+                        title: '键盘上方按键栏高度',
+                        value: prefs.keyBarSize,
+                        min: LivePrefs.keyBarSizeMin,
+                        max: LivePrefs.keyBarSizeMax,
+                        divisions: 12,
+                        low: '矮',
+                        high: '高',
+                        onChanged: (v) => setSheet(() => prefs.keyBarSize = v),
+                      ),
+                    ],
+                  ),
                   _label('声音'),
                   NeuGroup(
                     children: [

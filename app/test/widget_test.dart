@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stableconnect/api.dart';
 import 'package:stableconnect/screens/settings_screen.dart';
 import 'package:stableconnect/settings.dart';
+import 'package:stableconnect/ui/neu.dart';
 
 void main() {
   test('PcStatus 能解析电脑端返回的 JSON', () {
@@ -34,5 +35,29 @@ void main() {
     await tester.tap(find.text('测试连接'));
     await tester.pump();
     expect(find.text('请填写令牌'), findsOneWidget);
+  });
+
+  testWidgets('App 设置里有"后台常驻"：七个档位，默认 5 分钟，点了就选上', (t) async {
+    t.view.physicalSize = const Size(1179, 2556);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(const MaterialApp(home: SettingsScreen(initial: ConnectionSettings.defaults)));
+    await t.pump();
+    final group = find.byKey(const ValueKey('bg-keep'));
+    await t.scrollUntilVisible(group, 300, scrollable: find.byType(Scrollable).first);
+    expect(find.text('后台常驻'), findsOneWidget);
+    for (final label in ['马上断开', '1 分钟', '5 分钟', '15 分钟', '30 分钟', '1 小时', '一直保持']) {
+      expect(
+        find.descendant(of: group, matching: find.text(label)),
+        findsOneWidget,
+        reason: label,
+      );
+    }
+    NeuButton btn(int s) => t.widget<NeuButton>(find.byKey(ValueKey('bg-keep-$s')));
+    expect(btn(300).selected, isTrue);
+    await t.tap(find.byKey(const ValueKey('bg-keep-900')));
+    await t.pump();
+    expect((btn(900).selected, btn(300).selected), (true, false));
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
   });
 }

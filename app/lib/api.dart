@@ -77,6 +77,8 @@ class RemoteApi {
   Future<String> sleep() => _postAction(['sleep']);
   Future<String> shutdown({int delaySeconds = 60}) => _postAction(['shutdown'], {'delay': '$delaySeconds'});
   Future<String> cancelShutdown() => _postAction(['shutdown', 'cancel']);
+  Future<String> restart({int delaySeconds = 60}) => _postAction(['restart'], {'delay': '$delaySeconds'});
+  Future<String> logoff() => _postAction(['logoff']);
 
   /// name: up / down / mute / playpause / next / prev
   Future<String> key(String name, {int times = 1}) => _postAction(['key', name], {'times': '$times'});

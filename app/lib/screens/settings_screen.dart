@@ -59,6 +59,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String? _codec;
   bool? _rememberRate, _fastRecover, _autoQuality;
   int? _fec;
+  int? _bgKeep; // 后台常驻多少秒
 
   /// 虚拟屏驱动常驻（只在电脑上的界面编辑器里显示，存在电脑的 prefs-pc.json）。null = 还在读
   bool? _vkeep;
@@ -101,6 +102,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _autoQuality = p.autoQuality;
         _fastRecover = p.fastRecover;
         _fec = p.fec;
+        _bgKeep = p.bgKeep;
       });
     }
   }
@@ -480,6 +482,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
               ],
+            ),
+            _heading('后台常驻'),
+            NeuGroup(
+              key: const ValueKey('bg-keep'),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Wrap(
+                    spacing: 10,
+                    runSpacing: 12,
+                    children: [
+                      for (final sec in LivePrefs.bgKeepChoices)
+                        NeuButton(
+                          key: ValueKey('bg-keep-$sec'),
+                          selected: (_bgKeep ?? 300) == sec,
+                          onTap: () {
+                            setState(() => _bgKeep = sec);
+                            _setLive((p) => p.bgKeep = sec);
+                          },
+                          height: 38,
+                          radius: 19,
+                          padding: const EdgeInsets.symmetric(horizontal: 15),
+                          child: Center(
+                            widthFactor: 1,
+                            child: Text(
+                              LivePrefs.bgKeepLabel(sec),
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                color: (_bgKeep ?? 300) == sec ? Neu.strong : Neu.text,
+                                fontWeight: (_bgKeep ?? 300) == sec ? FontWeight.w600 : FontWeight.w400,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(6, 8, 6, 0),
+              child: Text(
+                (_bgKeep ?? 300) == 0 ? '切到别的 App 再回来，实时画面要重新连接' : '切到别的 App 或锁屏后，实时画面保持这么久：画面暂停不耗流量，回来不用重连',
+                style: TextStyle(color: Neu.faint, fontSize: 12, height: 1.4),
+              ),
             ),
             // 只在电脑上的界面编辑器里：电脑自己的设置
             if (AppMode.onServerPc) ...[

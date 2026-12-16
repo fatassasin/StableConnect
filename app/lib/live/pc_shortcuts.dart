@@ -1,3 +1,4 @@
+import 'dart:math' show max;
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
@@ -5,6 +6,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
+import '../layout/layout_editor_screen.dart' show showManageApps;
+import '../screens/screenshot_screen.dart';
 import '../ui/line_icons.dart';
 import '../ui/adaptive.dart';
 import '../ui/neu.dart';
@@ -13,40 +16,175 @@ import '../ui/sheet_parts.dart';
 import 'shortcuts.dart' show keyLabel, modifierKeys, hardwareKeyName;
 
 // 顶部工具栏"快捷键"（四个方块）：点开是一列常用组合键（显示桌面、切换窗口……），点一个电脑上就按一下。
-// 编辑页：开关、按住 ≡ 拖动排序、点一行修改、自己添加（名字 + 按住的键 + 再按的键 + 图标）。
+// 除了组合键也能放"电脑操作"：电源（锁屏、关机、重启……）、打开程序、剪贴板和截图、声音和播放。
+// 编辑页：开关、按住 ≡ 拖动排序、点一行修改、自己添加（名字 + 按住的键 + 再按的键 + 图标，或者选一个电脑操作）。
 // 列表存在电脑上（data\prefs-pckeys.json），手机、iPad、界面编辑器共用
 
-/// 一个快捷键：名字、按键（比如 ['ctrl', 'shift', 'esc']）、图标、在不在菜单里显示。
+/// 一个快捷键：名字、按键（比如 ['ctrl', 'shift', 'esc']）或者一个电脑操作（[op]）、图标、在不在菜单里显示。
 /// 自带的也能删（"恢复默认"能找回来）
 class PcShortcut {
-  PcShortcut(this.name, this.keys, this.icon, {this.on = true});
+  PcShortcut(this.name, this.keys, this.icon, {this.on = true, this.op});
+
+  /// 电脑操作（不是按键）
+  PcShortcut.op(String op, {String? name, String? icon, this.on = true})
+    : op = op,
+      keys = const [],
+      name = name ?? pcOpLabel(op),
+      icon = icon ?? pcOpFor(op)?.icon ?? 'apps';
 
   String name;
   List<String> keys;
   String icon;
   bool on;
 
+  /// 电脑操作的 id（见 [pcOps]；打开程序是 "app:程序名"）。null = 按键
+  String? op;
+
   IconData get iconData => pcShortcutIcon(icon);
 
-  /// 菜单右边的灰字：Ctrl+Shift+Esc
-  String get combo => keys.map(keyLabel).join('+');
+  /// 菜单右边的灰字：Ctrl+Shift+Esc；电脑操作写它属于哪一类（电源、打开程序……）
+  String get combo => op != null ? pcOpGroup(op!) : keys.map(keyLabel).join('+');
 
-  Map<String, dynamic> toJson() => {'n': name, 'k': keys, 'i': icon, 'on': on};
+  Map<String, dynamic> toJson() => {'n': name, 'k': keys, 'i': icon, 'on': on, 'o': ?op};
 
   static PcShortcut? fromJson(Object? v) {
     if (v is! Map) return null;
     final keys = [for (final k in (v['k'] as List? ?? [])) '$k'];
-    if (keys.isEmpty) return null;
+    final op = v['o'] is String && pcOpKnown(v['o'] as String) ? v['o'] as String : null;
+    if (keys.isEmpty && op == null) return null;
     final n = (v['n'] as String? ?? '').trim();
     return PcShortcut(
-      n.isEmpty ? keys.map(keyLabel).join(' + ') : n,
-      keys,
+      n.isNotEmpty
+          ? n
+          : op != null
+          ? pcOpLabel(op)
+          : keys.map(keyLabel).join(' + '),
+      op != null ? const [] : keys,
       pcShortcutIconIds.contains(v['i']) ? v['i'] as String : 'star',
       on: v['on'] as bool? ?? true,
+      op: op,
     );
   }
 
-  PcShortcut copy() => PcShortcut(name, [...keys], icon, on: on);
+  PcShortcut copy() => PcShortcut(name, [...keys], icon, on: on, op: op);
+}
+
+// ── 电脑操作（不是按键） ──────────────────────────────────────────────────────
+
+/// 一个电脑操作：id、名字、默认图标、分类
+class PcOp {
+  const PcOp(this.id, this.label, this.icon, this.group);
+
+  final String id, label, icon, group;
+}
+
+/// 快捷键里能放的电脑操作（打开程序另外按电脑上配置的程序列出来）
+const pcOps = <PcOp>[
+  PcOp('lock', '锁屏', 'lock', '电源'),
+  PcOp('monitor-off', '关显示器', 'monitoroff', '电源'),
+  PcOp('sleep', '睡眠', 'sleep', '电源'),
+  PcOp('shutdown', '关机', 'power', '电源'),
+  PcOp('restart', '重启', 'restart', '电源'),
+  PcOp('logoff', '注销', 'logout', '电源'),
+  PcOp('shutdown-cancel', '取消关机 / 重启', 'cancel', '电源'),
+  PcOp('clip-send', '剪贴板发到电脑', 'upload', '剪贴板和截图'),
+  PcOp('clip-fetch', '电脑剪贴板拿到手机', 'download', '剪贴板和截图'),
+  PcOp('screenshot', '截一张电脑屏幕', 'image', '剪贴板和截图'),
+  PcOp('mute', '静音', 'volmute', '声音和播放'),
+  PcOp('vol-down', '音量 −', 'voldown', '声音和播放'),
+  PcOp('vol-up', '音量 +', 'volume', '声音和播放'),
+  PcOp('playpause', '播放 / 暂停', 'playpause', '声音和播放'),
+  PcOp('prev', '上一首', 'prev', '声音和播放'),
+  PcOp('next', '下一首', 'next', '声音和播放'),
+];
+
+/// 电脑操作的分类（编辑页上按这个顺序列）
+const pcOpGroups = ['电源', '打开程序', '剪贴板和截图', '声音和播放'];
+
+const _appOp = 'app:';
+
+String pcAppOp(String name) => '$_appOp$name';
+
+PcOp? pcOpFor(String id) {
+  if (id.startsWith(_appOp)) return PcOp(id, id.substring(_appOp.length), 'apps', '打开程序');
+  for (final o in pcOps) {
+    if (o.id == id) return o;
+  }
+  return null;
+}
+
+bool pcOpKnown(String id) => pcOpFor(id) != null;
+String pcOpLabel(String id) => pcOpFor(id)?.label ?? id;
+String pcOpGroup(String id) => pcOpFor(id)?.group ?? '';
+
+/// 执行一个电脑操作。关机、重启、注销、睡眠先问一次。
+/// 返回出错提示（null = 好了，或者取消了）
+Future<String?> runPcOp(BuildContext context, RemoteApi api, String op) async {
+  Future<bool> confirm(String title, String body, String ok) async =>
+      await showDialog<bool>(
+        context: context,
+        useRootNavigator: false, // 弹在 App 自己里面（模拟器里不跑到手机框外面）
+        builder: (ctx) => AlertDialog(
+          title: Text(title),
+          content: Text(body),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(ok)),
+          ],
+        ),
+      ) ??
+      false;
+
+  HapticFeedback.lightImpact();
+  try {
+    if (op.startsWith(_appOp)) {
+      await api.launchApp(op.substring(_appOp.length));
+      return null;
+    }
+    switch (op) {
+      case 'lock':
+        await api.lock();
+      case 'monitor-off':
+        await api.monitorOff();
+      case 'sleep':
+        if (await confirm('让电脑睡眠？', '睡眠后要在电脑上按键或按电源键唤醒，手机连不上它。', '睡眠')) await api.sleep();
+      case 'shutdown':
+        if (await confirm('60 秒后关机？', '倒计时结束前可以点"取消关机 / 重启"。', '关机')) await api.shutdown(delaySeconds: 60);
+      case 'restart':
+        if (await confirm('60 秒后重启？', '倒计时结束前可以点"取消关机 / 重启"。重启后要等电脑登录进桌面才能再连。', '重启')) {
+          await api.restart(delaySeconds: 60);
+        }
+      case 'logoff':
+        if (await confirm('注销电脑？', '没保存的东西会丢；注销后遥控器也会退出，要在电脑上重新登录才能再连。', '注销')) await api.logoff();
+      case 'shutdown-cancel':
+        await api.cancelShutdown();
+      case 'clip-send':
+        final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
+        if (text.isEmpty) return '手机剪贴板里没有文字';
+        await api.setClipboard(text);
+      case 'clip-fetch':
+        final text = await api.getClipboard();
+        if (text.isEmpty) return '电脑剪贴板里没有文字';
+        await Clipboard.setData(ClipboardData(text: text));
+      case 'screenshot':
+        if (context.mounted) {
+          await Navigator.of(context).push(MaterialPageRoute(builder: (_) => ScreenshotScreen(api: api)));
+        }
+      case 'mute':
+        await api.key('mute');
+      case 'vol-down':
+        await api.key('down', times: 2);
+      case 'vol-up':
+        await api.key('up', times: 2);
+      case 'playpause' || 'prev' || 'next':
+        await api.key(op);
+    }
+    return null;
+  } on ApiException catch (e) {
+    return e.message;
+  } catch (e) {
+    return '$e';
+  }
 }
 
 /// 选图标页上的分组：组名 → [图标名, 图标]
@@ -114,6 +252,32 @@ const pcShortcutIconGroups = <(String, List<(String, IconData)>)>[
       ('camera', Icons.videocam_outlined),
       ('music', Icons.music_note_outlined),
       ('volume', Icons.volume_up_outlined),
+    ],
+  ),
+  (
+    '电源',
+    [
+      ('lock', Icons.lock_outline),
+      ('power', Icons.power_settings_new),
+      ('restart', Icons.restart_alt),
+      ('sleep', Icons.bedtime_outlined),
+      ('monitoroff', Icons.desktop_access_disabled_outlined),
+      ('logout', Icons.logout),
+      ('cancel', Icons.block),
+      ('timer', Icons.timer_outlined),
+    ],
+  ),
+  (
+    '传输和声音',
+    [
+      ('upload', Icons.upload_outlined),
+      ('download', Icons.download_outlined),
+      ('clipboard', Icons.assignment_outlined),
+      ('image', Icons.image_outlined),
+      ('volmute', Icons.volume_off_outlined),
+      ('voldown', Icons.volume_down_outlined),
+      ('playpause', Icons.play_circle_outline),
+      ('apps', Icons.apps),
     ],
   ),
   (
@@ -277,7 +441,7 @@ class _PcShortcutEditorState extends State<_PcShortcutEditor> {
     final r = await showDialog<_EditResult>(
       context: context,
       useRootNavigator: false, // 弹在 App 自己里面（模拟器里不跑到手机框外面）
-      builder: (_) => PcShortcutDialog(initial: index == null ? null : _list[index]),
+      builder: (_) => PcShortcutDialog(initial: index == null ? null : _list[index], api: widget.api),
     );
     if (r == null || !mounted) return;
     _change(() {
@@ -318,7 +482,15 @@ class _PcShortcutEditorState extends State<_PcShortcutEditor> {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(color: s.on ? Neu.text : Neu.sub, fontSize: 15, fontWeight: FontWeight.w500),
                       ),
-                      KeyLabels(s.keys, dim: !s.on),
+                      if (s.op != null)
+                        Text(
+                          s.combo,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: s.on ? Neu.sub : Neu.faint, fontSize: 12),
+                        )
+                      else
+                        KeyLabels(s.keys, dim: !s.on),
                     ],
                   ),
                 ),
@@ -445,12 +617,16 @@ final _keyGroups = <(String, List<String>)>[
   ),
 ];
 
-/// 添加 / 修改：名字、按住的键（可多选）、再按的键（分组点选）、图标（点进去整页选）。
-/// 接了实体键盘也可以直接按组合键
+/// 添加 / 修改：最上面选"组合键"还是"电脑操作"。
+/// 组合键：名字、按住的键（可多选）、再按的键（分组点选）、图标（点进去整页选）；接了实体键盘也可以直接按组合键。
+/// 电脑操作：按分类点一个（电源、打开程序、剪贴板和截图、声音和播放），名字和图标自动填上，也能改
 class PcShortcutDialog extends StatefulWidget {
-  const PcShortcutDialog({super.key, this.initial});
+  const PcShortcutDialog({super.key, this.initial, this.api});
 
   final PcShortcut? initial;
+
+  /// 列"打开程序"用（电脑上配置的程序）
+  final RemoteApi? api;
 
   @override
   State<PcShortcutDialog> createState() => _PcShortcutDialogState();
@@ -462,7 +638,14 @@ class _PcShortcutDialogState extends State<PcShortcutDialog> {
   late String _icon = widget.initial?.icon ?? 'star';
   late final _name = TextEditingController(text: widget.initial?.name ?? '');
   late int _group = _groupOf(_main);
-  bool _tried = false; // 没选"再按的键"就点了保存：提示变红
+  bool _tried = false; // 没选"再按的键"（或者电脑操作）就点了保存：提示变红
+
+  late bool _isOp = widget.initial?.op != null;
+  late String? _op = widget.initial?.op;
+  late int _opGroup = _op == null ? 0 : max(0, pcOpGroups.indexOf(pcOpGroup(_op!)));
+  late bool _nameTouched = widget.initial != null; // 自己改过名字：选别的操作时不覆盖
+  late bool _iconTouched = widget.initial != null;
+  List<String>? _apps; // 电脑上配置的程序（读到之前是 null）
 
   List<String> get _keys => [...modifierKeys.where(_mods.contains), ?_main];
 
@@ -476,6 +659,54 @@ class _PcShortcutDialogState extends State<PcShortcutDialog> {
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_onHardware);
+    _name.addListener(() {
+      if (_name.text != _autoName) _nameTouched = true;
+    });
+    widget.api?.apps().then(
+      (l) {
+        if (mounted) setState(() => _apps = l);
+      },
+      onError: (_) {
+        if (mounted) setState(() => _apps = const []);
+      },
+    );
+  }
+
+  String _autoName = '';
+
+  /// 加程序 / 删程序（和主页"管理程序"同一页）；新加的那个直接选上
+  Future<void> _manageApps() async {
+    final api = widget.api;
+    if (api == null) return;
+    Sfx.press();
+    String? added;
+    await showManageApps(
+      context,
+      api: api,
+      apps: _apps ?? const [],
+      onAdded: (name) => setState(() {
+        _apps = [...?_apps, if (!(_apps?.contains(name) ?? false)) name];
+        added = name;
+      }),
+      onRemoved: (name) => setState(() {
+        _apps = [...?_apps]..remove(name);
+        if (_op == pcAppOp(name)) _op = null;
+      }),
+    );
+    if (added != null && mounted && (_apps?.contains(added) ?? false)) _pickOp(pcAppOp(added!));
+  }
+
+  void _pickOp(String id) {
+    setState(() {
+      _op = id;
+      final o = pcOpFor(id)!;
+      if (!_nameTouched || _name.text.trim().isEmpty) {
+        _autoName = o.label;
+        _name.text = o.label;
+        _nameTouched = false;
+      }
+      if (!_iconTouched) _icon = o.icon;
+    });
   }
 
   @override
@@ -487,7 +718,7 @@ class _PcShortcutDialogState extends State<PcShortcutDialog> {
 
   /// 实体键盘：按住修饰键再按一个键 = 直接录进来（不按修饰键打字是在填名字，不抢）
   bool _onHardware(KeyEvent e) {
-    if (e is! KeyDownEvent) return false;
+    if (e is! KeyDownEvent || _isOp) return false;
     final k = hardwareKeyName(e.logicalKey);
     if (k == null) return false;
     final hw = HardwareKeyboard.instance;
@@ -511,12 +742,29 @@ class _PcShortcutDialogState extends State<PcShortcutDialog> {
   Future<void> _pickIcon() async {
     final r = await Navigator.of(context)
         .push<String>(MaterialPageRoute(fullscreenDialog: false, builder: (_) => PcIconPickerPage(selected: _icon)));
-    if (r != null && mounted) setState(() => _icon = r);
+    if (r != null && mounted) {
+      setState(() {
+        _icon = r;
+        _iconTouched = true;
+      });
+    }
   }
 
   void _save() {
     final keys = _keys;
     final name = _name.text.trim();
+    if (_isOp) {
+      final op = _op;
+      if (op == null) {
+        setState(() => _tried = true);
+        return;
+      }
+      Navigator.pop(
+        context,
+        _EditResult(PcShortcut.op(op, name: name.isEmpty ? null : name, icon: _icon, on: widget.initial?.on ?? true)),
+      );
+      return;
+    }
     if (_main == null) {
       setState(() => _tried = true);
       return;
@@ -548,6 +796,111 @@ class _PcShortcutDialogState extends State<PcShortcutDialog> {
     },
   );
 
+  List<Widget> _keyPicker(List<String> keys, List<String> groupKeys) => [
+    _section('按住的键（可以多选）'),
+    Row(
+      spacing: 8,
+      children: [
+        for (final k in modifierKeys)
+          Expanded(
+            child: _Pick(
+              key: ValueKey('pcs-mod-$k'),
+              label: keyLabel(k),
+              selected: _mods.contains(k),
+              height: 42,
+              onTap: () => setState(() => _mods.contains(k) ? _mods.remove(k) : _mods.add(k)),
+            ),
+          ),
+      ],
+    ),
+    _section('再按的键'),
+    Row(
+      spacing: 6,
+      children: [
+        for (final (i, (title, _)) in _keyGroups.indexed)
+          Expanded(
+            child: _Pick(
+              key: ValueKey('pcs-group-$i'),
+              label: title,
+              selected: i == _group,
+              height: 34,
+              onTap: () => setState(() => _group = i),
+            ),
+          ),
+      ],
+    ),
+    const SizedBox(height: 8),
+    _grid([
+      for (final k in groupKeys)
+        _Pick(
+          key: ValueKey('pcs-key-$k'),
+          label: keyLabel(k),
+          selected: _main == k,
+          onTap: () => setState(() => _main = _main == k ? null : k),
+        ),
+    ]),
+    const SizedBox(height: 14),
+    // 会发送：Alt + F4
+    Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Text('会发送：', style: TextStyle(color: Neu.sub, fontSize: 13.5)),
+        Expanded(
+          child: _main == null
+              ? Text('还没选"再按的键"', style: TextStyle(color: _tried ? Neu.red : Neu.faint, fontSize: 13.5))
+              : KeyLabels(keys, key: const ValueKey('pcs-preview'), large: true),
+        ),
+      ],
+    ),
+  ];
+
+  List<Widget> _opPicker() {
+    final group = pcOpGroups[_opGroup];
+    final ops = group == '打开程序'
+        ? [for (final a in _apps ?? const <String>[]) pcOpFor(pcAppOp(a))!]
+        : [
+            for (final o in pcOps)
+              if (o.group == group) o,
+          ];
+    return [
+      _section('选一个操作'),
+      Row(
+        spacing: 6,
+        children: [
+          for (final (i, title) in pcOpGroups.indexed)
+            Expanded(
+              child: _Pick(
+                key: ValueKey('pcs-opgroup-$i'),
+                label: title,
+                selected: i == _opGroup,
+                height: 34,
+                onTap: () => setState(() => _opGroup = i),
+              ),
+            ),
+        ],
+      ),
+      const SizedBox(height: 8),
+      if (group == '打开程序' && _apps == null)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Text('正在读电脑上的程序…', style: TextStyle(color: Neu.faint, fontSize: 13)),
+        )
+      else
+        _grid([
+          for (final o in ops)
+            _Pick(key: ValueKey('pcs-op-${o.id}'), label: o.label, selected: _op == o.id, onTap: () => _pickOp(o.id)),
+          // 列表里没有想要的：从电脑装的程序里挑，或者自己填路径
+          if (group == '打开程序' && widget.api != null)
+            _Pick(key: const ValueKey('pcs-add-app'), label: '＋ 添加程序…', selected: false, onTap: _manageApps),
+        ], cols: 2),
+      if (_op == null && _tried)
+        Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Text('还没选操作', style: TextStyle(color: Neu.red, fontSize: 13.5)),
+        ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final keys = _keys;
@@ -569,6 +922,25 @@ class _PcShortcutDialogState extends State<PcShortcutDialog> {
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Neu.text, letterSpacing: 0.5),
               ),
+              const SizedBox(height: 14),
+              Row(
+                spacing: 8,
+                children: [
+                  for (final (op, label) in [(false, '组合键'), (true, '电脑操作')])
+                    Expanded(
+                      child: _Pick(
+                        key: ValueKey('pcs-kind-${op ? 'op' : 'keys'}'),
+                        label: label,
+                        selected: _isOp == op,
+                        height: 38,
+                        onTap: () => setState(() {
+                          _isOp = op;
+                          _tried = false;
+                        }),
+                      ),
+                    ),
+                ],
+              ),
               _section('名字'),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -583,66 +955,12 @@ class _PcShortcutDialogState extends State<PcShortcutDialog> {
                   style: TextStyle(color: Neu.text, fontSize: 15),
                   decoration: InputDecoration(
                     border: InputBorder.none,
-                    hintText: '不填就用按键当名字',
+                    hintText: _isOp ? '不填就用操作的名字' : '不填就用按键当名字',
                     hintStyle: TextStyle(color: Neu.faint),
                   ),
                 ),
               ),
-              _section('按住的键（可以多选）'),
-              Row(
-                spacing: 8,
-                children: [
-                  for (final k in modifierKeys)
-                    Expanded(
-                      child: _Pick(
-                        key: ValueKey('pcs-mod-$k'),
-                        label: keyLabel(k),
-                        selected: _mods.contains(k),
-                        height: 42,
-                        onTap: () => setState(() => _mods.contains(k) ? _mods.remove(k) : _mods.add(k)),
-                      ),
-                    ),
-                ],
-              ),
-              _section('再按的键'),
-              Row(
-                spacing: 6,
-                children: [
-                  for (final (i, (title, _)) in _keyGroups.indexed)
-                    Expanded(
-                      child: _Pick(
-                        key: ValueKey('pcs-group-$i'),
-                        label: title,
-                        selected: i == _group,
-                        height: 34,
-                        onTap: () => setState(() => _group = i),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              _grid([
-                for (final k in groupKeys)
-                  _Pick(
-                    key: ValueKey('pcs-key-$k'),
-                    label: keyLabel(k),
-                    selected: _main == k,
-                    onTap: () => setState(() => _main = _main == k ? null : k),
-                  ),
-              ]),
-              const SizedBox(height: 14),
-              // 会发送：Alt + F4
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Text('会发送：', style: TextStyle(color: Neu.sub, fontSize: 13.5)),
-                  Expanded(
-                    child: _main == null
-                        ? Text('还没选"再按的键"', style: TextStyle(color: _tried ? Neu.red : Neu.faint, fontSize: 13.5))
-                        : KeyLabels(keys, key: const ValueKey('pcs-preview'), large: true),
-                  ),
-                ],
-              ),
+              if (_isOp) ..._opPicker() else ..._keyPicker(keys, groupKeys),
               const SizedBox(height: 14),
               // 图标：只占一行，点进去整页选
               GestureDetector(

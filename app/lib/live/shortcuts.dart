@@ -216,6 +216,7 @@ class KeyCap extends StatefulWidget {
     this.size = KeySize.compact,
     this.ghost = false,
     this.tooltip,
+    this.scale = 1,
   });
 
   /// 按 Shortcut 画：方向键画箭头，其余写名字
@@ -225,7 +226,8 @@ class KeyCap extends StatefulWidget {
     required VoidCallback onTap,
     bool held = false,
     KeySize size = KeySize.compact,
-  }) => KeyCap(key: key, label: s.name, icon: s.icon, onTap: onTap, held: held, size: size);
+    double scale = 1,
+  }) => KeyCap(key: key, label: s.name, icon: s.icon, onTap: onTap, held: held, size: size, scale: scale);
 
   final String? label;
   final LineIcon? icon;
@@ -236,6 +238,9 @@ class KeyCap extends StatefulWidget {
   /// 没有底、没有边框，只有图标（栏上的 ✎、收起、收键盘）
   final bool ghost;
   final String? tooltip;
+
+  /// 整体大小倍数（键盘栏高度设置）
+  final double scale;
 
   @override
   State<KeyCap> createState() => _KeyCapState();
@@ -252,15 +257,16 @@ class _KeyCapState extends State<KeyCap> {
   Widget build(BuildContext context) {
     final t = widget.ghost ? _Tone.ghost : (widget.held ? _Tone.held : _Tone.normal);
     final big = widget.size == KeySize.regular;
-    final h = big ? 40.0 : 34.0;
+    final k = widget.scale;
+    final h = (big ? 40.0 : 34.0) * k;
     final child = widget.icon != null
-        ? LIcon(widget.icon!, size: big ? 20 : 18, color: t.text, weight: 2)
+        ? LIcon(widget.icon!, size: (big ? 20 : 18) * k, color: t.text, weight: 2)
         : Text(
             widget.label ?? '',
             maxLines: 1,
             style: TextStyle(
               color: t.text,
-              fontSize: big ? 14.5 : 13.5,
+              fontSize: (big ? 14.5 : 13.5) * k,
               fontWeight: widget.held ? FontWeight.w600 : FontWeight.w500,
               letterSpacing: 0.2,
               height: 1.1,
@@ -269,8 +275,8 @@ class _KeyCapState extends State<KeyCap> {
     final cap = AnimatedContainer(
       duration: const Duration(milliseconds: 90),
       height: h,
-      constraints: BoxConstraints(minWidth: widget.ghost ? h : (big ? 46 : 40)),
-      padding: EdgeInsets.symmetric(horizontal: widget.ghost ? 0 : (big ? 14 : 11)),
+      constraints: BoxConstraints(minWidth: widget.ghost ? h : (big ? 46 : 40) * k),
+      padding: EdgeInsets.symmetric(horizontal: widget.ghost ? 0 : (big ? 14 : 11) * k),
       transform: Matrix4.translationValues(0, _down ? 1 : 0, 0),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(h / 2 - 6),

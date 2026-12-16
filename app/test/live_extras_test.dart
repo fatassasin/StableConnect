@@ -378,4 +378,54 @@ void main() {
     await t.pump();
     expect(prefs.barRes, isTrue);
   });
+
+  test('切到后台保持多久、键盘按钮、键盘栏高度：存了再读一样，默认值', () {
+    final d = LivePrefs();
+    expect((d.bgKeep, d.kbButton, d.kbSize, d.keyBarSize), (300, false, 1.0, 1.0));
+    final p = LivePrefs.fromJson({
+      ...LivePrefs().toJson(),
+      'bgk': -1,
+      'kbb': true,
+      'kbx': 0.25,
+      'kby': 0.5,
+      'kbsz': 1.4,
+      'kbar': 1.2,
+    });
+    final back = LivePrefs.fromJson(p.toJson());
+    expect(
+      (back.bgKeep, back.kbButton, back.kbX, back.kbY, back.kbSize, back.keyBarSize),
+      (-1, true, 0.25, 0.5, 1.4, 1.2),
+    );
+    // 不认识的时长、超范围的大小
+    final bad = LivePrefs.fromJson({...LivePrefs().toJson(), 'bgk': 7, 'kbar': 9.0});
+    expect((bad.bgKeep, bad.keyBarSize), (300, LivePrefs.keyBarSizeMax));
+  });
+
+  for (final (name, inset, safe) in [('iPad 小键盘', 0.0, 20.0), ('普通键盘', 300.0, 0.0)]) {
+    testWidgets('键盘栏（$name）：上下留一样的空，不给底部横条多留空白；栏高设置让按键一起变', (t) async {
+      t.view.physicalSize = const Size(1668, 2388);
+      t.view.devicePixelRatio = 2;
+      t.view.padding = FakeViewPadding(bottom: safe * 2);
+      t.view.viewInsets = FakeViewPadding(bottom: inset * 2);
+      addTearDown(t.view.reset);
+      for (final k in [1.0, 1.3]) {
+        await t.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              resizeToAvoidBottomInset: false,
+              body: Align(
+                alignment: Alignment.bottomCenter,
+                child: KeyboardPanel(key: ValueKey(k), send: (_) {}, onClose: () {}, scale: k),
+              ),
+            ),
+          ),
+        );
+        await t.pump();
+        final panel = t.getRect(find.byType(KeyboardPanel));
+        final cap = t.getRect(find.byKey(const ValueKey('shortcut-edit')));
+        expect(cap.height, closeTo(34 * k, 0.5));
+        expect(cap.top - panel.top, closeTo(panel.bottom - cap.bottom, 1.0), reason: '上下空白一样（上面多一条 0.8 的边线）');
+      }
+    });
+  }
 }

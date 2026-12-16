@@ -149,6 +149,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _bgTimer?.cancel();
     _orientationDebounce.cancel();
     DeviceShell.setImmersive(false);
     DeviceShell.setPreferredOrientations([]);
@@ -166,14 +167,50 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  /// 切到后台（或者在后台被划掉）：马上告诉电脑退出——窗口放回原处、关掉虚拟屏幕；回来时自动重连
+  bool _inBackground = false;
+  Timer? _bgTimer;
+
+  /// 切到后台 / 锁屏：
+  ///   设置里"切到后台"选了保持一段时间：告诉电脑先暂停画面（不耗流量，屏幕、窗口、声音都不动），
+  ///     到时间还没回来才真的退出；回来就让电脑接着发画面，不用重连。
+  ///     App 在后台靠声音通道（"后台播放音频"）活着；万一还是被系统挂起，电脑 4 秒收不到心跳会自己收拾，回来再重连。
+  ///   选了"马上断开"（或者在后台被划掉）：马上告诉电脑退出——窗口放回原处、关掉虚拟屏幕；回来时自动重连
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+    if (widget.preview) return;
+    if (state == AppLifecycleState.detached) {
+      _leaveBackground();
       _disconnect(leaving: true);
-    } else if (state == AppLifecycleState.resumed && _pc == null && _ready) {
-      _connect();
+    } else if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused) {
+      if (_inBackground) return; // hidden 之后还会来一个 paused
+      if (_pc == null || _prefs.bgKeep == 0) {
+        _disconnect(leaving: true);
+        return;
+      }
+      _inBackground = true;
+      _send({'t': 'pause', 'on': true});
+      if (_prefs.bgKeep > 0) {
+        _bgTimer = Timer(Duration(seconds: _prefs.bgKeep), () {
+          if (_inBackground) _disconnect(leaving: true);
+        });
+      }
+    } else if (state == AppLifecycleState.resumed) {
+      final wasBackground = _inBackground;
+      _leaveBackground();
+      if (!_ready) return;
+      final channelOpen = _channel?.state == RTCDataChannelState.RTCDataChannelOpen;
+      if (_pc == null || (wasBackground && (!_connected || !channelOpen))) {
+        _connect(); // 断了（到时间了、或者在后台被系统挂起太久）：重连
+      } else if (wasBackground) {
+        _send({'t': 'pause', 'on': false});
+      }
     }
+  }
+
+  void _leaveBackground() {
+    _inBackground = false;
+    _bgTimer?.cancel();
+    _bgTimer = null;
   }
 
   // ── 手机屏幕信息 ───────────────────────────────────────────────────────
@@ -472,6 +509,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       _statsTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         // 心跳：电脑 4 秒收不到就当 App 被关掉了，马上收拾（不用等连接超时的二十多秒）
         _send({'t': 'hb'});
+        if (_inBackground) return; // 在后台画面是暂停的：不算网速、不当成"画面卡住"
         _updateStats().whenComplete(_checkStall);
       });
     } on ApiException catch (e) {
@@ -723,6 +761,13 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       return;
     }
     if (i >= _pcKeys.length) return;
+    final op = _pcKeys[i].op;
+    if (op != null) {
+      // 电脑操作（锁屏、关机、打开程序、剪贴板……）：走遥控器的接口，出错放进设置最上面的提示
+      final err = await runPcOp(context, widget.api, op);
+      if (err != null && mounted) unawaited(_showMessage(err));
+      return;
+    }
     final keys = _pcKeys[i].keys;
     final c = _channel;
     if (c != null && c.state == RTCDataChannelState.RTCDataChannelOpen) {
@@ -951,8 +996,15 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                 left: 0,
                 right: 0,
                 bottom: MediaQuery.viewInsetsOf(context).bottom,
-                child: KeyboardPanel(send: _send, api: widget.api, onClose: () => setState(() => _keyboard = false)),
+                child: KeyboardPanel(
+                  send: _send,
+                  api: widget.api,
+                  scale: _prefs.keyBarSize,
+                  onClose: () => setState(() => _keyboard = false),
+                ),
               ),
+            // 键盘按钮放最上层：键盘栏盖不住它
+            if (_prefsReady && _prefs.kbButton) _keyboardButton(),
           ],
         ),
       ),
@@ -1046,6 +1098,58 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     _handleTimer = Timer(Duration(seconds: _prefs.handleHideSecs), () {
       if (mounted && _prefs.handleAutoHide && !_showBar) setState(() => _handleHidden = true);
     });
+  }
+
+  /// 画面上可以拖动的键盘按钮（设置里打开）：一直在，点一下打开键盘，再点一下收起
+  Widget _keyboardButton() {
+    final size = 48.0 * _prefs.kbSize;
+    return Positioned.fill(
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(6),
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final w = max(0.0, box.maxWidth - size), h = max(0.0, box.maxHeight - size);
+              return Stack(
+                children: [
+                  Positioned(
+                    left: _prefs.kbX * w,
+                    top: _prefs.kbY * h,
+                    child: GestureDetector(
+                      key: const ValueKey('kb-float'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {
+                        Sfx.press();
+                        setState(() => _keyboard = !_keyboard);
+                      },
+                      onPanUpdate: (d) => setState(() {
+                        if (w > 0) _prefs.kbX = (_prefs.kbX + d.delta.dx / w).clamp(0.0, 1.0);
+                        if (h > 0) _prefs.kbY = (_prefs.kbY + d.delta.dy / h).clamp(0.0, 1.0);
+                      }),
+                      onPanEnd: (_) => _prefs.save(api: widget.api),
+                      child: Container(
+                        width: size,
+                        height: size,
+                        decoration: BoxDecoration(
+                          color: const Color(0xB31C1D20),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: const Color(0x33FFFFFF), width: 0.8),
+                        ),
+                        child: Icon(
+                          _keyboard ? Icons.keyboard_hide_rounded : Icons.keyboard_rounded,
+                          size: size * 0.5,
+                          color: const Color(0xE6FFFFFF),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _barHandle() {

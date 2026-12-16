@@ -339,6 +339,11 @@ class NeuButton extends StatefulWidget {
 class _NeuButtonState extends State<NeuButton> {
   bool _down = false;
 
+  /// 按下 / 弹起时外面的底板会换一种（鼓起 ↔ 凹下），里面的内容用这个钥匙"搬过去"而不是重建。
+  /// 不然按钮里面的小按钮（比如编辑主页每行右边的眼睛）一按下就被重建、这次点击作废，
+  /// 松开时点击算到外面这个大按钮上（弹出改名改图标）
+  final _contentKey = GlobalKey();
+
   void _set(bool v) {
     if (mounted && _down != v) setState(() => _down = v);
   }
@@ -371,7 +376,7 @@ class _NeuButtonState extends State<NeuButton> {
           padding: widget.padding,
           width: widget.width,
           height: widget.height,
-          child: widget.child,
+          child: KeyedSubtree(key: _contentKey, child: widget.child),
         ),
       ),
     );

@@ -41,7 +41,24 @@ void main() {
       'i': '不认识',
     })!;
     expect((mine.name, mine.icon, mine.on), ('Ctrl + Shift + T', 'star', true));
-    expect(pcShortcutIconGroups.expand((g) => g.$2).length, 48);
+    expect(pcShortcutIconGroups.expand((g) => g.$2).length, 64);
+    expect(pcShortcutIconIds.length, 64); // 图标名不重复
+    // 电脑操作的默认图标都在能选的图标里
+    for (final o in pcOps) {
+      expect(pcShortcutIconIds, contains(o.icon), reason: o.id);
+    }
+  });
+
+  test('电脑操作的快捷键：存了再读一样；不认识的操作丢掉；菜单右边写分类', () {
+    final lock = PcShortcut.op('lock');
+    expect((lock.name, lock.icon, lock.combo, lock.keys), ('锁屏', 'lock', '电源', const <String>[]));
+    final back = PcShortcut.fromJson(lock.toJson())!;
+    expect((back.op, back.name, back.icon, back.on), ('lock', '锁屏', 'lock', true));
+    final app = PcShortcut.fromJson(PcShortcut.op(pcAppOp('记事本'), name: '写字').toJson())!;
+    expect((app.op, app.name, app.icon, app.combo), ('app:记事本', '写字', 'apps', '打开程序'));
+    expect(PcShortcut.fromJson({'n': 'x', 'k': [], 'o': 'format-c'}), isNull);
+    // 老的组合键快捷键（没有 o）照旧
+    expect(PcShortcut.fromJson(PcShortcutStore.defaults().first.toJson())!.op, isNull);
   });
 
   Future<void> openDialog(WidgetTester t, void Function(Object?) onResult) async {
@@ -104,6 +121,71 @@ void main() {
     final s = (result as dynamic).shortcut as PcShortcut;
     expect((s.name, s.icon), ('Alt + F4', 'close'));
     expect(s.keys, ['alt', 'f4']);
+  });
+
+  testWidgets('添加快捷键：换成"电脑操作"，点"锁屏"自动填名字和图标', (t) async {
+    Object? result;
+    await openDialog(t, (r) => result = r);
+    await t.tap(find.byKey(const ValueKey('pcs-kind-op')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('pcs-mod-alt')), findsNothing); // 组合键的选项收起来了
+    // 没选操作就保存：不关
+    await t.ensureVisible(find.byKey(const ValueKey('pcs-save')));
+    await t.tap(find.byKey(const ValueKey('pcs-save')));
+    await t.pumpAndSettle();
+    expect(find.text('还没选操作'), findsOneWidget);
+    await t.ensureVisible(find.byKey(const ValueKey('pcs-op-restart')));
+    await t.tap(find.byKey(const ValueKey('pcs-op-restart')));
+    await t.pump();
+    expect(find.widgetWithText(TextField, '重启'), findsOneWidget);
+    // 改了名字后再换操作：名字不被覆盖，图标跟着换
+    await t.enterText(find.byKey(const ValueKey('pcs-name')), '重开');
+    await t.tap(find.byKey(const ValueKey('pcs-op-lock')));
+    await t.pump();
+    expect(find.widgetWithText(TextField, '重开'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('pcs-opgroup-3'))); // 声音和播放
+    await t.pump();
+    expect(find.byKey(const ValueKey('pcs-op-mute')), findsOneWidget);
+    expect(find.byKey(const ValueKey('pcs-op-lock')), findsNothing);
+    await t.ensureVisible(find.byKey(const ValueKey('pcs-save')));
+    await t.tap(find.byKey(const ValueKey('pcs-save')));
+    await t.pumpAndSettle();
+    final s = (result as dynamic).shortcut as PcShortcut;
+    expect((s.op, s.name, s.icon), ('lock', '重开', 'lock'));
+  });
+
+  testWidgets('电脑操作 → 打开程序：最后有"添加程序…"，点开是和主页一样的管理程序页', (t) async {
+    t.view.physicalSize = const Size(1179, 2556);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    final api = RemoteApi(host: '127.0.0.1', port: 1, token: 'x');
+    await t.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showDialog<Object>(
+              context: context,
+              builder: (_) => PcShortcutDialog(api: api),
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await t.tap(find.text('open'));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('pcs-kind-op')));
+    await t.pump();
+    await t.tap(find.byKey(const ValueKey('pcs-opgroup-1'))); // 打开程序
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300))); // 读程序列表（连不上 = 空）
+    await t.pump();
+    final add = find.byKey(const ValueKey('pcs-add-app'));
+    await t.ensureVisible(add);
+    await t.tap(add);
+    await t.pumpAndSettle();
+    expect(find.text('自己填路径'), findsOneWidget);
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
+    await t.pumpWidget(const SizedBox());
   });
 
   testWidgets('编辑快捷键：开关一列对齐，打开"打开文件夹"后返回改好的列表', (t) async {

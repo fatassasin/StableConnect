@@ -520,10 +520,13 @@ class _PointerPainter extends CustomPainter {
 
 /// 键盘面板：键盘上方一排按键（自己排顺序），打的字直接发到电脑（用手机自带输入法，中文也可以）
 class KeyboardPanel extends StatefulWidget {
-  const KeyboardPanel({super.key, required this.send, required this.onClose, this.api});
+  const KeyboardPanel({super.key, required this.send, required this.onClose, this.api, this.scale = 1});
 
   final SendInput send;
   final VoidCallback onClose;
+
+  /// 键盘栏高度倍数（设置里调），按键跟着一起变
+  final double scale;
 
   /// 读、存快捷键列表（存在电脑上，各设备共用）
   final RemoteApi? api;
@@ -533,7 +536,7 @@ class KeyboardPanel extends StatefulWidget {
 }
 
 /// 打字时键盘上方的快捷键栏。不显示输入框：打的字直接出现在电脑上正在用的输入框里。
-/// 键盘栏可以收起成右边两个小按钮，不挡电脑上的输入框；iPad 普通键盘时键大一点，手机和 iPad 小键盘（浮动键盘）紧凑，放不下就左右滑
+/// 键盘栏可以收起成右边两个小按钮，不挡电脑上的输入框；按键高度手机、iPad 都一样（设置里可调），放不下就左右滑
 class _KeyboardPanelState extends State<KeyboardPanel> {
   // 输入框里永远留一个看不见的字符：这样输入框"空了"还能按删除键，我们就知道要发退格
   static const _sentinel = '\u200B';
@@ -626,22 +629,24 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
     final tablet = media.size.shortestSide >= 600;
-    // iPad 的小键盘（浮动键盘）不占屏幕底部：这时键盘栏贴在屏幕最下面，用和手机一样的紧凑样子
+    // iPad 的小键盘（浮动键盘）不占屏幕底部：这时键盘栏贴在屏幕最下面，上下留一样的空，
+    // 不再给底部横条（安全区）多留一截空白
     final floating = tablet && media.viewInsets.bottom < 120;
-    final size = tablet && !floating ? KeySize.regular : KeySize.compact;
-    final h = size == KeySize.regular ? 40.0 : 34.0;
+    final k = widget.scale;
+    final h = 34.0 * k;
+    final pad = 5.0 * k;
 
     Widget cap(Shortcut s) => KeyCap.of(
       s,
-      size: size,
+      scale: k,
       held: s.isModifier && _held.contains(s.keys.first),
       onTap: s.isModifier
           ? () => setState(() => _held.contains(s.keys.first) ? _held.remove(s.keys.first) : _held.add(s.keys.first))
           : () => _key(s.keys),
     );
-    Widget side(LineIcon icon, String tip, VoidCallback onTap, {Key? k, bool solid = false}) => solid
-        ? KeyCap(key: k, icon: icon, tooltip: tip, size: size, onTap: onTap)
-        : KeyCap(key: k, icon: icon, tooltip: tip, size: size, ghost: true, onTap: onTap);
+    Widget side(LineIcon icon, String tip, VoidCallback onTap, {Key? key, bool solid = false}) => solid
+        ? KeyCap(key: key, icon: icon, tooltip: tip, scale: k, onTap: onTap)
+        : KeyCap(key: key, icon: icon, tooltip: tip, scale: k, ghost: true, onTap: onTap);
 
     return Container(
       // 收起时没有底色，只剩右边两个小按钮浮在画面上，不挡电脑上的输入框
@@ -653,8 +658,9 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
           : null,
       child: SafeArea(
         top: false,
+        bottom: !floating,
         child: Padding(
-          padding: EdgeInsets.fromLTRB(8, size == KeySize.regular ? 7 : 5, 6, size == KeySize.regular ? 7 : 5),
+          padding: EdgeInsets.fromLTRB(8, pad, 6, pad),
           child: Row(
             children: [
               // 真正收字的输入框：看不见，只用来接手机键盘打的字
@@ -686,10 +692,10 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
                     ? SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
                         child: Row(
-                          spacing: 6,
+                          spacing: 6 * k,
                           children: [
                             for (final s in _shortcuts) cap(s),
-                            side(LineIcon.pencil, '编辑键盘栏', _edit, k: const ValueKey('shortcut-edit')),
+                            side(LineIcon.pencil, '编辑键盘栏', _edit, key: const ValueKey('shortcut-edit')),
                           ],
                         ),
                       )
@@ -697,13 +703,13 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
               ),
               const SizedBox(width: 4),
               if (_open)
-                side(LineIcon.chevronDown, '收起键盘栏', () => _setOpen(false), k: const ValueKey('shortcut-collapse'))
+                side(LineIcon.chevronDown, '收起键盘栏', () => _setOpen(false), key: const ValueKey('shortcut-collapse'))
               else
                 side(
                   LineIcon.chevronUp,
                   '展开键盘栏',
                   () => _setOpen(true),
-                  k: const ValueKey('shortcut-expand'),
+                  key: const ValueKey('shortcut-expand'),
                   solid: true,
                 ),
               const SizedBox(width: 4),
