@@ -402,8 +402,10 @@ class LivePrefs {
     if (r.scale != null) virtualScale = r.scale!;
   }
 
-  /// 电脑画面里要不要画鼠标指针（用模拟指针时不画，免得手机上看到两个指针）
-  bool get showRemoteCursor => !(inputMode == InputMode.mouse && localPointer);
+  /// 电脑画面里要不要画鼠标指针：只有鼠标模式、而且不用模拟指针时才画。
+  /// 用模拟指针时不画，免得手机上看到两个指针；触控时也不画——手指点哪就是哪，用不着箭头，
+  /// 而且 Windows 要等收到几下触摸才把鼠标藏起来，画的话开头几下会看到一个箭头
+  bool get showRemoteCursor => inputMode == InputMode.mouse && !localPointer;
 
   static const _storage = FlutterSecureStorage();
   static const _key = 'live_prefs';

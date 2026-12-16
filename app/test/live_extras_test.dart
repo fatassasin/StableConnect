@@ -461,4 +461,11 @@ void main() {
     expect(identical(t.state(find.byType(EditableText)), field), isTrue);
     expect(t.testTextInput.isVisible, isTrue);
   });
+
+  test('电脑画面只在鼠标模式、不用模拟指针时带鼠标指针；触控时不带', () {
+    expect(LivePrefs(inputMode: InputMode.touch).showRemoteCursor, isFalse);
+    expect(LivePrefs(inputMode: InputMode.touch, localPointer: true).showRemoteCursor, isFalse);
+    expect(LivePrefs(inputMode: InputMode.mouse).showRemoteCursor, isTrue);
+    expect(LivePrefs(inputMode: InputMode.mouse, localPointer: true).showRemoteCursor, isFalse);
+  });
 }
