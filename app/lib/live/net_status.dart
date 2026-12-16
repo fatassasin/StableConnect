@@ -67,6 +67,11 @@ class NetStatus {
     );
   }
 
+  /// 每秒用掉的流量（收 + 发，字节）：1.4 MB/秒、320 KB/秒
+  static String traffic(double bytesPerSec) => bytesPerSec >= 1000 * 1000
+      ? '${(bytesPerSec / 1000 / 1000).toStringAsFixed(1)} MB/秒'
+      : '${(bytesPerSec / 1000).round()} KB/秒';
+
   static String mbps(int kbps) {
     final v = kbps / 1000;
     return v == v.roundToDouble() ? '${v.round()} Mbps' : '${v.toStringAsFixed(1)} Mbps';
@@ -90,12 +95,13 @@ Color netColor(NetHealth h) => switch (h) {
   NetHealth.unknown => Colors.white38,
 };
 
-/// 一行字说清楚现在的网络：线路 · 电脑在用的画质 · 手机实际收到几帧 · 丢包 · 延迟
-String netSummary(NetStatus n, {double? receivedFps, bool compact = false}) {
+/// 一行字说清楚现在的网络：线路 · 电脑在用的画质 · 每秒流量 · 手机实际收到几帧 · 丢包 · 延迟
+String netSummary(NetStatus n, {double? receivedFps, double? traffic, bool compact = false}) {
   final parts = <String>[compact ? _shortPath(n) : n.path];
   if (!compact) {
     final rate = n.lowered ? '自动降到 ${NetStatus.mbps(n.kbps)}' : NetStatus.mbps(n.kbps);
     parts.add(n.codec == 'H.265' ? '$rate H.265' : rate);
+    if (traffic != null) parts.add('流量 ${NetStatus.traffic(traffic)}');
     if (receivedFps != null) parts.add('收到 ${receivedFps.round()}/${n.fps} 帧');
   } else if (n.lowered) {
     parts.add('已降画质');

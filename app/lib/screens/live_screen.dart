@@ -72,6 +72,9 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   bool _connected = false;
   bool _keyboard = false;
   int? _lastBytes;
+  int? _lastTotalBytes; // 整条连接收 + 发的字节（算每秒流量）
+  double? _lastTotalAt;
+  double? _traffic; // 每秒流量（收 + 发，字节；含声音、纠错包、包头）
   int? _lastFramesDecoded;
   double? _lastTimestamp; // 毫秒
   Completer<void>? _aliveAbort; // 断开"在线"连接（/api/stream/alive）用
@@ -534,6 +537,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
 
       _lastBytes = null;
       _lastFramesDecoded = null;
+      _lastTotalBytes = null;
+      _traffic = null;
       _statsTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         // 心跳：电脑 4 秒收不到就当 App 被关掉了，马上收拾（不用等连接超时的二十多秒）
         _send({'t': 'hb'});
@@ -787,6 +792,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     if (pc == null) return;
     final reports = await pc.getStats();
     _reportAudio(reports);
+    _measureTraffic(reports);
     for (final r in reports) {
       if (r.type != 'inbound-rtp' || r.values['kind'] != 'video') continue;
       final v = r.values;
@@ -816,6 +822,42 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       break; // 只有一路视频
     }
   }
+
+  /// 每秒流量：整条连接（transport）收 + 发的字节；没有 transport 就把各路声音、画面加起来
+  void _measureTraffic(List<StatsReport> reports) {
+    int? total;
+    double? at;
+    for (final r in reports) {
+      if (r.type != 'transport') continue;
+      final rx = (r.values['bytesReceived'] as num?)?.toInt();
+      final tx = (r.values['bytesSent'] as num?)?.toInt();
+      if (rx == null && tx == null) continue;
+      total = (total ?? 0) + (rx ?? 0) + (tx ?? 0);
+      at = r.timestamp / 1000;
+    }
+    if (total == null) {
+      for (final r in reports) {
+        final b = r.type == 'inbound-rtp'
+            ? r.values['bytesReceived']
+            : r.type == 'outbound-rtp'
+            ? r.values['bytesSent']
+            : null;
+        if (b is num) {
+          total = (total ?? 0) + b.toInt();
+          at = r.timestamp / 1000;
+        }
+      }
+    }
+    if (total == null || at == null) return;
+    if (_lastTotalBytes != null && _lastTotalAt != null && at > _lastTotalAt!) {
+      _traffic = max(0, total - _lastTotalBytes!) * 1000 / (at - _lastTotalAt!);
+    }
+    _lastTotalBytes = total;
+    _lastTotalAt = at;
+  }
+
+  /// 网络那一栏显示的每秒流量。界面编辑器预览不传画面：按画质算一个样子（码率 ÷ 8）
+  double? get _trafficShown => widget.preview ? (_net == null ? null : _net!.kbps * 1000 / 8) : _traffic;
 
   int _audioStatTick = 0;
 
@@ -1177,7 +1219,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   }
 
   String _noPictureText(NetStatus n) {
-    final lines = ['画面还没传过来', netSummary(n, receivedFps: _receivedFps)];
+    final lines = ['画面还没传过来', netSummary(n, receivedFps: _receivedFps, traffic: _traffic)];
     if (n.isRelay) {
       lines.add('现在绕道中转服务器，网速很慢，电脑已自动降低画质');
     } else if (n.loss >= 10) {
@@ -1349,7 +1391,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         child: _net != null
             ? NetBadge(
                 key: const ValueKey('net-badge'),
-                text: netSummary(_net!, receivedFps: _receivedFps),
+                text: netSummary(_net!, receivedFps: _receivedFps, traffic: _trafficShown),
                 health: health,
               )
             : Text(

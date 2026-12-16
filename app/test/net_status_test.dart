@@ -34,6 +34,12 @@ void main() {
     final n = net(kind: 'relay', kbps: 1500, loss: 3, rtt: 180);
     expect(netSummary(n, receivedFps: 28.6), '中转（香港） · 自动降到 1.5 Mbps · 收到 29/30 帧 · 丢包 3% · 延迟 180 ms');
     expect(netSummary(n, compact: true), '中转 · 已降画质 · 丢包 3%');
+    expect(
+      netSummary(n, receivedFps: 28.6, traffic: 1450000),
+      '中转（香港） · 自动降到 1.5 Mbps · 流量 1.4 MB/秒 · 收到 29/30 帧 · 丢包 3% · 延迟 180 ms',
+    );
+    expect(netSummary(n, compact: true, traffic: 1450000), '中转 · 已降画质 · 丢包 3%');
+    expect(NetStatus.traffic(320400), '320 KB/秒');
     expect(netSummary(net(loss: -1, rtt: 0)), '直连（IPv6） · 12 Mbps');
   });
 
