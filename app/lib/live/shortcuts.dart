@@ -190,17 +190,24 @@ String? hardwareKeyName(LogicalKeyboardKey k) {
 }
 
 // ── 键帽 ─────────────────────────────────────────────────────────────────────
-// 键盘栏盖在电脑画面上，不跟日间/夜间走，一直是深色：微微上亮下暗，按下去变暗、下沉一点。
-// 没有彩色：按住的修饰键变成浅色。
+// 键盘栏盖在电脑画面上，和顶部工具栏、画面上的键盘按钮一个样子：半透明黑底、白字，平的，没有立体渐变和阴影。
+// 按下去稍微亮一点；按住的修饰键变成白底黑字。
 
 class _Tone {
-  const _Tone(this.top, this.bottom, this.border, this.text);
+  const _Tone(this.fill, this.down, this.border, this.text);
 
-  final Color top, bottom, border, text;
+  final Color fill, down, border, text;
 
-  static const normal = _Tone(Color(0xFF3A3C42), Color(0xFF303237), Color(0xFF46484F), Color(0xFFE4E6EA));
-  static const held = _Tone(Color(0xFFEDEFF2), Color(0xFFDADDE2), Color(0xFFF5F6F8), Color(0xFF1B1C1F));
-  static const ghost = _Tone(Color(0x00000000), Color(0x00000000), Color(0x00000000), Color(0xFFB9BCC3));
+  /// 键盘栏上的键：半透明白，透出后面的画面
+  static const normal = _Tone(Color(0x2EFFFFFF), Color(0x4DFFFFFF), Color(0x1AFFFFFF), Colors.white);
+  static const held = _Tone(Color(0xF2FFFFFF), Color(0xFFFFFFFF), Color(0x00000000), Color(0xFF1B1C1F));
+  static const ghost = _Tone(Color(0x00000000), Color(0x22FFFFFF), Color(0x00000000), Color(0xE6FFFFFF));
+
+  /// 键盘栏收起后浮在画面上的小按钮：和画面上的键盘按钮一样
+  static const floating = _Tone(Color(0xB31C1D20), Color(0xD91C1D20), Color(0x33FFFFFF), Colors.white);
+
+  /// 编辑页（日间 / 夜间底色）里的键帽预览：实心深灰，浅色底上也看得清
+  static const sheet = _Tone(Color(0xFF34363C), Color(0xFF2A2C31), Color(0x00000000), Color(0xFFF0F1F3));
 }
 
 /// 键帽的大小：手机 / iPad 小键盘时紧凑，iPad 普通键盘时大一点
@@ -217,6 +224,8 @@ class KeyCap extends StatefulWidget {
     this.ghost = false,
     this.tooltip,
     this.scale = 1,
+    this.floating = false,
+    this.onSheet = false,
   });
 
   /// 按 Shortcut 画：方向键画箭头，其余写名字
@@ -227,7 +236,17 @@ class KeyCap extends StatefulWidget {
     bool held = false,
     KeySize size = KeySize.compact,
     double scale = 1,
-  }) => KeyCap(key: key, label: s.name, icon: s.icon, onTap: onTap, held: held, size: size, scale: scale);
+    bool onSheet = false,
+  }) => KeyCap(
+    key: key,
+    label: s.name,
+    icon: s.icon,
+    onTap: onTap,
+    held: held,
+    size: size,
+    scale: scale,
+    onSheet: onSheet,
+  );
 
   final String? label;
   final LineIcon? icon;
@@ -242,6 +261,12 @@ class KeyCap extends StatefulWidget {
   /// 整体大小倍数（键盘栏高度设置）
   final double scale;
 
+  /// 键盘栏收起后单独浮在画面上（没有栏的底色衬着）
+  final bool floating;
+
+  /// 放在编辑页里（不在画面上）
+  final bool onSheet;
+
   @override
   State<KeyCap> createState() => _KeyCapState();
 }
@@ -255,7 +280,15 @@ class _KeyCapState extends State<KeyCap> {
 
   @override
   Widget build(BuildContext context) {
-    final t = widget.ghost ? _Tone.ghost : (widget.held ? _Tone.held : _Tone.normal);
+    final t = widget.ghost
+        ? _Tone.ghost
+        : widget.held
+        ? _Tone.held
+        : widget.floating
+        ? _Tone.floating
+        : widget.onSheet
+        ? _Tone.sheet
+        : _Tone.normal;
     final big = widget.size == KeySize.regular;
     final k = widget.scale;
     final h = (big ? 40.0 : 34.0) * k;
@@ -280,18 +313,8 @@ class _KeyCapState extends State<KeyCap> {
       transform: Matrix4.translationValues(0, _down ? 1 : 0, 0),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(h / 2 - 6),
-        color: widget.ghost && _down ? const Color(0x22FFFFFF) : null,
-        gradient: widget.ghost
-            ? null
-            : LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: _down ? [t.bottom, t.bottom] : [t.top, t.bottom],
-              ),
-        border: widget.ghost ? null : Border.all(color: t.border, width: 0.8),
-        boxShadow: widget.ghost || _down
-            ? null
-            : const [BoxShadow(color: Color(0x55000000), offset: Offset(0, 1), blurRadius: 1.5)],
+        color: _down ? t.down : t.fill,
+        border: t.border.a == 0 ? null : Border.all(color: t.border, width: 0.8),
       ),
       // 只占字的宽度（放进 Wrap 里也不会被拉满一整行），最窄 minWidth 时字居中
       child: Center(widthFactor: 1, child: child),
@@ -389,7 +412,7 @@ class _ShortcutEditorState extends State<_ShortcutEditor> {
             onTap: () => _edit(i),
             child: Row(
               children: [
-                IgnorePointer(child: KeyCap.of(s, onTap: () {})),
+                IgnorePointer(child: KeyCap.of(s, onSheet: true, onTap: () {})),
                 const SizedBox(width: 12),
                 if (combo != s.name)
                   Expanded(
@@ -633,7 +656,13 @@ class _ShortcutRecorderState extends State<ShortcutRecorder> {
       for (var i = 0; i < keys.length; i++) ...[
         if (i > 0) LIcon(LineIcon.plus, size: 14, color: Neu.faint, weight: 2.2),
         IgnorePointer(
-          child: KeyCap(label: keyLabel(keys[i]), icon: keyIcon(keys[i]), size: KeySize.regular, onTap: () {}),
+          child: KeyCap(
+            label: keyLabel(keys[i]),
+            icon: keyIcon(keys[i]),
+            size: KeySize.regular,
+            onSheet: true,
+            onTap: () {},
+          ),
         ),
       ],
     ],

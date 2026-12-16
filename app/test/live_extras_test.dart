@@ -381,7 +381,8 @@ void main() {
 
   test('切到后台保持多久、键盘按钮、键盘栏高度：存了再读一样，默认值', () {
     final d = LivePrefs();
-    expect((d.bgKeep, d.kbButton, d.kbSize, d.keyBarSize), (300, false, 1.0, 1.0));
+    expect((d.bgKeep, d.kbButton, d.kbSize, d.keyBarSize, d.kbBarNoClose), (300, false, 1.0, 1.0, true));
+    expect(LivePrefs.fromJson({...LivePrefs().toJson(), 'kbnc': false}).kbBarNoClose, isFalse);
     final p = LivePrefs.fromJson({
       ...LivePrefs().toJson(),
       'bgk': -1,
@@ -428,4 +429,26 @@ void main() {
       }
     });
   }
+
+  testWidgets('键盘栏只留小三角：不放"收起键盘"，收起键盘栏后也只剩展开的小三角', (t) async {
+    Future<void> show(bool showClose) => t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.bottomCenter,
+            child: KeyboardPanel(key: ValueKey(showClose), send: (_) {}, onClose: () {}, showClose: showClose),
+          ),
+        ),
+      ),
+    );
+    await show(true);
+    expect(find.byTooltip('收起键盘'), findsOneWidget);
+    await show(false);
+    expect(find.byTooltip('收起键盘'), findsNothing);
+    expect(find.byKey(const ValueKey('shortcut-collapse')), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('shortcut-collapse')));
+    await t.pump();
+    expect(find.byKey(const ValueKey('shortcut-expand')), findsOneWidget);
+    expect(find.byTooltip('收起键盘'), findsNothing);
+  });
 }

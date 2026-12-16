@@ -482,6 +482,14 @@ Future<void> showLiveSettings(
                           high: '大',
                           onChanged: (v) => setSheet(() => prefs.kbSize = v),
                         ),
+                      if (prefs.kbButton)
+                        toggle(
+                          '键盘栏只留小三角',
+                          '不再放"收起键盘"，开关键盘用上面的按钮',
+                          prefs.kbBarNoClose,
+                          (v) => change(() => prefs.kbBarNoClose = v),
+                          key: const ValueKey('kb-bar-no-close'),
+                        ),
                       rangeSlider(
                         title: '键盘上方按键栏高度',
                         value: prefs.keyBarSize,

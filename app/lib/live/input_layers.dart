@@ -520,13 +520,23 @@ class _PointerPainter extends CustomPainter {
 
 /// 键盘面板：键盘上方一排按键（自己排顺序），打的字直接发到电脑（用手机自带输入法，中文也可以）
 class KeyboardPanel extends StatefulWidget {
-  const KeyboardPanel({super.key, required this.send, required this.onClose, this.api, this.scale = 1});
+  const KeyboardPanel({
+    super.key,
+    required this.send,
+    required this.onClose,
+    this.api,
+    this.scale = 1,
+    this.showClose = true,
+  });
 
   final SendInput send;
   final VoidCallback onClose;
 
   /// 键盘栏高度倍数（设置里调），按键跟着一起变
   final double scale;
+
+  /// 右边要不要放"收起键盘"（画面上有键盘按钮时可以在设置里关掉，只留小三角）
+  final bool showClose;
 
   /// 读、存快捷键列表（存在电脑上，各设备共用）
   final RemoteApi? api;
@@ -645,15 +655,16 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
           : () => _key(s.keys),
     );
     Widget side(LineIcon icon, String tip, VoidCallback onTap, {Key? key, bool solid = false}) => solid
-        ? KeyCap(key: key, icon: icon, tooltip: tip, scale: k, onTap: onTap)
+        ? KeyCap(key: key, icon: icon, tooltip: tip, scale: k, floating: true, onTap: onTap)
         : KeyCap(key: key, icon: icon, tooltip: tip, scale: k, ghost: true, onTap: onTap);
 
     return Container(
       // 收起时没有底色，只剩右边两个小按钮浮在画面上，不挡电脑上的输入框
       decoration: _open
           ? const BoxDecoration(
-              color: Color(0xF21C1D20),
-              border: Border(top: BorderSide(color: Color(0xFF303237), width: 0.8)),
+              // 和顶部工具栏一样的半透明黑
+              color: Colors.black54,
+              border: Border(top: BorderSide(color: Color(0x1FFFFFFF), width: 0.8)),
             )
           : null,
       child: SafeArea(
@@ -712,8 +723,10 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
                   key: const ValueKey('shortcut-expand'),
                   solid: true,
                 ),
-              const SizedBox(width: 4),
-              side(LineIcon.keyboardHide, '收起键盘', widget.onClose, solid: !_open),
+              if (widget.showClose) ...[
+                const SizedBox(width: 4),
+                side(LineIcon.keyboardHide, '收起键盘', widget.onClose, solid: !_open),
+              ],
             ],
           ),
         ),

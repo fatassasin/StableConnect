@@ -123,6 +123,7 @@ class LivePrefs {
     this.kbY = 0.8,
     this.kbSize = 1.0,
     this.keyBarSize = 1.0,
+    this.kbBarNoClose = true,
     Set<String>? hiddenPresets,
   }) : hiddenPresets = hiddenPresets ?? {},
        barOrder = barOrder ?? [...barItems.keys],
@@ -332,6 +333,9 @@ class LivePrefs {
   double keyBarSize;
   static const keyBarSizeMin = 0.3, keyBarSizeMax = 1.5;
 
+  /// 画面上有键盘按钮时，键盘栏右边不再放"收起键盘"，只留展开 / 收起键盘栏的小三角（开关键盘用那个按钮）
+  bool kbBarNoClose;
+
   /// 画质档位 → 码率上限（Mbps）。
   /// "自动"：按网速自己调（网差先变糊一点保证不卡），在家最高 20 Mbps，不在家最高 6 Mbps（电脑那边封顶，省流量）；
   /// 其他档：一直按这个码率发（网好时最清楚，网差会卡、会花，但不会变糊）
@@ -481,6 +485,7 @@ class LivePrefs {
         kbY: range(m['kby'], 0, 1, 0.8),
         kbSize: range(m['kbsz'], kbSizeMin, kbSizeMax, 1.0),
         keyBarSize: range(m['kbar'], keyBarSizeMin, keyBarSizeMax, 1.0),
+        kbBarNoClose: m['kbnc'] as bool? ?? true,
         hiddenPresets: {
           for (final h in (m['hide'] as List? ?? []))
             if (h is String) h,
@@ -595,6 +600,7 @@ class LivePrefs {
     'kby': kbY,
     'kbsz': kbSize,
     'kbar': keyBarSize,
+    'kbnc': kbBarNoClose,
     'hide': hiddenPresets.toList(),
   };
 

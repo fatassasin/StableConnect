@@ -193,6 +193,7 @@ void main() {
     await t.pump();
     expect(find.text('键盘按钮大小'), findsOneWidget);
     expect(find.text('键盘上方按键栏高度'), findsOneWidget);
+    expect(find.byKey(const ValueKey('kb-bar-no-close')), findsOneWidget); // 有键盘按钮才出现，默认开
     expect(find.byKey(const ValueKey('bg-keep-60')), findsNothing); // 后台常驻在 App 设置里
     expect((t.state(find.byType(LiveScreen)) as dynamic).prefsForTest.kbButton, isTrue);
     Navigator.of(t.element(toggle)).pop();
@@ -201,6 +202,7 @@ void main() {
     await t.tap(find.byKey(const ValueKey('kb-float')));
     await t.pump();
     expect(find.byType(KeyboardPanel), findsOneWidget);
+    expect(find.byTooltip('收起键盘'), findsNothing); // 键盘栏只留小三角
     // 键盘开着时按钮还在（图标变成收起键盘），再点一下收起
     expect(find.byKey(const ValueKey('kb-float')), findsOneWidget);
     expect(
@@ -208,12 +210,6 @@ void main() {
       findsOneWidget,
     );
     await t.tap(find.byKey(const ValueKey('kb-float')));
-    await t.pump();
-    expect(find.byType(KeyboardPanel), findsNothing);
-    // 用键盘栏上的"收起键盘"关掉：按钮还在，还能再打开
-    await t.tap(find.byKey(const ValueKey('kb-float')));
-    await t.pump();
-    await t.tap(find.byTooltip('收起键盘'));
     await t.pump();
     expect(find.byType(KeyboardPanel), findsNothing);
     expect(find.byKey(const ValueKey('kb-float')), findsOneWidget);

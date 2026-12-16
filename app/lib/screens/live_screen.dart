@@ -1000,6 +1000,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                   send: _send,
                   api: widget.api,
                   scale: _prefs.keyBarSize,
+                  showClose: !(_prefs.kbButton && _prefs.kbBarNoClose),
                   onClose: () => setState(() => _keyboard = false),
                 ),
               ),
