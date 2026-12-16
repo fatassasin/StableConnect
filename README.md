@@ -107,7 +107,7 @@ New-NetFirewallRule -DisplayName "StableConnect 实时画面 (UDP，安装版)" 
   它用主 App 存下的电脑地址和令牌，所以要先打开过一次 StableConnect App 并连上电脑。
   照片按原样传（iPhone 拍的一般是 HEIC，Windows 的“照片”App 要装 HEIF 扩展才能看）。
   它是 App 里的“共享扩展”（`ios/ShareExtension`），和 App 共用一个 App Group 文件夹放连接设置。用免费 Apple ID 时它要多占一个 App ID（每 7 天最多 10 个，只在第一次装时占）；
-  AltStore 如果提示超过 3 个 App 的上限，可以选“去掉扩展”（App 照常能用，只是共享菜单里没有 StableConnect）。
+  SideStore / AltStore 如果提示超过 3 个 App 的上限，可以选“去掉扩展”（App 照常能用，只是共享菜单里没有 StableConnect）。
 
 ### 编辑主页（按钮的顺序、名字、图标、分组）
 
@@ -184,7 +184,7 @@ App 主页右上角的 ⊞ 按钮（或者长按任意一个按钮）进入"编�
 | GET | `/api/layout` | 主页布局（JSON）；没保存过返回 204 |
 | PUT | `/api/layout` | 保存主页布局（JSON，`{"version":1,"sections":[...]}`，最大 256 KB） |
 | DELETE | `/api/layout` | 恢复默认布局 |
-| GET | `/api/update` | 电脑上备好的最新手机 App：`build`（第几版，0 = 还没有）、`title`、`size`、`url`（给 AltStore 的下载地址） |
+| GET | `/api/update` | 电脑上备好的最新手机 App：`build`（第几版，0 = 还没有）、`title`、`size`、`url`（安装包下载地址，App 自己下载后交给 SideStore） |
 | POST | `/api/files/inbox?name=文件名` | 手机传文件到电脑（请求体就是文件内容，不限大小） |
 | GET / PUT | `/api/files/folders` | 手机传来的存在哪 / 修改：JSON `{"inbox":"D:\\..."}`，空字符串 = 恢复默认 |
 | POST | `/api/files/outbox/add` | 把电脑上的文件加进“发到手机”列表：JSON `{"paths":["D:\\a.jpg"]}`（不复制；只有这台电脑自己能调） |
@@ -276,12 +276,18 @@ iPhone 16 Pro / iPad Pro 11" / 另一台电脑的窗口里（屏幕大小、像�
 
 - **编译**：没有 Mac，所以每次把代码推到 GitHub，GitHub 的苹果电脑会自动编译出安装包（`.github/workflows/ios.yml`）。在仓库的 Actions 页面打开最新一次运行，下载 `StableConnect-ipa`，解压得到 `StableConnect.ipa`。
   更省事：在项目文件夹运行 `powershell -ExecutionPolicy Bypass -File .\tools\ios-build.ps1`，会显示编译进度条，成功后自动把 ipa 下载到 `publish\ios\StableConnect.ipa`（加 `-Start` 是手动开始一次新编译）。
-- **安装和续签**：用 AltStore。电脑上运行 AltServer（管理员身份），iPhone 里的 AltStore 安装 ipa。免费 Apple ID 签的 App 7 天过期，手机和电脑在同一个 Wi-Fi 时 AltStore 会在后台自动续签。
+- **安装和续签**：用 SideStore（AltStore 的社区分支，不需要电脑上的 AltServer，在外面也能装、能续签）。
+  第一次用电脑上的 iloader（https://iloader.app ，要苹果官网版 iTunes）通过数据线把 SideStore 装进手机，手机上再装 App Store 里的 LocalDevVPN。
+  之后安装、续签都在手机上完成：**必须先在 LocalDevVPN 里点连接**（只在手机内部转一圈的 VPN，不连外面的服务器），而且要连着某个 Wi-Fi。
+  iPhone 同一时间只能开一个 VPN，开 LocalDevVPN 时 Tailscale 会断开，装完 / 续签完再切回 Tailscale；所以 Tailscale 一直开着时 SideStore 不会在后台自动续签，要每周手动续一次（SideStore → My Apps → 点 App 旁边的“几 DAYS”）。
+  免费 Apple ID 签的 App 7 天过期，最多同时 3 个（SideStore 自己算一个），每 7 天最多注册 10 个 App ID。配对文件（iloader 装 SideStore 时自动放好）在系统更新后可能失效，失效了用 iloader 重新放一次。
+  以前用的 AltStore + AltServer（下面这段）已经不需要了：
   这台电脑自带的 Bonjour（3.0.0.10）一启动就崩溃，AltStore 因此找不到 AltServer。解决办法是 `tools/AltServerLauncher`：它先启动 iTunes 安装包里的新版 Bonjour（`mDNSResponderDLL.dll`），在 127.0.0.1:5354 上把旧版连接转过去，再重启 Apple Mobile Device Service（让它也用上新版 Bonjour，才能在 Wi-Fi 上找到 iPhone），最后启动 AltServer。注意要装苹果官网版 iTunes，商店版 iTunes 会卸掉电脑上的 Apple Mobile Device Support。部署在 `H:\H-Program\AltServer\StableConnect\`，由计划任务“StableConnect AltServer”在登录时以管理员身份运行，日志是旁边的 `launcher.log`。
-- **自动更新（平时用这个）**：（前提：Tailscale 管理页面 → DNS → HTTPS Certificates 已打开。AltStore 只肯从 https 下载，遥控器会用 `tailscale serve` 在 `https://电脑名.xxx.ts.net:18766/dl/` 只开放安装包下载，仍然只有自己 Tailscale 里的设备能访问。）遥控器每 5 分钟（云端正在打包、或者没连上 GitHub 时每 30 秒）用 GitHub 命令行（`gh`，这台电脑已登录）查一次有没有新打包好的安装包，有就自动下载到 `publish\remote\data\updates\`（打包完到电脑备好大约要几分钟，下载一次要 3 分钟左右；只留最新一个，运行记录里会写“App 更新：第 N 版已备好”）。手机打开 App 时问电脑（接口 `/api/update`），发现比自己新，主页顶上就出现“有新版本”，点“更新”会打开 AltStore 自动下载安装（要连着家里的 Wi-Fi，AltStore 才连得上 AltServer）。
-  AltStore 下载时带不了令牌，所以下载地址 `/dl/下载密钥/文件名` 用配置文件里单独的 `DownloadKey`（自动生成），它只能下载安装包，不能遥控电脑。版本号就是 GitHub 打包的次数，App 的设置页最下面能看到自己是第几版；自己电脑上编译的开发版（包括界面编辑器）不提示更新。
+- **自动更新（平时用这个）**：（Tailscale 管理页面 → DNS → HTTPS Certificates 打开时，遥控器会用 `tailscale serve` 在 `https://电脑名.xxx.ts.net:18766/dl/` 只开放安装包下载，仍然只有自己 Tailscale 里的设备能访问；没开就用普通 http 地址，App 自己下载，两种都行。）遥控器每 5 分钟（云端正在打包、或者没连上 GitHub 时每 30 秒）用 GitHub 命令行（`gh`，这台电脑已登录）查一次有没有新打包好的安装包，有就自动下载到 `publish\remote\data\updates\`（打包完到电脑备好大约要几分钟，下载一次要 3 分钟左右；只留最新一个，运行记录里会写“App 更新：第 N 版已备好”）。手机打开 App 时问电脑（接口 `/api/update`），发现比自己新，主页顶上就出现“有新版本”，点“更新”：App 先通过 Tailscale 把安装包下载到手机，再弹出“用其他 App 打开”，选 SideStore；SideStore 问要不要安装时，先去 LocalDevVPN 点连接，再回来点安装。
+  不能像以前那样直接把网址交给 SideStore 下载：它开始安装前就要求 LocalDevVPN 已经连上，这时 Tailscale 断了，电脑上的安装包就下载不到了。
+  下载安装包时带不了令牌，所以下载地址 `/dl/下载密钥/文件名` 用配置文件里单独的 `DownloadKey`（自动生成），它只能下载安装包，不能遥控电脑。版本号就是 GitHub 打包的次数，App 的设置页最下面能看到自己是第几版；自己电脑上编译的开发版（包括界面编辑器）不提示更新。
   配置文件里的 `UpdateRepo` 留空即可（自动用项目文件夹对应的 GitHub 仓库）。
-- **电脑端也能下载安装包**：网页遥控器里有“下载 iPhone 安装包”按钮（接口 `/api/ipa`），把电脑上备好的最新安装包（没有就用 `publish\ios\StableConnect.ipa`）发到手机，再到 AltStore 里安装。
+- **电脑端也能下载安装包**：网页遥控器里有“下载 iPhone 安装包”按钮（接口 `/api/ipa`），把电脑上备好的最新安装包（没有就用 `publish\ios\StableConnect.ipa`）发到手机，再用 SideStore 打开安装。
 - **第一次打开**：填电脑的 Tailscale 地址、端口 18765、令牌（在电脑的 `data\config.json` 里），点“测试连接”再保存。令牌存在 iPhone 钥匙串里。
 
 ## 项目结构

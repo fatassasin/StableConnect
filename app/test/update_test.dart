@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stableconnect/update.dart';
@@ -21,10 +23,55 @@ void main() {
     expect(UpdateInfo.fromJson({'build': 0}).isNewerThan(8, platform: TargetPlatform.iOS), isFalse);
   });
 
-  test('AltStore 链接把下载地址完整带上', () {
-    final uri = UpdateInfo.fromJson(json).altStoreUri;
-    expect(uri.toString(), startsWith('altstore://install?url='));
-    expect(uri.queryParameters['url'], json['url']);
+  test('下载下来的文件名用地址里的，取不到就用 Reach-第几版.ipa', () {
+    expect(UpdateInfo.fromJson(json).fileName, 'StableConnect-9.ipa');
+    expect(UpdateInfo.fromJson({'build': 3, 'url': 'https://pc/dl/abc/'}).fileName, 'Reach-3.ipa');
+    expect(UpdateInfo.fromJson({'build': 4}).fileName, 'Reach-4.ipa');
+  });
+
+  group('下载安装包', () {
+    late HttpServer server;
+    late Directory dir;
+    var status = 200;
+    final body = List<int>.generate(300000, (i) => i % 251);
+
+    setUp(() async {
+      HttpOverrides.global = null; // flutter test 默认把所有网络请求都回 400，这里要真连本机的假电脑
+      status = 200;
+      dir = await Directory.systemTemp.createTemp('reach-update-test');
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((req) async {
+        req.response.statusCode = status;
+        if (status == 200) {
+          req.response.contentLength = body.length;
+          req.response.add(body);
+        }
+        await req.response.close();
+      });
+    });
+    tearDown(() async {
+      await server.close(force: true);
+      await dir.delete(recursive: true);
+    });
+
+    UpdateInfo info() => UpdateInfo(build: 9, url: 'http://127.0.0.1:${server.port}/dl/key/StableConnect-9.ipa');
+
+    test('下载完整、报告进度、清掉以前的安装包', () async {
+      await File('${dir.path}/StableConnect-8.ipa').writeAsString('old');
+      final progress = <double>[];
+      final f = await downloadUpdate(info(), dir, onProgress: progress.add);
+      expect(f.path, endsWith('StableConnect-9.ipa'));
+      expect(await f.readAsBytes(), body);
+      expect(progress.last, 1.0);
+      final names = dir.listSync().map((e) => e.uri.pathSegments.last).toList();
+      expect(names, ['StableConnect-9.ipa']); // 旧的删了，也没留下 .part
+    });
+
+    test('电脑回复出错时报错，不留下半截文件', () async {
+      status = 404;
+      await expectLater(downloadUpdate(info(), dir), throwsA(isA<HttpException>()));
+      expect(dir.listSync(), isEmpty);
+    });
   });
 
   testWidgets('提示条：更新 / 以后再说', (t) async {
@@ -32,7 +79,7 @@ void main() {
     await t.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: UpdateBanner(info: UpdateInfo.fromJson(json), onUpdate: () => updated++, onLater: () => later++),
+          body: UpdateBanner(info: UpdateInfo.fromJson(json), onUpdate: (_) => updated++, onLater: () => later++),
         ),
       ),
     );
@@ -42,5 +89,23 @@ void main() {
     await t.tap(find.text('更新'));
     await t.tap(find.text('以后再说'));
     expect((updated, later), (1, 1));
+    expect(find.textContaining('SideStore'), findsOneWidget);
+
+    // 下载中：显示进度，"更新"按钮点了没反应
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: UpdateBanner(
+            info: UpdateInfo.fromJson(json),
+            progress: 0.42,
+            onUpdate: (_) => updated++,
+            onLater: () {},
+          ),
+        ),
+      ),
+    );
+    expect(find.textContaining('42%'), findsOneWidget);
+    await t.tap(find.text('下载中'));
+    expect(updated, 1);
   });
 }

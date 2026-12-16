@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../api.dart';
 import '../app_mode.dart';
@@ -48,6 +49,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   HomeLayout _layout = HomeLayout.defaults;
   Timer? _timer;
   UpdateInfo? _update;
+  double? _updateProgress; // 正在下载新版安装包时的进度 0~1
   int _laterBuild = 0; // 点了"以后再说"的那一版，这次打开 App 期间不再提示
   DateTime _lastUpdateCheck = DateTime(2000);
   bool _resumeChecked = false;
@@ -214,21 +216,30 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _installUpdate(UpdateInfo info) async {
-    // AltStore 只肯从 https 下载（iOS 的规定）；电脑还没准备好 https 时，打开 AltStore 也只会报错
-    if (info.url != null && !info.url!.startsWith('https://')) {
-      _toast(info.problem ?? '电脑上的 https 下载还没准备好，AltStore 没法下载', error: true);
-      return;
-    }
-    bool opened = false;
+  /// 更新：先把安装包下载到手机（这时 Tailscale 还开着，连得上电脑），
+  /// 再弹出"用其他 App 打开"交给 SideStore。SideStore 安装时要开 LocalDevVPN，
+  /// iPhone 同一时间只能开一个 VPN，所以不能像以前 AltStore 那样直接把网址交给它下载
+  Future<void> _installUpdate(UpdateInfo info, Rect origin) async {
+    if (_updateProgress != null) return;
+    setState(() => _updateProgress = 0);
+    File? ipa;
     try {
-      opened = await launchUrl(info.altStoreUri, mode: LaunchMode.externalApplication);
-    } catch (_) {
-      opened = false;
+      final dir = Directory('${(await getTemporaryDirectory()).path}${Platform.pathSeparator}updates');
+      ipa = await downloadUpdate(
+        info,
+        dir,
+        onProgress: (p) {
+          if (mounted && (p - (_updateProgress ?? 0)).abs() >= 0.01) setState(() => _updateProgress = p);
+        },
+      );
+    } catch (e) {
+      if (mounted) _toast('安装包没下载下来：$e', error: true);
     }
-    if (!opened && mounted) {
-      await Clipboard.setData(ClipboardData(text: info.url ?? ''));
-      _toast('没能打开 AltStore。下载地址已复制，可以粘贴到 Safari 里下载后用 AltStore 打开', error: true);
+    if (!mounted) return;
+    setState(() => _updateProgress = null);
+    if (ipa == null) return;
+    if (!await ShareBridge.openInstaller(ipa.path, origin)) {
+      if (mounted) _toast('手机上没找到 SideStore。先装好 SideStore，再点"更新"', error: true);
     }
   }
 
@@ -535,7 +546,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             const SizedBox(height: 16),
             UpdateBanner(
               info: u,
-              onUpdate: () => _installUpdate(u),
+              progress: _updateProgress,
+              onUpdate: (origin) => _installUpdate(u, origin),
               onLater: () => setState(() => _laterBuild = u.build),
             ),
           ],

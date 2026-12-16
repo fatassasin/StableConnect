@@ -19,4 +19,23 @@ class ShareBridge {
       return false;
     }
   }
+
+  /// 弹出"用其他 App 打开"，把下载好的安装包交给 SideStore 安装。
+  /// [origin] 是点的按钮在屏幕上的位置（iPad 上小窗从这里弹出）。
+  /// 弹出来了返回 true；手机上没有能打开 .ipa 的 App（没装 SideStore）或不是 iOS 返回 false
+  static Future<bool> openInstaller(String path, Rect origin) async {
+    if (!Platform.isIOS) return false;
+    try {
+      return await _channel.invokeMethod<bool>('openInstaller', {
+            'path': path,
+            'x': origin.left,
+            'y': origin.top,
+            'w': origin.width,
+            'h': origin.height,
+          }) ??
+          false;
+    } on Exception {
+      return false;
+    }
+  }
 }
