@@ -640,6 +640,8 @@ public static class ScreenStream
             try
             {
                 if (closed != 0) return;
+                // 动窗口之前记下现在的前后顺序，退出后放回（"画面"页里的"退出后窗口放回原样"）
+                if (first) WindowOrder.Remember(this, log);
                 (int W, int H, int Scale, bool Solo, bool Cursor) target;
                 lock (this) target = wanted;
                 var size = options.Virtual ? (target.W, target.H) : MainDisplay.Resolve(target.W, target.H);
@@ -779,6 +781,7 @@ public static class ScreenStream
             log("看屏幕：屏幕准备好时手机已经退出了，放回窗口、关掉虚拟屏幕");
             lock (Gate) { if (current != null) return; }
             if (WindowMover.Active) WindowMover.RestoreNow(log);
+            WindowOrder.RestoreNow(this, log);
             VirtualDisplay.ScheduleOff(TimeSpan.Zero, log);
         }
 
@@ -1009,6 +1012,9 @@ public static class ScreenStream
             log($"看屏幕：结束（{reason}）");
             // 手机确实不看了：窗口最先放回（关视频、关连接有时要一秒多，别让窗口等着）
             if (now && options.Virtual) WindowMover.RestoreNow(log);
+            // 前后顺序放回进画面前的样子（位置放回后再排；不是马上退出时过几秒再排，这几秒内重连就接着用）
+            if (now) WindowOrder.RestoreNow(this, log);
+            else WindowOrder.ScheduleRestore(this, TimeSpan.FromSeconds(options.Virtual ? 5.5 : 5), log);
             LogNetSummary();
             LogPhoneAudio();
             if (input != null) log(input.Summary());
@@ -1024,8 +1030,12 @@ public static class ScreenStream
                 mic = null;
             }
             PcMute.Want(this, false);
-            // 默认麦克风要是被换成了虚拟麦克风（Reach mic），换回真麦克风
-            _ = Task.Run(() => MicDefault.Check("实时画面结束"));
+            // 默认麦克风 / 扬声器要是被换成了虚拟声卡（Reach mic / Reach speaker），换回真设备
+            _ = Task.Run(() =>
+            {
+                DefaultDevice.Mic.Check("实时画面结束");
+                DefaultDevice.Speaker.Check("实时画面结束");
+            });
             try { pc.close(); } catch { }
             pacer.Dispose();
             lock (Gate) { if (current == this) current = null; }

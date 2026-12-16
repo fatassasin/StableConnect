@@ -12,7 +12,8 @@ namespace StableConnect.Remote;
 ///   {"t":"btn","b":"left","d":true}             按下 / 松开鼠标键（left / right / middle）
 ///   {"t":"wheel","dx":0,"dy":-120}              滚轮（120 = 一格）
 ///   {"t":"touch","p":[{"id":1,"x":0.3,"y":0.6,"s":"down"}]}
-///                                               触摸：当前所有手指，s = down / move / up
+///                                               触摸：当前所有手指，s = down / move / up / cancel
+///                                               （cancel：这根手指作废，Windows 不当成点击 / 长按；手机上"按住再拖"改用鼠标拖时发）
 ///   {"t":"text","s":"你好"}                     打字
 ///   {"t":"key","k":["ctrl","c"]}                按键 / 组合键
 ///
@@ -216,7 +217,12 @@ public sealed class InputInjector : IDisposable
                 frame.Add((c, POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT));
                 continue;
             }
-            if (s == "up")
+            if (s == "cancel")
+            {
+                frame.Add((c, POINTER_FLAG_UP | POINTER_FLAG_CANCELED));
+                contacts.Remove(id);
+            }
+            else if (s == "up")
             {
                 if (!c.Updated)
                 {
@@ -404,7 +410,7 @@ public sealed class InputInjector : IDisposable
     const uint KEYEVENTF_EXTENDEDKEY = 0x1, KEYEVENTF_KEYUP = 0x2, KEYEVENTF_UNICODE = 0x4;
     const uint PT_TOUCH = 2;
     const uint POINTER_FLAG_INRANGE = 0x2, POINTER_FLAG_INCONTACT = 0x4, POINTER_FLAG_PRIMARY = 0x2000,
-        POINTER_FLAG_DOWN = 0x10000, POINTER_FLAG_UPDATE = 0x20000, POINTER_FLAG_UP = 0x40000;
+        POINTER_FLAG_DOWN = 0x10000, POINTER_FLAG_UPDATE = 0x20000, POINTER_FLAG_UP = 0x40000, POINTER_FLAG_CANCELED = 0x8000;
 
     [StructLayout(LayoutKind.Sequential)]
     struct MOUSEINPUT { public int dx, dy; public int mouseData; public uint dwFlags, time; public IntPtr dwExtraInfo; }

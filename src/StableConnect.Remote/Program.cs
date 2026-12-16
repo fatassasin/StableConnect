@@ -84,7 +84,7 @@ WindowOrder.Init(dataDir);
 // 手机 App 的新版：自动从 GitHub 下载打包好的安装包
 AppUpdates.Init(dataDir, config.UpdateRepo, Log);
 PcMute.Init(dataDir, Log); // 手机放声音时电脑静音；上次没恢复的先恢复
-MicDefault.Init(dataDir, Log); // 默认麦克风停在虚拟麦克风上的话换回真麦克风
+DefaultDevice.Init(dataDir, Log); // 默认麦克风 / 扬声器停在虚拟声卡上的话换回真设备
 TailscaleHttps.Init(config.Port, Log);
 PhoneFiles.Init(config, configPath);
 
@@ -572,6 +572,7 @@ void CleanUp()
     MainDisplay.RestoreNow(Log);
     DisplayTopology.RestoreNow(Log);
     WindowMover.RestoreNow(Log);
+    WindowOrder.RestoreNow(null, Log);
     VirtualDisplay.TurnOffNow(Log);
 }
 app.Lifetime.ApplicationStopping.Register(CleanUp);

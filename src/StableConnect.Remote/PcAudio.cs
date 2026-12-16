@@ -4,7 +4,8 @@ using Concentus.Enums;
 using NAudio.Wave;
 
 /// <summary>
-/// 电脑正在放的声音 → 手机：用 Windows 自带的"回环录音"（WASAPI loopback）录下扬声器里的声音，
+/// 电脑正在放的声音 → 手机：用 Windows 自带的"回环录音"录下电脑上各个程序放的声音
+/// （按程序录，不算遥控器自己放的手机麦克风声音，见 ProcessLoopback；Windows 太老时退回录整个默认扬声器），
 /// 压成 Opus（48kHz 立体声，每 20 毫秒一包），交给 WebRTC 和画面一起发。
 ///
 /// 电脑没声音时 Windows 不给数据，这里照样每 20 毫秒发一包静音（几个字节），
@@ -15,7 +16,7 @@ sealed class PcAudio : IDisposable
     const int Rate = 48000, FrameSamples = 960; // 20 毫秒
     const int MaxBacklog = Rate / 5;             // 最多攒 200 毫秒，再多就丢掉旧的（宁可跳一下也不要越拖越慢）
 
-    readonly WasapiLoopbackCapture capture;
+    readonly IWaveIn capture;
     readonly IOpusEncoder encoder;
     readonly Action<uint, byte[]> send;
     readonly Action<string> log;
@@ -37,12 +38,12 @@ sealed class PcAudio : IDisposable
     readonly Stopwatch clock = Stopwatch.StartNew();
     long holdUntilMs; // 到这个时刻（clock 的毫秒）之前发静音；long.MaxValue = 一直不传，等 ReleaseAfter
 
-    PcAudio(Action<uint, byte[]> send, Action<string> log, bool hold)
+    PcAudio(IWaveIn capture, string what, Action<uint, byte[]> send, Action<string> log, bool hold)
     {
         this.send = send;
         this.log = log;
         holdUntilMs = hold ? long.MaxValue : 0;
-        capture = new WasapiLoopbackCapture();
+        this.capture = capture;
         var f = capture.WaveFormat;
         inRate = f.SampleRate;
         inChannels = Math.Max(1, f.Channels);
@@ -59,7 +60,7 @@ sealed class PcAudio : IDisposable
         {
             if (!stopped && e.Exception != null) log("声音：录电脑声音停了 " + e.Exception.Message);
         };
-        log($"声音：开始把电脑的声音传给手机（电脑这边 {inRate}Hz {inChannels} 声道 {inBits} 位{(inFloat ? " 浮点" : "")}）");
+        log($"声音：开始把电脑的声音传给手机（{what}，{inRate}Hz {inChannels} 声道 {inBits} 位{(inFloat ? " 浮点" : "")}）");
         capture.StartRecording();
         pump = new Thread(Pump) { IsBackground = true, Name = "PcAudio", Priority = ThreadPriority.AboveNormal };
         pump.Start();
@@ -68,9 +69,37 @@ sealed class PcAudio : IDisposable
     /// <summary>开始录、开始发；电脑没有声卡 / 录不了时返回 null（只写一行运行记录，画面照常）</summary>
     public static PcAudio? Start(Action<uint, byte[]> send, Action<string> log, bool hold = false)
     {
-        try { return new PcAudio(send, log, hold); }
+        // 默认扬声器停在虚拟线 Reach speaker 上、真音箱又回来了的话，先换回真音箱
+        DefaultDevice.Speaker.Check("传电脑声音前");
+        IWaveIn capture;
+        string what;
+        try
+        {
+            // 按程序录、不算遥控器自己：音箱关着时默认扬声器是 Reach speaker，手机麦克风的声音也放在里面，
+            // 这样录电脑声音照样传，手机麦克风的声音不会绕回手机
+            capture = new ProcessLoopback(Environment.ProcessId);
+            what = "各程序的声音，不含手机麦克风";
+        }
         catch (Exception e)
         {
+            if (DefaultDevice.Speaker.DefaultIsCable(out var cable))
+            {
+                log($"声音：没法按程序录声音（{e.Message}），电脑默认扬声器又是虚拟的 {cable}，录了会把手机麦克风的声音传回手机，这次不传电脑声音");
+                return null;
+            }
+            log($"声音：没法按程序录声音（{e.Message}），改成录整个默认扬声器");
+            try { capture = new WasapiLoopbackCapture(); }
+            catch (Exception e2)
+            {
+                log("声音：录不了电脑的声音（" + e2.Message + "），这次只传画面");
+                return null;
+            }
+            what = "整个默认扬声器";
+        }
+        try { return new PcAudio(capture, what, send, log, hold); }
+        catch (Exception e)
+        {
+            try { capture.Dispose(); } catch { }
             log("声音：录不了电脑的声音（" + e.Message + "），这次只传画面");
             return null;
         }

@@ -55,6 +55,98 @@ public static class WindowOrder
         return result;
     }
 
+    // ── 退出实时画面后，前后顺序放回进画面前的样子 ──────────────────────────
+    // 开关存在 prefs-winorder.json 的 "restore"（手机"画面"页里，默认开）。
+    // 位置由 WindowMover 放回；这里管前后顺序和前台窗口，只管还开着的窗口。
+
+    sealed record Snapshot(List<IntPtr> Order, IntPtr Foreground);
+    static readonly object snapLock = new();
+    static Snapshot? remembered;
+    static object? snapOwner;              // 哪一次实时画面在用这份记录（换了新连接，旧的就不放回了）
+    static CancellationTokenSource? snapTimer;
+
+    /// <summary>进入实时画面、动窗口之前记下现在的前后顺序。几秒内重连（上次的还没放回）就接着用上次进画面前的</summary>
+    public static void Remember(object owner, Action<string> log)
+    {
+        lock (snapLock)
+        {
+            Interlocked.Exchange(ref snapTimer, null)?.Cancel();
+            snapOwner = owner;
+            if (remembered != null) return;
+            var order = WindowMover.ZOrder().Where(WindowMover.IsCandidate).ToList();
+            remembered = new Snapshot(order, GetForegroundWindow());
+            log($"窗口：记下进画面前的前后顺序（{order.Count} 个窗口）");
+        }
+    }
+
+    /// <summary>过一会儿再放回（这几秒内重连就接着用）。owner 不是现在这一次实时画面就不管</summary>
+    public static void ScheduleRestore(object owner, TimeSpan delay, Action<string> log)
+    {
+        var cts = new CancellationTokenSource();
+        lock (snapLock)
+        {
+            if (remembered == null || !ReferenceEquals(owner, snapOwner)) return;
+            Interlocked.Exchange(ref snapTimer, cts)?.Cancel();
+        }
+        _ = Task.Run(async () =>
+        {
+            try { await Task.Delay(delay, cts.Token); } catch { return; }
+            if (!cts.IsCancellationRequested) RestoreNow(owner, log);
+        });
+    }
+
+    /// <summary>把前后顺序、前台窗口放回进画面前的样子（关掉了的窗口不管）。owner = null：不管是哪一次，都放回（遥控器退出时）</summary>
+    public static void RestoreNow(object? owner, Action<string> log)
+    {
+        Snapshot? s;
+        lock (snapLock)
+        {
+            if (owner != null && !ReferenceEquals(owner, snapOwner)) return;
+            Interlocked.Exchange(ref snapTimer, null)?.Cancel();
+            s = remembered;
+            remembered = null;
+            snapOwner = null;
+        }
+        if (s == null) return;
+        if (!RestoreEnabled())
+        {
+            log("窗口：前后顺序保持实时画面里的样子（\"退出后窗口放回原样\"关着）");
+            return;
+        }
+        try
+        {
+            var alive = s.Order.Where(h => IsWindow(h) && WindowMover.IsCandidate(h)).ToList();
+            // 原来的前台窗口先设成前台：Windows 不让后台程序把窗口压到前台窗口上面，
+            // 先换好前台，剩下的从最下面开始一个个放到最上（都在它下面），最后再把它提到最上
+            var fg = s.Foreground;
+            bool fgOk = fg != IntPtr.Zero && IsWindow(fg) && !IsIconic(fg) && WindowMover.IsCandidate(fg);
+            if (fgOk) BringToFront(fg);
+            int n = 0;
+            for (int i = alive.Count - 1; i >= 0; i--)
+            {
+                if (fgOk && alive[i] == fg) continue;
+                if (SetWindowPos(alive[i], IntPtr.Zero /* HWND_TOP */, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER)) n++;
+            }
+            if (fgOk) SetWindowPos(fg, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER);
+            int gone = s.Order.Count - alive.Count;
+            log($"窗口：前后顺序放回进画面前的样子（{n + (fgOk ? 1 : 0)} 个" + (gone > 0 ? $"，关掉了的 {gone} 个不管" : "") +
+                (fgOk ? "，原来正在用的窗口放回前台" : "") + "）");
+        }
+        catch (Exception e) { log($"窗口：前后顺序没放回（{e.Message}）"); }
+    }
+
+    /// <summary>"退出后窗口放回原样"开着没有（没设过 = 开）</summary>
+    static bool RestoreEnabled()
+    {
+        try
+        {
+            if (prefsPath == null || !File.Exists(prefsPath)) return true;
+            using var doc = JsonDocument.Parse(File.ReadAllText(prefsPath));
+            return !(doc.RootElement.TryGetProperty("restore", out var r) && r.ValueKind == JsonValueKind.False);
+        }
+        catch { return true; }
+    }
+
     /// <summary>按保存的顺序叠好窗口（进入实时画面时调用）</summary>
     public static void Apply(Action<string> log)
     {
@@ -258,6 +350,7 @@ public static class WindowOrder
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool AttachThreadInput(uint attach, uint to, bool on);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr h);

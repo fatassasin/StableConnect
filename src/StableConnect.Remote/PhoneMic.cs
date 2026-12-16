@@ -21,6 +21,10 @@ sealed class PhoneMic : IDisposable
     readonly float[] pcm = new float[5760 * 2]; // Opus 一包最长 120 毫秒
     readonly byte[] bytes = new byte[5760 * 2 * 4];
     long packets, dropped;
+    // 手机麦克风的声音有多响（写进运行记录）：会议软件 / 听写软件说"没录到声音"时，看这里就知道手机发来的是不是静音
+    float peak;
+    long loudPackets; // 比 -50 dB 响的包（有人说话或者有环境声）
+    bool startLogged;
     bool disposed;
 
     /// <summary>虚拟线播放端的原名（VB-CABLE 装好后"播放设备"里的 CABLE Input；
@@ -68,7 +72,7 @@ sealed class PhoneMic : IDisposable
     /// <summary>找虚拟麦克风、开始放；没装 VB-CABLE 时返回原因</summary>
     public static (PhoneMic? Mic, string? Why) Start(Action<string> log)
     {
-        MicDefault.Check("打开手机麦克风"); // 记下这时电脑默认麦克风是谁
+        DefaultDevice.Mic.Check("打开手机麦克风"); // 记下这时电脑默认麦克风是谁
         try
         {
             var devices = AudioDevices.Enumerator; // 整个遥控器共用一个，不释放
@@ -111,6 +115,15 @@ sealed class PhoneMic : IDisposable
             }
             buffer.AddSamples(bytes, 0, n);
             packets++;
+            float m = 0;
+            for (int i = 0; i < frames * 2; i++) m = Math.Max(m, Math.Abs(pcm[i]));
+            if (m > peak) peak = m;
+            if (m > 0.00316f) loudPackets++;
+            if (!startLogged && packets == 250)
+            {
+                startLogged = true;
+                log($"麦克风：开头 5 秒手机声音最响 {Db(peak)}，{loudPackets} 包有声音");
+            }
         }
         catch { }
     }
@@ -121,6 +134,8 @@ sealed class PhoneMic : IDisposable
         disposed = true;
         try { output.Stop(); } catch { }
         try { output.Dispose(); } catch { }
-        log($"麦克风：停止（收到 {packets} 包，约 {packets / 50} 秒{(dropped > 0 ? $"，网络卡时丢掉旧声音 {dropped} 次" : "")}）");
+        log($"麦克风：停止（收到 {packets} 包，约 {packets / 50} 秒，最响 {Db(peak)}，{loudPackets} 包有声音{(dropped > 0 ? $"，网络卡时丢掉旧声音 {dropped} 次" : "")}）");
     }
+
+    static string Db(float v) => v > 0 ? $"{20 * Math.Log10(v):0} dB" : "全是静音";
 }

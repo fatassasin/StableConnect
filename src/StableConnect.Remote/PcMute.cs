@@ -61,6 +61,13 @@ static class PcMute
 
     static void Mute()
     {
+        // 默认扬声器是虚拟线 Reach speaker（音箱关着）：电脑本来就没出声，静音它反而让手机麦克风也没声
+        // （手机麦克风的声音就是放进 Reach speaker 的）
+        if (DefaultDevice.Speaker.DefaultIsCable(out var cable))
+        {
+            log($"声音：电脑默认扬声器是虚拟的 {cable}（音箱没开），不用静音");
+            return;
+        }
         using var dev = AudioDevices.Enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
         var vol = dev.AudioEndpointVolume;
         if (vol.Mute) return; // 本来就静音：不碰
