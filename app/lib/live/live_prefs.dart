@@ -124,6 +124,9 @@ class LivePrefs {
     this.kbSize = 1.0,
     this.keyBarSize = 1.0,
     this.kbBarNoClose = true,
+    this.kbInput = true,
+    this.holdDrag = true,
+    this.holdMs = 500,
     Set<String>? hiddenPresets,
   }) : hiddenPresets = hiddenPresets ?? {},
        barOrder = barOrder ?? [...barItems.keys],
@@ -336,6 +339,17 @@ class LivePrefs {
   /// 画面上有键盘按钮时，键盘栏右边不再放"收起键盘"，只留展开 / 收起键盘栏的小三角（开关键盘用那个按钮）
   bool kbBarNoClose;
 
+  /// 打字时键盘栏的快捷键换成一个输入框：看得见正在拼的拼音和刚打出去的字（字照样边打边发到电脑），
+  /// 停下来一会儿就换回快捷键
+  bool kbInput;
+
+  /// 按住不动一会儿再移动 = 按着鼠标左键拖（拖窗口、选文字、拖文件、拖滑块）。触控、鼠标模式都能用
+  bool holdDrag;
+
+  /// 按住多久（毫秒）才算"按住"
+  int holdMs;
+  static const holdMsMin = 100, holdMsMax = 1500;
+
   /// 画质档位 → 码率上限（Mbps）。
   /// "自动"：按网速自己调（网差先变糊一点保证不卡），在家最高 20 Mbps，不在家最高 6 Mbps（电脑那边封顶，省流量）；
   /// 其他档：一直按这个码率发（网好时最清楚，网差会卡、会花，但不会变糊）
@@ -488,6 +502,9 @@ class LivePrefs {
         kbSize: range(m['kbsz'], kbSizeMin, kbSizeMax, 1.0),
         keyBarSize: range(m['kbar'], keyBarSizeMin, keyBarSizeMax, 1.0),
         kbBarNoClose: m['kbnc'] as bool? ?? true,
+        kbInput: m['kbtype'] as bool? ?? true,
+        holdDrag: m['hdrag'] as bool? ?? true,
+        holdMs: range(m['hms'], holdMsMin.toDouble(), holdMsMax.toDouble(), 500).round(),
         hiddenPresets: {
           for (final h in (m['hide'] as List? ?? []))
             if (h is String) h,
@@ -603,6 +620,9 @@ class LivePrefs {
     'kbsz': kbSize,
     'kbar': keyBarSize,
     'kbnc': kbBarNoClose,
+    'kbtype': kbInput,
+    'hdrag': holdDrag,
+    'hms': holdMs,
     'hide': hiddenPresets.toList(),
   };
 

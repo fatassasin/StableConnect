@@ -44,6 +44,9 @@ class _WindowOrderSectionState extends State<WindowOrderSection> {
   /// 展开看标签页的浏览器窗口
   final _expanded = <String>{};
   bool _loaded = false, _reading = false;
+
+  /// 退出实时画面后，把窗口的前后顺序（和前台窗口）放回进画面前的样子（只管还开着的窗口）
+  bool _restore = true;
   String? _error;
 
   @override
@@ -62,6 +65,7 @@ class _WindowOrderSectionState extends State<WindowOrderSection> {
       final order = [for (final a in (m?['order'] as List? ?? const [])) ?(a is String ? a : null)];
       if (!mounted) return;
       setState(() {
+        _restore = m?['restore'] as bool? ?? true;
         _entries = [
           for (final a in order)
             _Entry(
@@ -189,6 +193,7 @@ class _WindowOrderSectionState extends State<WindowOrderSection> {
     unawaited(
       api
           .savePrefs(_prefsName, {
+            'restore': _restore,
             'order': [for (final e in _entries) e.app],
             'names': {for (final e in _entries) e.app: e.name},
             'tabs': {
@@ -225,6 +230,25 @@ class _WindowOrderSectionState extends State<WindowOrderSection> {
           '越上面越在最前。进入实时画面时，电脑按这个顺序把这些程序的窗口叠好（不挪位置）；没在列表里的程序不动。'
           '按住右边拖动换顺序。',
           style: TextStyle(fontSize: 11.5, color: Neu.p.rowSub, height: 1.5),
+        ),
+        const SizedBox(height: 12),
+        NeuGroup(
+          children: [
+            NeuRow(
+              title: '退出后窗口放回原样',
+              trailing: NeuToggle(
+                key: const ValueKey('restore-windows'),
+                value: _restore,
+                onChanged: widget.api == null
+                    ? null
+                    : (v) {
+                        Sfx.press();
+                        _restore = v;
+                        _save();
+                      },
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 12),
         if (_error != null)

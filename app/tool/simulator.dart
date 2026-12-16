@@ -30,6 +30,7 @@ import 'package:stableconnect/settings.dart';
 import 'package:stableconnect/ui/appearance.dart';
 import 'package:stableconnect/ui/neu.dart';
 
+import 'fake_keyboard.dart';
 import 'send_panel.dart';
 
 Future<void> main() async {
@@ -772,7 +773,7 @@ class SimulatorAppState extends State<SimulatorApp> {
                     height: 250,
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(14),
-                      child: _FakeKeyboard(onHide: _hideKeyboard, wide: false),
+                      child: FakeKeyboard(onHide: _hideKeyboard, wide: false),
                     ),
                   )
                 else if (_keyboardUp && d.keyboard.$1 > 0)
@@ -781,7 +782,7 @@ class SimulatorAppState extends State<SimulatorApp> {
                     right: 0,
                     bottom: 0,
                     height: mq.viewInsets.bottom,
-                    child: _FakeKeyboard(onHide: _hideKeyboard, wide: size.width > 600),
+                    child: FakeKeyboard(onHide: _hideKeyboard, wide: size.width > 600),
                   ),
                 if (_showFingers && d.touch) const _FingerDots(),
               ],
@@ -905,66 +906,6 @@ class _HomeIndicator extends StatelessWidget {
               boxShadow: Neu.light ? null : const [BoxShadow(color: Colors.black45, blurRadius: 2)],
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 假的软键盘：只占位置、让 App 看到"键盘弹出来了"。打字直接用电脑键盘。
-class _FakeKeyboard extends StatelessWidget {
-  const _FakeKeyboard({required this.onHide, required this.wide});
-
-  final VoidCallback onHide;
-  final bool wide;
-
-  static const _rows = ['QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'];
-
-  @override
-  Widget build(BuildContext context) {
-    Widget key(String label, {int flex = 2}) => Expanded(
-      flex: flex,
-      child: Padding(
-        padding: const EdgeInsets.all(3),
-        child: Container(
-          alignment: Alignment.center,
-          decoration: BoxDecoration(color: const Color(0xFF6B6B6F), borderRadius: BorderRadius.circular(6)),
-          child: Text(label, style: const TextStyle(color: Colors.white, fontSize: 16)),
-        ),
-      ),
-    );
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () {}, // 点在键盘上不会穿透到下面的 App
-      child: Container(
-        color: const Color(0xFF2C2C2E),
-        padding: EdgeInsets.fromLTRB(wide ? 60 : 3, 6, wide ? 60 : 3, 26),
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Row(
-                children: [
-                  const Expanded(
-                    child: Text(
-                      '模拟键盘：直接用电脑键盘打字',
-                      style: TextStyle(color: Colors.white54, fontSize: 12),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  GestureDetector(
-                    onTap: onHide,
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 8),
-                      child: Icon(Icons.keyboard_hide, color: Colors.white70, size: 22),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            for (final row in _rows) Expanded(child: Row(children: [for (final c in row.split('')) key(c)])),
-            Expanded(child: Row(children: [key('123', flex: 3), key('空格', flex: 12), key('换行', flex: 5)])),
-          ],
         ),
       ),
     );

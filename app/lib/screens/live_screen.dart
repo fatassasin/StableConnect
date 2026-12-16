@@ -266,7 +266,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   bool _micStarting = false; // 正在等麦克风权限 / 打开
 
   /// iPhone / iPad 的声音模式：
-  ///   在实时画面里：一直是"边录边放"（扬声器外放，不走听筒；静音开关拨下也响）。
+  ///   在实时画面里：一直是"边录边放"（扬声器外放，不走听筒；静音开关拨下也响），
+  ///     和别的 App 的声音混着放（以前进实时画面会把后台在放的歌暂停掉）。
   ///     手机上的 WebRTC 声音模块（AudioEngine）只有在这个模式下才启动得了——以前没开麦克风时用"只放"模式，
   ///     模块根本没起来，电脑的声音收不到、麦克风也发不出去（电脑那边一直是 0 包）。
   ///     喇叭、麦克风开关都不换模式（中途换会把声音模块弄断），喇叭关 = 电脑不发、手机这边静音；
@@ -291,6 +292,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
           AppleAudioConfiguration(
             appleAudioCategory: AppleAudioCategory.playAndRecord,
             appleAudioCategoryOptions: {
+              // 和手机上别的 App 的声音一起放（听歌、播客不会被暂停）
+              AppleAudioCategoryOption.mixWithOthers,
               AppleAudioCategoryOption.defaultToSpeaker,
               AppleAudioCategoryOption.allowBluetooth,
               AppleAudioCategoryOption.allowBluetoothA2DP,
@@ -938,7 +941,12 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                       if (_connected && _ready)
                         Positioned.fill(
                           child: _prefs.inputMode == InputMode.touch
-                              ? TouchInputLayer(videoRect: rect, send: _send)
+                              ? TouchInputLayer(
+                                  videoRect: rect,
+                                  send: _send,
+                                  holdDrag: _prefs.holdDrag,
+                                  holdMs: _prefs.holdMs,
+                                )
                               : MouseInputLayer(
                                   videoRect: rect,
                                   screenWidth: screenW,
@@ -953,6 +961,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                                   stripPos: _prefs.stripPos,
                                   stripSize: _prefs.stripSize,
                                   pointerSize: _prefs.pointerSize,
+                                  holdDrag: _prefs.holdDrag,
+                                  holdMs: _prefs.holdMs,
                                   send: _send,
                                   onPinch: _onPinch,
                                 ),
@@ -1022,6 +1032,11 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                   api: widget.api,
                   scale: _prefs.keyBarSize,
                   showClose: !(_prefs.kbButton && _prefs.kbBarNoClose),
+                  showInput: _prefs.kbInput,
+                  onInputChanged: (v) {
+                    setState(() => _prefs.kbInput = v);
+                    _prefs.save(api: widget.api);
+                  },
                   onClose: () => setState(() => _keyboard = false),
                 ),
               ),

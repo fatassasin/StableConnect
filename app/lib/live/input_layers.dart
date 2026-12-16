@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
@@ -12,19 +13,57 @@ typedef SendInput = void Function(Map<String, Object?> message);
 
 /// 直接触控：手指在画面上的位置原样变成电脑屏幕上的触摸点。
 /// 拖动、双指缩放、长按（= 右键）、滑动滚动，全部由 Windows 按触摸屏处理，和平板一样。
+///
+/// 按住再拖（holdDrag）：Windows 把手指拖动当成"滚动页面"，选文字、拖文件、拖窗口都拖不起来。
+/// 一根手指按住不动 holdMs 毫秒（手机轻震一下）再移动，就把这次触摸取消，改成按着鼠标左键从按住的地方拖过去；
+/// 按住了但没移动就抬起，照旧是触摸长按（= 右键）。
 class TouchInputLayer extends StatefulWidget {
-  const TouchInputLayer({super.key, required this.videoRect, required this.send});
+  const TouchInputLayer({
+    super.key,
+    required this.videoRect,
+    required this.send,
+    this.holdDrag = false,
+    this.holdMs = 500,
+  });
 
   /// 画面在这个控件里的位置（用来把手指位置换算成 0~1 的比例）
   final Rect videoRect;
   final SendInput send;
+  final bool holdDrag;
+  final int holdMs;
 
   @override
   State<TouchInputLayer> createState() => _TouchInputLayerState();
 }
 
 class _TouchInputLayerState extends State<TouchInputLayer> {
+  static const _slop = 10.0; // 手指挪动不到这么多（逻辑像素）算没动
   final _points = <int, Offset>{};
+
+  // 按住再拖
+  Timer? _holdTimer;
+  int? _holdPointer; // 按着的那根手指
+  Offset _holdStart = Offset.zero; // 按下的位置（这个控件里的坐标）
+  bool _holdArmed = false; // 按够时间了，再移动就是拖
+  bool _mouseDrag = false; // 正按着鼠标左键拖
+
+  @override
+  void dispose() {
+    _holdTimer?.cancel();
+    if (_mouseDrag) widget.send({'t': 'btn', 'b': 'left', 'd': false});
+    super.dispose();
+  }
+
+  void _cancelHold() {
+    _holdTimer?.cancel();
+    _holdTimer = null;
+    _holdArmed = false;
+  }
+
+  void _moveMouse(Offset local) {
+    final p = _normalize(local);
+    widget.send({'t': 'moveTo', 'x': _round(p.dx), 'y': _round(p.dy)});
+  }
 
   Offset _normalize(Offset local) {
     final r = widget.videoRect;
@@ -47,12 +86,41 @@ class _TouchInputLayerState extends State<TouchInputLayer> {
     return Listener(
       behavior: HitTestBehavior.opaque,
       onPointerDown: (e) {
+        if (_mouseDrag) return; // 正在用鼠标拖：别的手指不管
         if (_points.length >= 10) return;
+        _cancelHold();
+        if (_points.isEmpty && widget.holdDrag) {
+          _holdPointer = e.pointer;
+          _holdStart = e.localPosition;
+          _holdTimer = Timer(Duration(milliseconds: widget.holdMs), () {
+            if (_points.length != 1 || !_points.containsKey(_holdPointer)) return;
+            _holdArmed = true;
+            HapticFeedback.mediumImpact();
+          });
+        }
         _points[e.pointer] = _normalize(e.localPosition);
         _emit(e.pointer, 'down');
       },
       onPointerMove: (e) {
+        if (_mouseDrag) {
+          if (e.pointer == _holdPointer) _moveMouse(e.localPosition);
+          return;
+        }
         if (!_points.containsKey(e.pointer)) return;
+        final moved = (e.localPosition - _holdStart).distance > _slop;
+        if (_holdArmed && e.pointer == _holdPointer && moved) {
+          // 按够了时间再移动：取消这次触摸（Windows 不会把它当点击 / 右键），改成鼠标从按住的地方拖
+          _holdArmed = false;
+          _emit(e.pointer, 'cancel');
+          _points.remove(e.pointer);
+          _mouseDrag = true;
+          _moveMouse(_holdStart);
+          widget.send({'t': 'btn', 'b': 'left', 'd': true});
+          _moveMouse(e.localPosition);
+          return;
+        }
+        // 没按够时间就动了，或者又来了一根手指：照常是触摸（滚动、缩放）
+        if (_holdTimer != null && (moved || _points.length > 1)) _cancelHold();
         _points[e.pointer] = _normalize(e.localPosition);
         _emit(e.pointer, 'move');
       },
@@ -62,6 +130,14 @@ class _TouchInputLayerState extends State<TouchInputLayer> {
   }
 
   void _end(int pointer, Offset? local) {
+    if (_mouseDrag && pointer == _holdPointer) {
+      if (local != null) _moveMouse(local);
+      widget.send({'t': 'btn', 'b': 'left', 'd': false});
+      _mouseDrag = false;
+      _holdPointer = null;
+      return;
+    }
+    if (pointer == _holdPointer) _cancelHold();
     if (!_points.containsKey(pointer)) return;
     if (local != null) _points[pointer] = _normalize(local);
     _emit(pointer, 'up');
@@ -73,6 +149,7 @@ class _TouchInputLayerState extends State<TouchInputLayer> {
 ///   一指滑动      移动光标
 ///   一指轻点      左键单击（连点两下 = 双击）
 ///   点一下再按住拖  按住左键拖动（选文字、拖窗口）
+///   按住不动再拖    同上（holdDrag：按住 holdMs 毫秒，手机轻震一下，再移动）
 ///   两指轻点      右键
 ///   两指上下左右滑  滚动
 ///   两指张合      放大 / 缩小手机上的画面（只是看得更清楚，不改电脑）
@@ -96,6 +173,8 @@ class MouseInputLayer extends StatefulWidget {
     this.stripPos = 0.5,
     this.stripSize = 1.0,
     this.pointerSize = 1.0,
+    this.holdDrag = false,
+    this.holdMs = 500,
     required this.send,
     required this.onPinch,
   });
@@ -125,6 +204,10 @@ class MouseInputLayer extends StatefulWidget {
 
   /// 模拟指针的大小倍数
   final double pointerSize;
+
+  /// 按住不动一会儿再移动 = 按着左键拖
+  final bool holdDrag;
+  final int holdMs;
   final SendInput send;
 
   /// 两指缩放：焦点、这一下的缩放倍数、焦点移动了多少
@@ -151,6 +234,7 @@ class _MouseInputLayerState extends State<MouseInputLayer> {
   bool _moved = false;
   bool _dragging = false; // 正按着左键拖
   bool _maybeDrag = false; // 刚点过一下，这次按下如果移动就是拖动
+  Timer? _holdTimer; // 按住不动够了时间：这次按下如果移动就是拖动（同 _maybeDrag）
   DateTime? _lastTapUp;
   Offset? _lastTapPos;
   _TwoFinger _two = _TwoFinger.undecided;
@@ -257,7 +341,22 @@ class _MouseInputLayerState extends State<MouseInputLayer> {
     );
   }
 
+  @override
+  void dispose() {
+    _holdTimer?.cancel();
+    if (_dragging) widget.send({'t': 'btn', 'b': 'left', 'd': false});
+    super.dispose();
+  }
+
   void _down(PointerDownEvent e) {
+    _holdTimer?.cancel();
+    if (_points.isEmpty && widget.holdDrag) {
+      _holdTimer = Timer(Duration(milliseconds: widget.holdMs), () {
+        if (_points.length != 1 || _maxPointers != 1 || _moved || _dragging) return;
+        _maybeDrag = true;
+        HapticFeedback.mediumImpact();
+      });
+    }
     if (_points.isEmpty) {
       _gestureStart = DateTime.now();
       _maxPointers = 0;
@@ -286,7 +385,10 @@ class _MouseInputLayerState extends State<MouseInputLayer> {
   void _move(PointerMoveEvent e) {
     if (!_points.containsKey(e.pointer)) return;
     _points[e.pointer] = e.localPosition;
-    if ((e.localPosition - _starts[e.pointer]!).distance > _tapSlop) _moved = true;
+    if ((e.localPosition - _starts[e.pointer]!).distance > _tapSlop) {
+      _moved = true;
+      _holdTimer?.cancel(); // 还没按够时间就动了：是移动光标
+    }
 
     if (_points.length == 1 && _maxPointers == 1) {
       if (_maybeDrag && _moved && !_dragging) {
@@ -331,6 +433,7 @@ class _MouseInputLayerState extends State<MouseInputLayer> {
   }
 
   void _up(int pointer, Offset position) {
+    _holdTimer?.cancel();
     if (!_points.containsKey(pointer)) return;
     _points.remove(pointer);
     _starts.remove(pointer);
@@ -527,6 +630,8 @@ class KeyboardPanel extends StatefulWidget {
     this.api,
     this.scale = 1,
     this.showClose = true,
+    this.showInput = true,
+    this.onInputChanged,
   });
 
   final SendInput send;
@@ -538,6 +643,12 @@ class KeyboardPanel extends StatefulWidget {
   /// 右边要不要放"收起键盘"（画面上有键盘按钮时可以在设置里关掉，只留小三角）
   final bool showClose;
 
+  /// 打字时快捷键换成输入框（看得见正在拼的拼音和刚打的字），停下来一会儿换回快捷键
+  final bool showInput;
+
+  /// 在"编辑键盘栏"页里改了"打字时显示输入框"
+  final ValueChanged<bool>? onInputChanged;
+
   /// 读、存快捷键列表（存在电脑上，各设备共用）
   final RemoteApi? api;
 
@@ -545,14 +656,24 @@ class KeyboardPanel extends StatefulWidget {
   State<KeyboardPanel> createState() => _KeyboardPanelState();
 }
 
-/// 打字时键盘上方的快捷键栏。不显示输入框：打的字直接出现在电脑上正在用的输入框里。
+/// 打字时键盘上方的快捷键栏。打的字直接出现在电脑上正在用的输入框里；
+/// 打字时（设置里"打字时显示输入框"开着）快捷键那一排换成一个输入框，看得见正在拼的拼音和刚打出去的字
+/// （字照样边打边发），停下来 [typingIdle] 后换回快捷键。
 /// 键盘栏可以收起成右边两个小按钮，不挡电脑上的输入框；按键高度手机、iPad 都一样（设置里可调），放不下就左右滑
 class _KeyboardPanelState extends State<KeyboardPanel> {
   // 输入框里永远留一个看不见的字符：这样输入框"空了"还能按删除键，我们就知道要发退格
   static const _sentinel = '\u200B';
   final _controller = TextEditingController(text: _sentinel);
   final _focus = FocusNode();
+  // 接字的输入框换位置（显示 / 不显示输入框、展开 / 收起键盘栏）时不能重建，不然手机键盘会收起来
+  final _fieldKey = GlobalKey();
   bool _resetting = false;
+  String _echo = ''; // 刚打出去的字（输入框里灰色显示，最多留一小段）
+  bool _typing = false; // 正在打字：快捷键换成输入框
+  Timer? _idle;
+
+  /// 停下来多久换回快捷键
+  static const typingIdle = Duration(milliseconds: 2500);
   final _held = <String>{}; // 按住的修饰键（Ctrl / Alt / Shift / Win），下一个按键会带上它们
   List<Shortcut> _shortcuts = ShortcutStore.cached ?? ShortcutStore.defaults();
 
@@ -572,6 +693,7 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
 
   @override
   void dispose() {
+    _idle?.cancel();
     _controller.dispose();
     _focus.dispose();
     super.dispose();
@@ -589,10 +711,17 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
   void _onChanged() {
     if (_resetting) return;
     final v = _controller.value;
-    // 正在用输入法拼字（比如拼音还没选字）：先不发
-    if (v.composing.isValid && !v.composing.isCollapsed) return;
+    // 正在用输入法拼字（比如拼音还没选字）：先不发，输入框亮出来看得见拼音
+    if (v.composing.isValid && !v.composing.isCollapsed) {
+      _startTyping(hold: true);
+      return;
+    }
     final text = v.text;
-    if (text == _sentinel) return;
+    if (text == _sentinel) {
+      // 拼到一半全删掉了：之前打的字也没了就马上换回快捷键，不然过一会儿再换
+      if (_typing) _echo.isEmpty ? _stopTyping() : _startTyping();
+      return;
+    }
     if (!text.contains(_sentinel)) {
       // 看不见的字符被删掉了 = 按了退格
       final typed = text;
@@ -614,17 +743,61 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
       _key([s.toLowerCase()]);
     } else {
       widget.send({'t': 'text', 's': s});
+      _addEcho(s);
+      _startTyping();
     }
   }
 
   void _key(List<String> keys) {
+    final combo = _held.isNotEmpty;
     final all = [..._held, ...keys.where((k) => !_held.contains(k))];
     widget.send({'t': 'key', 'k': all});
-    if (_held.isNotEmpty) setState(_held.clear);
+    if (combo) setState(_held.clear);
+    // 输入框里刚打的字跟着变：退格删一个；回车 / 组合键（复制粘贴之类）就清掉、换回快捷键
+    if (!widget.showInput) return;
+    if (!combo && keys.length == 1 && keys.first == 'backspace') {
+      if (_echo.isNotEmpty) setState(() => _echo = _echo.characters.skipLast(1).toString());
+      // 打的字全删光了：马上换回快捷键
+      if (_typing) _echo.isEmpty ? _stopTyping() : _startTyping();
+    } else {
+      _stopTyping();
+    }
+  }
+
+  /// 输入框亮出来（快捷键藏起来）；停下来一会儿再换回去。hold = 正在拼字，拼完之前不换回去
+  void _startTyping({bool hold = false}) {
+    if (!widget.showInput) return;
+    _idle?.cancel();
+    if (!hold) _idle = Timer(typingIdle, _stopTyping);
+    if (!_typing) setState(() => _typing = true);
+  }
+
+  void _stopTyping() {
+    _idle?.cancel();
+    if (!mounted || (!_typing && _echo.isEmpty)) return;
+    // 还在拼字：等拼完
+    final v = _controller.value;
+    if (v.composing.isValid && !v.composing.isCollapsed) return;
+    setState(() {
+      _typing = false;
+      _echo = '';
+    });
+  }
+
+  void _addEcho(String s) {
+    if (!widget.showInput) return;
+    final all = (_echo + s).replaceAll('\n', ' ').characters;
+    setState(() => _echo = all.length > 60 ? all.skip(all.length - 60).toString() : all.toString());
   }
 
   Future<void> _edit() async {
-    final r = await showShortcutEditor(context, widget.api, _shortcuts);
+    final r = await showShortcutEditor(
+      context,
+      widget.api,
+      _shortcuts,
+      showInput: widget.showInput,
+      onShowInput: widget.onInputChanged,
+    );
     if (!mounted) return;
     if (r != null) setState(() => _shortcuts = r);
     _focus.requestFocus(); // 编辑时键盘给了编辑页，回来接着打字
@@ -658,6 +831,73 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
     Widget side(LineIcon icon, String tip, VoidCallback onTap, {Key? key}) =>
         KeyCap(key: key, icon: icon, tooltip: tip, scale: k, ghost: true, onTap: onTap);
 
+    // 真正收字的输入框。没在打字时 1×1 看不见；打字时（键盘栏展开着）占掉快捷键那一排，前面灰色的是刚打出去的字
+    final boxed = widget.showInput && _typing && _open;
+    final fontSize = 15.0 * k.clamp(0.7, 1.3);
+    final field = TextField(
+      key: _fieldKey,
+      controller: _controller,
+      focusNode: _focus,
+      autocorrect: false,
+      enableSuggestions: false,
+      showCursor: boxed,
+      cursorColor: Colors.white,
+      style: TextStyle(color: Colors.white, fontSize: fontSize),
+      decoration: const InputDecoration.collapsed(hintText: ''),
+      keyboardType: TextInputType.multiline,
+      maxLines: 1,
+      textInputAction: TextInputAction.send,
+      onSubmitted: (_) {
+        _key(['enter']);
+        _focus.requestFocus();
+      },
+    );
+    // 两种样子之间换来换去，输入框靠 _fieldKey 原样搬过去，键盘不会收
+    final echoStyle = TextStyle(color: Colors.white60, fontSize: fontSize);
+    final inputBox = Container(
+      key: const ValueKey('keyboard-input'),
+      height: h,
+      padding: EdgeInsets.symmetric(horizontal: 8 * k),
+      decoration: BoxDecoration(
+        color: const Color(0x33FFFFFF),
+        borderRadius: BorderRadius.circular(7 * k),
+        border: Border.all(color: const Color(0x33FFFFFF), width: 0.8),
+      ),
+      child: LayoutBuilder(
+        builder: (context, c) {
+          final tp = TextPainter(
+            text: TextSpan(text: _echo, style: echoStyle),
+            textDirection: TextDirection.ltr,
+            maxLines: 1,
+          )..layout();
+          final long = tp.width > c.maxWidth * 0.6;
+          tp.dispose();
+          final echo = Text(
+            _echo,
+            key: const ValueKey('keyboard-echo'),
+            maxLines: 1,
+            softWrap: false,
+            style: echoStyle,
+          );
+          return Row(
+            children: [
+              // 刚打出去的字：短的话拼音紧跟在后面；太长时只看得到最后一段
+              if (long)
+                Expanded(
+                  child: ClipRect(
+                    child: OverflowBox(alignment: Alignment.centerRight, maxWidth: double.infinity, child: echo),
+                  ),
+                )
+              else
+                echo,
+              // 正在拼的拼音显示在这里（光标也在这）
+              if (long) IntrinsicWidth(child: field) else Expanded(child: field),
+            ],
+          );
+        },
+      ),
+    );
+
     return Container(
       // 收起时没有底色，只剩右边的小按钮浮在画面上，不挡电脑上的输入框。
       // 收起时也要给一个（透明的）底：给 null 的话 Container 少一层，里面接字的输入框整个被重建，
@@ -676,31 +916,10 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
           padding: EdgeInsets.fromLTRB(8, pad, 6, pad),
           child: Row(
             children: [
-              // 真正收字的输入框：看不见，只用来接手机键盘打的字
-              SizedBox(
-                width: 1,
-                height: 1,
-                child: Opacity(
-                  opacity: 0,
-                  child: TextField(
-                    key: const ValueKey('keyboard-capture'),
-                    controller: _controller,
-                    focusNode: _focus,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    showCursor: false,
-                    keyboardType: TextInputType.multiline,
-                    maxLines: 1,
-                    textInputAction: TextInputAction.send,
-                    onSubmitted: (_) {
-                      _key(['enter']);
-                      _focus.requestFocus();
-                    },
-                  ),
-                ),
-              ),
               Expanded(
-                child: _open
+                child: boxed
+                    ? inputBox
+                    : _open
                     // 一整排按自己排的顺序；放不下就左右滑，✎ 在最后面
                     ? SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
@@ -715,6 +934,7 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
                     : SizedBox(height: h),
               ),
               const SizedBox(width: 4),
+              if (!boxed) SizedBox(width: 1, height: 1, child: Opacity(opacity: 0, child: field)),
               if (_open)
                 side(LineIcon.chevronDown, '收起键盘栏', () => _setOpen(false), key: const ValueKey('shortcut-collapse'))
               else

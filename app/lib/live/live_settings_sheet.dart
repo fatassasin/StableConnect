@@ -276,6 +276,31 @@ Future<void> showLiveSettings(
                     onChanged: (v) => change(() => prefs.inputMode = v),
                   ),
                   _hint(prefs.inputMode == InputMode.touch ? '长按 = 右键' : '两指轻点 = 右键，两指滑动 = 滚动'),
+                  const SizedBox(height: 16),
+                  NeuGroup(
+                    key: const ValueKey('hold-drag-group'),
+                    children: [
+                      toggle(
+                        '按住再拖',
+                        '按住不动一会儿（手机轻震一下）再移动，就是按着鼠标左键拖：拖窗口、选文字、拖文件、拖滑块',
+                        prefs.holdDrag,
+                        (v) => change(() => prefs.holdDrag = v),
+                        key: const ValueKey('hold-drag'),
+                      ),
+                      if (prefs.holdDrag)
+                        rangeSlider(
+                          title: '按住多久',
+                          value: prefs.holdMs.toDouble(),
+                          min: LivePrefs.holdMsMin.toDouble(),
+                          max: LivePrefs.holdMsMax.toDouble(),
+                          divisions: 14,
+                          low: '短',
+                          high: '长',
+                          format: (v) => '${(v / 1000).toStringAsFixed(1)} 秒',
+                          onChanged: (v) => setSheet(() => prefs.holdMs = v.round()),
+                        ),
+                    ],
+                  ),
                   if (prefs.inputMode == InputMode.mouse) ...[
                     const SizedBox(height: 16),
                     NeuGroup(
@@ -499,6 +524,13 @@ Future<void> showLiveSettings(
                         low: '矮',
                         high: '高',
                         onChanged: (v) => setSheet(() => prefs.keyBarSize = v),
+                      ),
+                      toggle(
+                        '打字时显示输入框',
+                        null,
+                        prefs.kbInput,
+                        (v) => change(() => prefs.kbInput = v),
+                        key: const ValueKey('kb-input'),
                       ),
                     ],
                   ),
