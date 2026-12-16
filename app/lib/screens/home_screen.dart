@@ -217,7 +217,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   /// 更新：先把安装包下载到手机（这时 Tailscale 还开着，连得上电脑），
-  /// 再弹出"用其他 App 打开"交给 SideStore。SideStore 安装时要开 LocalDevVPN，
+  /// 再弹出"用其他 App 打开"交给 SideStore。SideStore 安装时要开 WireGuard（连它自己的小代理），
   /// iPhone 同一时间只能开一个 VPN，所以不能像以前 AltStore 那样直接把网址交给它下载
   Future<void> _installUpdate(UpdateInfo info, Rect origin) async {
     if (_updateProgress != null) return;

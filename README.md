@@ -277,14 +277,17 @@ iPhone 16 Pro / iPad Pro 11" / 另一台电脑的窗口里（屏幕大小、像�
 - **编译**：没有 Mac，所以每次把代码推到 GitHub，GitHub 的苹果电脑会自动编译出安装包（`.github/workflows/ios.yml`）。在仓库的 Actions 页面打开最新一次运行，下载 `StableConnect-ipa`，解压得到 `StableConnect.ipa`。
   更省事：在项目文件夹运行 `powershell -ExecutionPolicy Bypass -File .\tools\ios-build.ps1`，会显示编译进度条，成功后自动把 ipa 下载到 `publish\ios\StableConnect.ipa`（加 `-Start` 是手动开始一次新编译）。
 - **安装和续签**：用 SideStore（AltStore 的社区分支，不需要电脑上的 AltServer，在外面也能装、能续签）。
-  第一次用电脑上的 iloader（https://iloader.app ，要苹果官网版 iTunes）通过数据线把 SideStore 装进手机，手机上再装 App Store 里的 LocalDevVPN。
-  之后安装、续签都在手机上完成：**必须先在 LocalDevVPN 里点连接**（只在手机内部转一圈的 VPN，不连外面的服务器），而且要连着某个 Wi-Fi。
-  iPhone 同一时间只能开一个 VPN，开 LocalDevVPN 时 Tailscale 会断开，装完 / 续签完再切回 Tailscale；所以 Tailscale 一直开着时 SideStore 不会在后台自动续签，要每周手动续一次（SideStore → My Apps → 点 App 旁边的“几 DAYS”）。
+  第一次用电脑上的 iloader（https://iloader.app ，要苹果官网版 iTunes）通过数据线把 SideStore（iOS 26.5 以后用 Nightly）装进手机。
+  SideStore 本来配的 LocalDevVPN 已经被苹果从 App Store 下架，改用 WireGuard（美区 App Store）：SideStore → 设置 → User Customizations → EMPROXY & WIREGUARD →
+  Export WireGuard Config 导入 WireGuard，同一处打开 “EMProxy (WireGuard) Server”，按提示重启 SideStore（以后 SideStore 每次启动会自动开这个小代理）。
+  这条 WireGuard 只连手机自己（10.7.0.1 → 127.0.0.1），不经过外面的服务器。
+  之后安装、续签都在手机上完成：**必须先在 WireGuard 里打开 SideStore 那条**，而且要连着某个 Wi-Fi（只开流量不行）。
+  iPhone 同一时间只能开一个 VPN，开 WireGuard 时 Tailscale 会断开，装完 / 续签完再切回 Tailscale；所以 Tailscale 一直开着时 SideStore 不会在后台自动续签，要每周手动续一次（SideStore → My Apps → 点 App 旁边的“几 DAYS”）。
   免费 Apple ID 签的 App 7 天过期，最多同时 3 个（SideStore 自己算一个），每 7 天最多注册 10 个 App ID。配对文件（iloader 装 SideStore 时自动放好）在系统更新后可能失效，失效了用 iloader 重新放一次。
   以前用的 AltStore + AltServer（下面这段）已经不需要了：
   这台电脑自带的 Bonjour（3.0.0.10）一启动就崩溃，AltStore 因此找不到 AltServer。解决办法是 `tools/AltServerLauncher`：它先启动 iTunes 安装包里的新版 Bonjour（`mDNSResponderDLL.dll`），在 127.0.0.1:5354 上把旧版连接转过去，再重启 Apple Mobile Device Service（让它也用上新版 Bonjour，才能在 Wi-Fi 上找到 iPhone），最后启动 AltServer。注意要装苹果官网版 iTunes，商店版 iTunes 会卸掉电脑上的 Apple Mobile Device Support。部署在 `H:\H-Program\AltServer\StableConnect\`，由计划任务“StableConnect AltServer”在登录时以管理员身份运行，日志是旁边的 `launcher.log`。
-- **自动更新（平时用这个）**：（Tailscale 管理页面 → DNS → HTTPS Certificates 打开时，遥控器会用 `tailscale serve` 在 `https://电脑名.xxx.ts.net:18766/dl/` 只开放安装包下载，仍然只有自己 Tailscale 里的设备能访问；没开就用普通 http 地址，App 自己下载，两种都行。）遥控器每 5 分钟（云端正在打包、或者没连上 GitHub 时每 30 秒）用 GitHub 命令行（`gh`，这台电脑已登录）查一次有没有新打包好的安装包，有就自动下载到 `publish\remote\data\updates\`（打包完到电脑备好大约要几分钟，下载一次要 3 分钟左右；只留最新一个，运行记录里会写“App 更新：第 N 版已备好”）。手机打开 App 时问电脑（接口 `/api/update`），发现比自己新，主页顶上就出现“有新版本”，点“更新”：App 先通过 Tailscale 把安装包下载到手机，再弹出“用其他 App 打开”，选 SideStore；SideStore 问要不要安装时，先去 LocalDevVPN 点连接，再回来点安装。
-  不能像以前那样直接把网址交给 SideStore 下载：它开始安装前就要求 LocalDevVPN 已经连上，这时 Tailscale 断了，电脑上的安装包就下载不到了。
+- **自动更新（平时用这个）**：（Tailscale 管理页面 → DNS → HTTPS Certificates 打开时，遥控器会用 `tailscale serve` 在 `https://电脑名.xxx.ts.net:18766/dl/` 只开放安装包下载，仍然只有自己 Tailscale 里的设备能访问；没开就用普通 http 地址，App 自己下载，两种都行。）遥控器每 5 分钟（云端正在打包、或者没连上 GitHub 时每 30 秒）用 GitHub 命令行（`gh`，这台电脑已登录）查一次有没有新打包好的安装包，有就自动下载到 `publish\remote\data\updates\`（打包完到电脑备好大约要几分钟，下载一次要 3 分钟左右；只留最新一个，运行记录里会写“App 更新：第 N 版已备好”）。手机打开 App 时问电脑（接口 `/api/update`），发现比自己新，主页顶上就出现“有新版本”，点“更新”：App 先通过 Tailscale 把安装包下载到手机，再弹出“用其他 App 打开”，选 SideStore；SideStore 问要不要安装时，先去 WireGuard 打开 SideStore 那条，再回来点安装。
+  不能像以前那样直接把网址交给 SideStore 下载：它开始安装前就要求 WireGuard 已经连上，这时 Tailscale 断了，电脑上的安装包就下载不到了。
   下载安装包时带不了令牌，所以下载地址 `/dl/下载密钥/文件名` 用配置文件里单独的 `DownloadKey`（自动生成），它只能下载安装包，不能遥控电脑。版本号就是 GitHub 打包的次数，App 的设置页最下面能看到自己是第几版；自己电脑上编译的开发版（包括界面编辑器）不提示更新。
   配置文件里的 `UpdateRepo` 留空即可（自动用项目文件夹对应的 GitHub 仓库）。
 - **电脑端也能下载安装包**：网页遥控器里有“下载 iPhone 安装包”按钮（接口 `/api/ipa`），把电脑上备好的最新安装包（没有就用 `publish\ios\StableConnect.ipa`）发到手机，再用 SideStore 打开安装。

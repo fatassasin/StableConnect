@@ -50,7 +50,7 @@ class UpdateInfo {
 
 /// 把安装包下载到 [dir] 里（先清掉里面以前下载的安装包），返回下载好的文件。
 /// 为什么 App 自己下载、不像以前那样把网址交给 AltStore / SideStore：
-/// 下载要走 Tailscale（只有它连得上电脑），SideStore 安装时却要开它自己的 VPN（LocalDevVPN），
+/// 下载要走 Tailscale（只有它连得上电脑），SideStore 安装时却要开 WireGuard（连 SideStore 自己的小代理），
 /// iPhone 同一时间只能开一个 VPN，所以先趁 Tailscale 开着把文件下好，再交给 SideStore。
 /// [onProgress] 报告进度 0~1（电脑没说大小时按 [UpdateInfo.size] 算）。
 Future<File> downloadUpdate(
@@ -161,7 +161,7 @@ class UpdateBanner extends StatelessWidget {
             child: Text(
               progress == null
                   ? '点"更新"先把安装包下载到手机，再选"SideStore"打开。SideStore 问要不要安装时，'
-                        '先去 LocalDevVPN 点连接（Tailscale 会暂时断开），再回来点安装'
+                        '先去 WireGuard 打开 SideStore 那条（Tailscale 会暂时断开），再回来点安装'
                   : '正在下载安装包… ${(progress! * 100).round()}%',
               style: TextStyle(fontSize: 12, color: Neu.sub),
             ),
