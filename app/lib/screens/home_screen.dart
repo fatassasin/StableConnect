@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
 import '../app_mode.dart';
@@ -216,7 +217,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  /// 更新：先把安装包下载到手机（这时 Tailscale 还开着，连得上电脑），
+  /// 在家更新：把网址交给 AltStore，它自己从电脑下载、安装（AltStore 只肯从 https 下载）
+  Future<void> _installWithAltStore(UpdateInfo info) async {
+    if (info.url != null && !info.url!.startsWith('https://')) {
+      _toast(info.problem ?? '电脑上的 https 下载还没准备好，AltStore 没法下载', error: true);
+      return;
+    }
+    bool opened = false;
+    try {
+      opened = await launchUrl(info.altStoreUri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      opened = false;
+    }
+    if (!opened && mounted) {
+      await Clipboard.setData(ClipboardData(text: info.url ?? ''));
+      _toast('没能打开 AltStore。下载地址已复制，可以粘贴到 Safari 里下载后用 AltStore 打开', error: true);
+    }
+  }
+
+  /// 在外面更新：先把安装包下载到手机（这时 Tailscale 还开着，连得上电脑），
   /// 再弹出"用其他 App 打开"交给 SideStore。SideStore 安装时要开 WireGuard（连它自己的小代理），
   /// iPhone 同一时间只能开一个 VPN，所以不能像以前 AltStore 那样直接把网址交给它下载
   Future<void> _installUpdate(UpdateInfo info, Rect origin) async {
@@ -548,6 +567,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               info: u,
               progress: _updateProgress,
               onUpdate: (origin) => _installUpdate(u, origin),
+              onAltStore: () => _installWithAltStore(u),
               onLater: () => setState(() => _laterBuild = u.build),
             ),
           ],

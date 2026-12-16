@@ -41,6 +41,9 @@ class UpdateInfo {
   bool isNewerThan(int current, {TargetPlatform? platform}) =>
       current > 0 && build > current && url != null && (platform ?? defaultTargetPlatform) == TargetPlatform.iOS;
 
+  /// 让 AltStore 下载并安装这个安装包的链接（在家用：AltStore 自己从电脑下载）
+  Uri get altStoreUri => Uri(scheme: 'altstore', host: 'install', queryParameters: {'url': url});
+
   /// 下载下来存成什么名字：用地址里的文件名，取不到就用"Reach-第几版.ipa"
   String get fileName {
     final last = Uri.tryParse(url ?? '')?.pathSegments.where((s) => s.isNotEmpty).lastOrNull ?? '';
@@ -106,12 +109,22 @@ Future<File> downloadUpdate(
 
 /// 主页顶上的"有新版本"提示
 class UpdateBanner extends StatelessWidget {
-  const UpdateBanner({super.key, required this.info, required this.onUpdate, required this.onLater, this.progress});
+  const UpdateBanner({
+    super.key,
+    required this.info,
+    required this.onUpdate,
+    required this.onAltStore,
+    required this.onLater,
+    this.progress,
+  });
 
   final UpdateInfo info;
 
-  /// 点了"更新"；[origin] 是按钮在屏幕上的位置（iPad 上"用其他 App 打开"的小窗从这里弹出）
+  /// 点了"SideStore"（在外面用）；[origin] 是按钮在屏幕上的位置（iPad 上"用其他 App 打开"的小窗从这里弹出）
   final void Function(Rect origin) onUpdate;
+
+  /// 点了"AltStore"（在家用）
+  final VoidCallback onAltStore;
   final VoidCallback onLater;
 
   /// 正在下载时的进度 0~1；null = 没在下载
@@ -160,8 +173,7 @@ class UpdateBanner extends StatelessWidget {
             padding: const EdgeInsets.only(top: 4),
             child: Text(
               progress == null
-                  ? '点"更新"先把安装包下载到手机，再选"SideStore"打开。SideStore 问要不要安装时，'
-                        '先去 WireGuard 打开 SideStore 那条（Tailscale 会暂时断开），再回来点安装'
+                  ? '在家点 AltStore。在外面点 SideStore：下载完选 SideStore 打开，安装前先开 WireGuard 里的 SideStore'
                   : '正在下载安装包… ${(progress! * 100).round()}%',
               style: TextStyle(fontSize: 12, color: Neu.sub),
             ),
@@ -171,10 +183,15 @@ class UpdateBanner extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
               button('以后再说', onLater),
-              const SizedBox(width: 12),
+              const SizedBox(width: 10),
+              button('AltStore', progress == null ? onAltStore : null, key: const ValueKey('update-altstore')),
+              const SizedBox(width: 10),
               Builder(
-                builder: (context) =>
-                    button(progress == null ? '更新' : '下载中', progress == null ? () => onUpdate(_rectOf(context)) : null),
+                builder: (context) => button(
+                  progress == null ? 'SideStore' : '下载中',
+                  progress == null ? () => onUpdate(_rectOf(context)) : null,
+                  key: const ValueKey('update-sidestore'),
+                ),
               ),
             ],
           ),

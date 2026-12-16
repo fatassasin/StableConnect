@@ -74,22 +74,29 @@ void main() {
     });
   });
 
-  testWidgets('提示条：更新 / 以后再说', (t) async {
-    var updated = 0, later = 0;
+  testWidgets('提示条：AltStore（在家）/ SideStore（在外面）/ 以后再说', (t) async {
+    var updated = 0, later = 0, alt = 0;
     await t.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: UpdateBanner(info: UpdateInfo.fromJson(json), onUpdate: (_) => updated++, onLater: () => later++),
+          body: UpdateBanner(
+            info: UpdateInfo.fromJson(json),
+            onUpdate: (_) => updated++,
+            onAltStore: () => alt++,
+            onLater: () => later++,
+          ),
         ),
       ),
     );
     expect(find.textContaining('第 9 版'), findsOneWidget);
     expect(find.textContaining('30.0 MB'), findsOneWidget);
     expect(find.text('加了模拟指针'), findsOneWidget);
-    await t.tap(find.text('更新'));
+    await t.tap(find.byKey(const ValueKey('update-sidestore')));
+    await t.tap(find.byKey(const ValueKey('update-altstore')));
     await t.tap(find.text('以后再说'));
-    expect((updated, later), (1, 1));
-    expect(find.textContaining('SideStore'), findsOneWidget);
+    expect((updated, alt, later), (1, 1, 1));
+    expect(UpdateInfo.fromJson(json).altStoreUri.scheme, 'altstore');
+    expect(UpdateInfo.fromJson(json).altStoreUri.queryParameters['url'], UpdateInfo.fromJson(json).url);
 
     // 下载中：显示进度，"更新"按钮点了没反应
     await t.pumpWidget(
@@ -99,6 +106,7 @@ void main() {
             info: UpdateInfo.fromJson(json),
             progress: 0.42,
             onUpdate: (_) => updated++,
+            onAltStore: () => alt++,
             onLater: () {},
           ),
         ),
@@ -106,6 +114,7 @@ void main() {
     );
     expect(find.textContaining('42%'), findsOneWidget);
     await t.tap(find.text('下载中'));
-    expect(updated, 1);
+    await t.tap(find.byKey(const ValueKey('update-altstore')));
+    expect((updated, alt), (1, 1));
   });
 }
