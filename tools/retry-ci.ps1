@@ -8,6 +8,12 @@ $OutputEncoding = [Text.Encoding]::UTF8
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
+# 直连 GitHub 时好时坏：本机开着 Clash（7891）就走它，和推送代码一样
+if (-not $env:HTTPS_PROXY) {
+    $c = New-Object Net.Sockets.TcpClient
+    try { if ($c.ConnectAsync("127.0.0.1", 7891).Wait(500)) { $env:HTTPS_PROXY = "http://127.0.0.1:7891" } } catch { } finally { $c.Dispose() }
+}
+
 if (-not $RunId) {
     $RunId = (gh run list --workflow ios.yml --limit 1 --json databaseId --jq ".[0].databaseId")
 }

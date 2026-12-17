@@ -8,6 +8,12 @@ $OutputEncoding = [Text.Encoding]::UTF8
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
+# 直连 GitHub 时好时坏：本机开着 Clash（7891）就走它，和推送代码一样
+if (-not $env:HTTPS_PROXY) {
+    $c = New-Object Net.Sockets.TcpClient
+    try { if ($c.ConnectAsync("127.0.0.1", 7891).Wait(500)) { $env:HTTPS_PROXY = "http://127.0.0.1:7891" } } catch { } finally { $c.Dispose() }
+}
+
 $esc = [char]27
 
 # 画进度条：已完成的部分绿色，没完成的灰色（同一行刷新，不换行）
@@ -29,17 +35,32 @@ function Line([string]$text) {
     Write-Host "$esc[2K`r$text" -NoNewline
 }
 
-if (-not $RunId) {
-    $RunId = (gh run list --workflow ios.yml --limit 1 --json databaseId --jq ".[0].databaseId")
+# 问 GitHub（经过代理偶尔会断一下）：失败就过几秒再问，最多问 20 次
+function GhRetry([string[]]$ghArgs) {
+    for ($i = 1; $i -le 20; $i++) {
+        try {
+            $out = & gh.exe @ghArgs 2>$null
+            if ($LASTEXITCODE -eq 0 -and $out) { return ($out | Out-String) }
+        } catch { }
+        Line ("  连不上 GitHub，过几秒再试（第 $i 次）")
+        Start-Sleep -Seconds 5
+    }
+    Write-Host ""
+    Write-Host "  一直连不上 GitHub：看看网络 / 代理，再重新运行这个脚本。" -ForegroundColor Red
+    exit 1
 }
-$info = gh run view $RunId --json number,displayTitle,createdAt | ConvertFrom-Json
+
+if (-not $RunId) {
+    $RunId = (GhRetry @("run", "list", "--workflow", "ios.yml", "--limit", "1", "--json", "databaseId", "--jq", ".[0].databaseId")).Trim()
+}
+$info = GhRetry @("run", "view", $RunId, "--json", "number,displayTitle,createdAt") | ConvertFrom-Json
 $number = $info.number
 $started = ([DateTime]$info.createdAt).ToUniversalTime()
 
 # 上一次成功打包用了多久，当作这次的预计时间
 $expected = [TimeSpan]::FromMinutes(6.5)
 try {
-    $prev = gh run list --workflow ios.yml --status success --limit 1 --json createdAt,updatedAt | ConvertFrom-Json
+    $prev = GhRetry @("run", "list", "--workflow", "ios.yml", "--status", "success", "--limit", "1", "--json", "createdAt,updatedAt") | ConvertFrom-Json
     if ($prev) { $expected = ([DateTime]$prev[0].updatedAt) - ([DateTime]$prev[0].createdAt) }
 } catch { }
 
@@ -53,7 +74,7 @@ Write-Host ""
 $conclusion = ""
 $buildStart = $null
 while ($true) {
-    $run = gh run view $RunId --json status,conclusion,jobs | ConvertFrom-Json
+    $run = GhRetry @("run", "view", $RunId, "--json", "status,conclusion,jobs") | ConvertFrom-Json
     $steps = @($run.jobs | ForEach-Object { $_.steps } | Where-Object { $_.name -notlike "Post *" -and $_.name -ne "Complete job" })
     $doneSteps = @($steps | Where-Object { $_.status -eq "completed" }).Count
     $current = ($steps | Where-Object { $_.status -eq "in_progress" } | Select-Object -First 1).name
