@@ -229,6 +229,8 @@ public static class ScreenStream
         PhoneMic? mic;             // 正在把手机的声音放进虚拟麦克风（手机上麦克风开着）
         bool speakerWanted, micWanted, pcMuteWanted; // pcMuteWanted：喇叭开着时电脑静音
         bool bgSilent;                          // 手机在后台、设置里关了"后台播放声音"：先不发电脑声音（电脑照旧静音，回来接着放）
+        volatile bool fieldWatch; // 手机键盘开着：每隔一会儿把电脑上正在打字的输入框在哪告诉手机（手机按它把画面往上顶）
+        int fieldWatchGen;
         bool screenReady; // 第一次准备屏幕做完了（之前电脑的声音先不传，见 PcAudio.Hold）
         readonly object soundGate = new();
 
@@ -646,6 +648,15 @@ public static class ScreenStream
                 phoneAudioStat = json;
                 return;
             }
+            if (json.StartsWith("{\"t\":\"caret\""))
+            {
+                // 手机键盘弹出 / 收起：{"t":"caret","on":true}
+                bool on = json.Contains("\"on\":true");
+                if (on == fieldWatch) return;
+                fieldWatch = on;
+                if (on) StartFieldWatch();
+                return;
+            }
             if (json == "{\"t\":\"field\"}")
             {
                 // 读取电脑输入框：手机键盘栏的输入框里显示电脑上那个输入框光标前面的字
@@ -909,6 +920,47 @@ public static class ScreenStream
                 ? $"虚拟屏幕：缩放 {done}%（已生效）"
                 : $"虚拟屏幕：要改成 {done}%，但 Windows 现在还是 {now?.ToString() ?? "?"}%");
             return true;
+        }
+
+        /// <summary>
+        /// 键盘开着时每 0.3 秒看一次电脑上正在打字的输入框在哪，变了才告诉手机：
+        /// {"t":"frect","ok":true,"x":..,"y":..,"w":..,"h":..}（占正在看的那块屏幕的比例 0~1），找不到 = {"t":"frect","ok":false}。
+        /// 单独一条线程：读输入框要问到别的程序里，那个程序卡住也只卡这条线
+        /// </summary>
+        void StartFieldWatch()
+        {
+            int gen = Interlocked.Increment(ref fieldWatchGen);
+            new Thread(() =>
+            {
+                string? last = null;
+                while (fieldWatch && closed == 0 && gen == Volatile.Read(ref fieldWatchGen))
+                {
+                    var s = screen;
+                    string msg;
+                    if (s == null || paused) msg = "";
+                    else
+                    {
+                        var r = FocusedText.FieldRect(s.Height * 0.4);
+                        if (r is { } f && f.Right > s.X && f.Left < s.X + s.Width && f.Bottom > s.Y && f.Top < s.Y + s.Height)
+                        {
+                            double x = (f.X - s.X) / s.Width, y = (f.Y - s.Y) / s.Height, w = f.Width / s.Width, h = f.Height / s.Height;
+                            msg = JsonSerializer.Serialize(new { t = "frect", ok = true, x = Math.Round(x, 4), y = Math.Round(y, 4), w = Math.Round(w, 4), h = Math.Round(h, 4) });
+                        }
+                        else msg = "{\"t\":\"frect\",\"ok\":false}";
+                    }
+                    if (msg.Length > 0 && msg != last)
+                    {
+                        last = msg;
+                        try
+                        {
+                            var dc = channel;
+                            if (dc != null && dc.readyState == RTCDataChannelState.open) dc.send(msg);
+                        }
+                        catch { }
+                    }
+                    Thread.Sleep(300);
+                }
+            }) { IsBackground = true, Name = "FieldWatch" }.Start();
         }
 
         void Send(object message)

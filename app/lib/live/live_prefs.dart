@@ -125,8 +125,6 @@ class LivePrefs {
     this.kbSize = 1.0,
     this.keyBarSize = 1.0,
     this.kbBarNoClose = true,
-    this.kbInput = true,
-    this.kbRead = true,
     this.holdDrag = true,
     this.holdMs = 500,
     Set<String>? hiddenPresets,
@@ -344,13 +342,6 @@ class LivePrefs {
   /// 画面上有键盘按钮时，键盘栏右边不再放"收起键盘"，只留展开 / 收起键盘栏的小三角（开关键盘用那个按钮）
   bool kbBarNoClose;
 
-  /// 打字时键盘栏的快捷键换成一个输入框：看得见正在拼的拼音和刚打出去的字（字照样边打边发到电脑），
-  /// 停下来一会儿就换回快捷键
-  bool kbInput;
-
-  /// 输入框里显示电脑上那个输入框已经有的字（光标前面一段），打字时看得到前面写了什么。关 = 只显示这次打的字
-  bool kbRead;
-
   /// 按住不动一会儿再移动 = 按着鼠标左键拖（拖窗口、选文字、拖文件、拖滑块）。触控、鼠标模式都能用
   bool holdDrag;
 
@@ -511,8 +502,6 @@ class LivePrefs {
         kbSize: range(m['kbsz'], kbSizeMin, kbSizeMax, 1.0),
         keyBarSize: range(m['kbar'], keyBarSizeMin, keyBarSizeMax, 1.0),
         kbBarNoClose: m['kbnc'] as bool? ?? true,
-        kbInput: m['kbtype'] as bool? ?? true,
-        kbRead: m['kbread'] as bool? ?? true,
         holdDrag: m['hdrag'] as bool? ?? true,
         holdMs: range(m['hms'], holdMsMin.toDouble(), holdMsMax.toDouble(), 500).round(),
         hiddenPresets: {
@@ -631,8 +620,6 @@ class LivePrefs {
     'kbsz': kbSize,
     'kbar': keyBarSize,
     'kbnc': kbBarNoClose,
-    'kbtype': kbInput,
-    'kbread': kbRead,
     'hdrag': holdDrag,
     'hms': holdMs,
     'hide': hiddenPresets.toList(),

@@ -11,6 +11,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../api.dart';
 import '../live/input_layers.dart';
+import '../live/keyboard_lift.dart';
 import '../live/live_prefs.dart';
 import '../live/live_settings_sheet.dart';
 import '../live/net_status.dart';
@@ -54,7 +55,6 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   String _status = '正在连接…';
   String? _error;
   String? _serverStatus; // 电脑发来的进度（比如"正在准备 1920×1080 的屏幕…"）
-  final _pcField = ValueNotifier<String?>(null); // 读取电脑输入框：电脑上那个输入框光标前面的字
   String _stats = '';
   NetStatus? _net; // 电脑发来的网络情况（线路、画质、丢包、延迟）
   double? _receivedFps; // 手机实际收到并显示的帧数
@@ -71,6 +71,11 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   DateTime _handlePoked = DateTime(0);
   bool _connected = false;
   bool _keyboard = false;
+  // 键盘开着时，电脑每隔一会儿报一次正在打字的那个输入框在哪（占画面的比例 0~1），画面按它往上顶
+  Rect? _fieldRect;
+  double _panelH = 0; // 键盘栏有多高（量出来的）
+  // 界面编辑器里假的"电脑上的输入框"（这次打开编辑器期间记住拖到哪）
+  static Rect _previewField = const Rect.fromLTWH(0.08, 0.86, 0.84, 0.06);
   int? _lastBytes;
   int? _lastTotalBytes; // 整条连接收 + 发的字节（算每秒流量）
   double? _lastTotalAt;
@@ -154,7 +159,6 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _bgTimer?.cancel();
-    _pcField.dispose();
     _orientationDebounce.cancel();
     DeviceShell.setImmersive(false);
     DeviceShell.setPreferredOrientations([]);
@@ -477,6 +481,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         if (state != RTCDataChannelState.RTCDataChannelOpen || pc != _pc) return;
         _sendSound();
         if (_prefs.mic) _startMic(); // 上次开着麦克风：接着开
+        if (_keyboard) _send({'t': 'caret', 'on': true}); // 重连了：键盘还开着，接着报输入框在哪
       };
       channel.onMessage = (m) {
         if (pc == _pc && !m.isBinary) _onServerMessage(m.text);
@@ -621,8 +626,15 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
             _serverStatus = m['msg'] as String?;
           case 'net':
             _net = NetStatus.fromJson(m);
-          case 'field':
-            _pcField.value = m['ok'] == true ? (m['s'] as String? ?? '') : null;
+          case 'frect':
+            _fieldRect = m['ok'] == true
+                ? Rect.fromLTWH(
+                    (m['x'] as num).toDouble(),
+                    (m['y'] as num).toDouble(),
+                    (m['w'] as num).toDouble(),
+                    (m['h'] as num).toDouble(),
+                  )
+                : null;
           case 'mic':
             if (m['ok'] == false) {
               // 电脑上没装虚拟麦克风：提示，按钮变回关
@@ -660,6 +672,66 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     if (text == null) return;
     setState(() => _notice = null);
     unawaited(LivePrefs.muteNotice(text));
+  }
+
+  /// 打开 / 收起键盘。开着时电脑每隔一会儿报一次输入框在哪（画面按它往上顶）
+  void _setKeyboard(bool on) {
+    setState(() {
+      _keyboard = on;
+      if (!on) _fieldRect = null;
+    });
+    _send({'t': 'caret', 'on': on});
+  }
+
+  /// 键盘弹出来时画面往上顶多少：让电脑上正在打字的输入框正好露在键盘栏上面（本来就在上面就不顶）。
+  /// iPad 的小键盘（浮动键盘）不占屏幕底部，不顶
+  double _lift(BuildContext context, Rect video) {
+    if (!_keyboard || _panelH <= 0) return 0;
+    final media = MediaQuery.of(context);
+    final insets = media.viewInsets.bottom;
+    if (media.size.shortestSide >= 600 && insets < 120) return 0;
+    return keyboardLift(
+      field: widget.preview ? _previewField : _fieldRect,
+      video: video,
+      zoom: _zoom,
+      pan: _pan,
+      pageHeight: _area.height,
+      coverTop: _area.height - insets - _panelH,
+    );
+  }
+
+  /// 界面编辑器：假的"电脑上的输入框"，上下拖动换位置，看画面怎么跟着往上顶
+  Widget _previewFieldBox(Rect video) {
+    final f = _previewField;
+    Offset at(double x, double y) =>
+        Offset((video.left + x * video.width) * _zoom + _pan.dx, (video.top + y * video.height) * _zoom + _pan.dy);
+    return Positioned.fromRect(
+      rect: Rect.fromPoints(at(f.left, f.top), at(f.right, f.bottom)),
+      child: GestureDetector(
+        key: const ValueKey('preview-field'),
+        behavior: HitTestBehavior.opaque,
+        onVerticalDragUpdate: (d) {
+          final h = video.height * _zoom;
+          if (h <= 0) return;
+          setState(() {
+            final top = (_previewField.top + d.delta.dy / h).clamp(0.0, 1.0 - _previewField.height);
+            _previewField = Rect.fromLTWH(_previewField.left, top, _previewField.width, _previewField.height);
+          });
+        },
+        child: Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: const Color(0xFF1A73E8), width: 1.5),
+          ),
+          alignment: Alignment.centerLeft,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+          child: const FittedBox(
+            child: Text('电脑上的输入框（可上下拖动）', style: TextStyle(color: Color(0xFF5F6368))),
+          ),
+        ),
+      ),
+    );
   }
 
   void _send(Map<String, Object?> message) {
@@ -1072,64 +1144,72 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                   _area = constraints.biggest;
                   final rect = _videoRect(_area);
                   final screenW = _screenW > 0 ? _screenW : max(_renderer.videoWidth, 1);
-                  return Stack(
-                    children: [
-                      Positioned.fill(
-                        child: ClipRect(
-                          child: Transform(
-                            transform: Matrix4.identity()
-                              ..translateByDouble(_pan.dx, _pan.dy, 0, 1)
-                              ..scaleByDouble(_zoom, _zoom, 1, 1),
-                            child: widget.preview
-                                ? _PreviewScreen(rect: rect, background: _previewBg, shot: _previewShot)
-                                : Stack(
-                                    children: [
-                                      Positioned.fill(child: RTCVideoView(_renderer)),
-                                      if (_snapshot != null)
-                                        Positioned.fromRect(
-                                          rect: rect,
-                                          child: Image.memory(
-                                            _snapshot!,
-                                            key: const ValueKey('live-snapshot'),
-                                            fit: BoxFit.contain,
-                                            gaplessPlayback: true, // 换下一张时不闪黑
+                  // 键盘弹出来时整个画面（连同点击）往上顶，让电脑上的输入框露在键盘栏上面
+                  return TweenAnimationBuilder<double>(
+                    tween: Tween(end: _lift(context, rect)),
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, lift, child) => Transform.translate(offset: Offset(0, -lift), child: child),
+                    child: Stack(
+                      children: [
+                        Positioned.fill(
+                          child: ClipRect(
+                            child: Transform(
+                              transform: Matrix4.identity()
+                                ..translateByDouble(_pan.dx, _pan.dy, 0, 1)
+                                ..scaleByDouble(_zoom, _zoom, 1, 1),
+                              child: widget.preview
+                                  ? _PreviewScreen(rect: rect, background: _previewBg, shot: _previewShot)
+                                  : Stack(
+                                      children: [
+                                        Positioned.fill(child: RTCVideoView(_renderer)),
+                                        if (_snapshot != null)
+                                          Positioned.fromRect(
+                                            rect: rect,
+                                            child: Image.memory(
+                                              _snapshot!,
+                                              key: const ValueKey('live-snapshot'),
+                                              fit: BoxFit.contain,
+                                              gaplessPlayback: true, // 换下一张时不闪黑
+                                            ),
                                           ),
-                                        ),
-                                    ],
-                                  ),
+                                      ],
+                                    ),
+                            ),
                           ),
                         ),
-                      ),
-                      if (_connected && _ready)
-                        Positioned.fill(
-                          child: _prefs.inputMode == InputMode.touch
-                              ? TouchInputLayer(
-                                  videoRect: rect,
-                                  send: _send,
-                                  holdDrag: _prefs.holdDrag,
-                                  holdMs: _prefs.holdMs,
-                                )
-                              : MouseInputLayer(
-                                  videoRect: rect,
-                                  screenWidth: screenW,
-                                  zoom: _zoom,
-                                  pan: _pan,
-                                  localPointer: _prefs.localPointer,
-                                  pointerSpeed: _prefs.pointerSpeed,
-                                  scrollSpeed: _prefs.scrollSpeed,
-                                  scrollStrip: _prefs.scrollStrip,
-                                  stripInvert: _prefs.stripInvert,
-                                  stripLeft: _prefs.stripLeft,
-                                  stripPos: _prefs.stripPos,
-                                  stripSize: _prefs.stripSize,
-                                  pointerSize: _prefs.pointerSize,
-                                  holdDrag: _prefs.holdDrag,
-                                  holdMs: _prefs.holdMs,
-                                  send: _send,
-                                  onPinch: _onPinch,
-                                ),
-                        ),
-                    ],
+                        if (_connected && _ready)
+                          Positioned.fill(
+                            child: _prefs.inputMode == InputMode.touch
+                                ? TouchInputLayer(
+                                    videoRect: rect,
+                                    send: _send,
+                                    holdDrag: _prefs.holdDrag,
+                                    holdMs: _prefs.holdMs,
+                                  )
+                                : MouseInputLayer(
+                                    videoRect: rect,
+                                    screenWidth: screenW,
+                                    zoom: _zoom,
+                                    pan: _pan,
+                                    localPointer: _prefs.localPointer,
+                                    pointerSpeed: _prefs.pointerSpeed,
+                                    scrollSpeed: _prefs.scrollSpeed,
+                                    scrollStrip: _prefs.scrollStrip,
+                                    stripInvert: _prefs.stripInvert,
+                                    stripLeft: _prefs.stripLeft,
+                                    stripPos: _prefs.stripPos,
+                                    stripSize: _prefs.stripSize,
+                                    pointerSize: _prefs.pointerSize,
+                                    holdDrag: _prefs.holdDrag,
+                                    holdMs: _prefs.holdMs,
+                                    send: _send,
+                                    onPinch: _onPinch,
+                                  ),
+                          ),
+                        if (widget.preview && _keyboard) _previewFieldBox(rect),
+                      ],
+                    ),
                   );
                 },
               ),
@@ -1189,23 +1269,17 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                 left: 0,
                 right: 0,
                 bottom: MediaQuery.viewInsetsOf(context).bottom,
-                child: KeyboardPanel(
-                  send: _send,
-                  api: widget.api,
-                  scale: _prefs.keyBarSize,
-                  showClose: !(_prefs.kbButton && _prefs.kbBarNoClose),
-                  showInput: _prefs.kbInput,
-                  onInputChanged: (v) {
-                    setState(() => _prefs.kbInput = v);
-                    _prefs.save(api: widget.api);
+                child: MeasureSize(
+                  onSize: (s) {
+                    if (mounted && s.height != _panelH) setState(() => _panelH = s.height);
                   },
-                  readField: _prefs.kbRead,
-                  pcField: _pcField,
-                  onReadChanged: (v) {
-                    setState(() => _prefs.kbRead = v);
-                    _prefs.save(api: widget.api);
-                  },
-                  onClose: () => setState(() => _keyboard = false),
+                  child: KeyboardPanel(
+                    send: _send,
+                    api: widget.api,
+                    scale: _prefs.keyBarSize,
+                    showClose: !(_prefs.kbButton && _prefs.kbBarNoClose),
+                    onClose: () => _setKeyboard(false),
+                  ),
                 ),
               ),
             // 键盘按钮放最上层：键盘栏盖不住它
@@ -1325,7 +1399,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                       behavior: HitTestBehavior.opaque,
                       onTap: () {
                         Sfx.press();
-                        setState(() => _keyboard = !_keyboard);
+                        _setKeyboard(!_keyboard);
                       },
                       onPanUpdate: (d) => setState(() {
                         if (w > 0) _prefs.kbX = (_prefs.kbX + d.delta.dx / w).clamp(0.0, 1.0);
@@ -1545,7 +1619,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
           key: const ValueKey('bar-keyboard'),
           icon: const Icon(Icons.keyboard, color: white),
           tooltip: '键盘',
-          onPressed: () => setState(() => _keyboard = !_keyboard),
+          onPressed: () => _setKeyboard(!_keyboard),
         );
       case 'speaker':
         final on = _prefs.pcAudio;

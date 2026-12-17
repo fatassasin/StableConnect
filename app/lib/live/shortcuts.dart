@@ -327,50 +327,22 @@ class _KeyCapState extends State<KeyCap> {
 
 // ── 编辑键盘栏 ───────────────────────────────────────────────────────────────
 
-/// 打开编辑页：拖动排顺序、删除、点一个改、新建（录入组合键）。返回改好的列表（没改 = null）。
-/// 给了 [showInput] / [onShowInput] 时，编辑页下面还有"打字时显示输入框"的开关；
-/// 再给了 [readField] / [onReadField] 时还有"读取电脑输入框"
-Future<List<Shortcut>?> showShortcutEditor(
-  BuildContext context,
-  RemoteApi? api,
-  List<Shortcut> list, {
-  bool? showInput,
-  ValueChanged<bool>? onShowInput,
-  bool? readField,
-  ValueChanged<bool>? onReadField,
-}) {
+/// 打开编辑页：拖动排顺序、删除、点一个改、新建（录入组合键）。返回改好的列表（没改 = null）
+Future<List<Shortcut>?> showShortcutEditor(BuildContext context, RemoteApi? api, List<Shortcut> list) {
   return showModalBottomSheet<List<Shortcut>>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Neu.p.sheet,
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
-    builder: (_) => _ShortcutEditor(
-      api: api,
-      initial: list,
-      showInput: showInput,
-      onShowInput: onShowInput,
-      readField: readField,
-      onReadField: onReadField,
-    ),
+    builder: (_) => _ShortcutEditor(api: api, initial: list),
   );
 }
 
 class _ShortcutEditor extends StatefulWidget {
-  const _ShortcutEditor({
-    required this.api,
-    required this.initial,
-    this.showInput,
-    this.onShowInput,
-    this.readField,
-    this.onReadField,
-  });
+  const _ShortcutEditor({required this.api, required this.initial});
 
   final RemoteApi? api;
   final List<Shortcut> initial;
-  final bool? showInput;
-  final ValueChanged<bool>? onShowInput;
-  final bool? readField;
-  final ValueChanged<bool>? onReadField;
 
   @override
   State<_ShortcutEditor> createState() => _ShortcutEditorState();
@@ -378,8 +350,6 @@ class _ShortcutEditor extends StatefulWidget {
 
 class _ShortcutEditorState extends State<_ShortcutEditor> {
   late final _list = [for (final s in widget.initial) s.copy()];
-  late bool? _showInput = widget.showInput;
-  late bool? _readField = widget.readField;
   bool _changed = false;
 
   void _save() {
@@ -486,38 +456,6 @@ class _ShortcutEditorState extends State<_ShortcutEditor> {
                 ),
               ),
             ),
-            if (_showInput case final v? when widget.onShowInput != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                child: NeuGroup(
-                  children: [
-                    NeuRow(
-                      title: '打字时显示输入框',
-                      trailing: NeuToggle(
-                        key: const ValueKey('editor-kb-input'),
-                        value: v,
-                        onChanged: (b) {
-                          setState(() => _showInput = b);
-                          widget.onShowInput!(b);
-                        },
-                      ),
-                    ),
-                    if (v && widget.onReadField != null)
-                      if (_readField case final r?)
-                        NeuRow(
-                          title: '读取电脑输入框',
-                          trailing: NeuToggle(
-                            key: const ValueKey('editor-kb-read'),
-                            value: r,
-                            onChanged: (b) {
-                              setState(() => _readField = b);
-                              widget.onReadField!(b);
-                            },
-                          ),
-                        ),
-                  ],
-                ),
-              ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
               child: Row(

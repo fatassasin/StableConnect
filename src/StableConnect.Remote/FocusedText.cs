@@ -44,6 +44,49 @@ static class FocusedText
         return null;
     }
 
+    /// <summary>
+    /// 正在打字的那个输入框在屏幕上的位置（Windows 桌面坐标，物理像素）。手机键盘弹出来时按它把画面往上顶，
+    /// 让输入框正好露在键盘上面。输入框太高（整篇文档、整个网页、代码编辑器）时改用光标所在那一行。
+    /// 找不到（没有输入框、程序不给读）返回 null。会调到别的程序里，可能慢，别在要紧的线程上调。
+    /// </summary>
+    public static System.Windows.Rect? FieldRect(double tallLimit)
+    {
+        try
+        {
+            var el = AutomationElement.FocusedElement;
+            if (el == null) return null;
+            var r = el.Current.BoundingRectangle;
+            if (r.IsEmpty || r.Width <= 0 || r.Height <= 0) return null;
+            if (r.Height <= tallLimit) return r;
+            if (el.TryGetCurrentPattern(TextPattern.Pattern, out var tp) && tp is TextPattern text)
+            {
+                var sel = text.GetSelection();
+                if (sel.Length > 0)
+                {
+                    var caret = Caret(sel[0]);
+                    if (caret is { } c) return c;
+                }
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    /// <summary>光标那一小块：选中的范围；光标没选字时取它后面（在最后时取前面）一个字的位置</summary>
+    static System.Windows.Rect? Caret(TextPatternRange sel)
+    {
+        var rects = sel.GetBoundingRectangles();
+        if (rects.Length > 0) return rects[^1];
+        var r = sel.Clone();
+        r.MoveEndpointByUnit(TextPatternRangeEndpoint.End, TextUnit.Character, 1);
+        rects = r.GetBoundingRectangles();
+        if (rects.Length > 0) return rects[^1];
+        r = sel.Clone();
+        r.MoveEndpointByUnit(TextPatternRangeEndpoint.Start, TextUnit.Character, -1);
+        rects = r.GetBoundingRectangles();
+        return rects.Length > 0 ? rects[^1] : null;
+    }
+
     static string Tail(string s)
     {
         s = s.Replace("\r\n", "\n").Replace('\r', '\n');

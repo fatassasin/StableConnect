@@ -630,11 +630,6 @@ class KeyboardPanel extends StatefulWidget {
     this.api,
     this.scale = 1,
     this.showClose = true,
-    this.showInput = true,
-    this.onInputChanged,
-    this.readField = false,
-    this.pcField,
-    this.onReadChanged,
   });
 
   final SendInput send;
@@ -646,20 +641,6 @@ class KeyboardPanel extends StatefulWidget {
   /// 右边要不要放"收起键盘"（画面上有键盘按钮时可以在设置里关掉，只留小三角）
   final bool showClose;
 
-  /// 打字时快捷键换成输入框（看得见正在拼的拼音和刚打的字），停下来一会儿换回快捷键
-  final bool showInput;
-
-  /// 在"编辑键盘栏"页里改了"打字时显示输入框"
-  final ValueChanged<bool>? onInputChanged;
-
-  /// 读取电脑输入框：输入框里显示电脑上那个输入框光标前面已经有的字（打字后问电脑 {"t":"field"}），
-  /// 电脑回的字放进 [pcField]（读不到 = null，就只显示这次打的字）
-  final bool readField;
-  final ValueNotifier<String?>? pcField;
-
-  /// 在"编辑键盘栏"页里改了"读取电脑输入框"
-  final ValueChanged<bool>? onReadChanged;
-
   /// 读、存快捷键列表（存在电脑上，各设备共用）
   final RemoteApi? api;
 
@@ -667,31 +648,17 @@ class KeyboardPanel extends StatefulWidget {
   State<KeyboardPanel> createState() => _KeyboardPanelState();
 }
 
-/// 打字时键盘上方的快捷键栏。打的字直接出现在电脑上正在用的输入框里；
-/// 打字时（设置里"打字时显示输入框"开着）快捷键那一排换成一个输入框，看得见正在拼的拼音和刚打出去的字
-/// （字照样边打边发），停下来 [typingIdle] 后换回快捷键。
-/// 键盘栏可以收起成右边两个小按钮，不挡电脑上的输入框；按键高度手机、iPad 都一样（设置里可调），放不下就左右滑
+/// 打字时键盘上方的快捷键栏。打的字直接出现在电脑上正在用的输入框里
+/// （实时画面会把画面往上顶，让电脑上那个输入框露在键盘上面，看得见打了什么）。
+/// 键盘栏可以收起成右边两个小按钮；按键高度手机、iPad 都一样（设置里可调），放不下就左右滑
 class _KeyboardPanelState extends State<KeyboardPanel> {
-  // 输入框里永远留一个看不见的字符：这样输入框"空了"还能按删除键，我们就知道要发退格
+  // 收字的输入框（1×1 看不见）里永远留一个看不见的字符：这样输入框"空了"还能按删除键，我们就知道要发退格
   static const _sentinel = '\u200B';
   final _controller = TextEditingController(text: _sentinel);
   final _focus = FocusNode();
-  // 接字的输入框换位置（显示 / 不显示输入框、展开 / 收起键盘栏）时不能重建，不然手机键盘会收起来
+  // 收字的输入框在展开 / 收起键盘栏时不能重建，不然手机键盘会收起来
   final _fieldKey = GlobalKey();
   bool _resetting = false;
-  String _echo = ''; // 刚打出去的字（输入框里灰色显示，最多留一小段）
-  bool _typing = false; // 正在打字：快捷键换成输入框
-  Timer? _idle;
-  // 读取电脑输入框：电脑回来的字（光标前面一段）+ 问过之后又打的字
-  String? _pcText;
-  String _sinceRead = '';
-  Timer? _readTimer;
-
-  /// 打字停下来多久问一次电脑输入框里有什么（电脑那边要先把字打进去）
-  static const readDelay = Duration(milliseconds: 250);
-
-  /// 停下来多久换回快捷键
-  static const typingIdle = Duration(milliseconds: 2500);
   final _held = <String>{}; // 按住的修饰键（Ctrl / Alt / Shift / Win），下一个按键会带上它们
   List<Shortcut> _shortcuts = ShortcutStore.cached ?? ShortcutStore.defaults();
 
@@ -702,7 +669,6 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
   void initState() {
     super.initState();
     _controller.addListener(_onChanged);
-    widget.pcField?.addListener(_onPcField);
     _reset();
     WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
     ShortcutStore.load(widget.api).then((l) {
@@ -712,37 +678,9 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
 
   @override
   void dispose() {
-    _idle?.cancel();
-    _readTimer?.cancel();
-    widget.pcField?.removeListener(_onPcField);
     _controller.dispose();
     _focus.dispose();
     super.dispose();
-  }
-
-  @override
-  void didUpdateWidget(KeyboardPanel old) {
-    super.didUpdateWidget(old);
-    if (old.pcField != widget.pcField) {
-      old.pcField?.removeListener(_onPcField);
-      widget.pcField?.addListener(_onPcField);
-    }
-  }
-
-  void _onPcField() {
-    if (!mounted || !_typing || !widget.readField) return;
-    setState(() => _pcText = widget.pcField!.value);
-  }
-
-  /// 过一会儿问电脑：那个输入框里光标前面有什么
-  void _scheduleRead() {
-    if (!widget.readField || !widget.showInput || widget.pcField == null) return;
-    _readTimer?.cancel();
-    _readTimer = Timer(readDelay, () {
-      if (!mounted || !_typing) return;
-      _sinceRead = '';
-      widget.send({'t': 'field'});
-    });
   }
 
   void _reset() {
@@ -757,17 +695,10 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
   void _onChanged() {
     if (_resetting) return;
     final v = _controller.value;
-    // 正在用输入法拼字（比如拼音还没选字）：先不发，输入框亮出来看得见拼音
-    if (v.composing.isValid && !v.composing.isCollapsed) {
-      _startTyping(hold: true);
-      return;
-    }
+    // 正在用输入法拼字（比如拼音还没选字）：先不发，选好字再发
+    if (v.composing.isValid && !v.composing.isCollapsed) return;
     final text = v.text;
-    if (text == _sentinel) {
-      // 拼到一半全删掉了：之前打的字也没了就马上换回快捷键，不然过一会儿再换
-      if (_typing) _echo.isEmpty ? _stopTyping() : _startTyping();
-      return;
-    }
+    if (text == _sentinel) return;
     if (!text.contains(_sentinel)) {
       // 看不见的字符被删掉了 = 按了退格
       final typed = text;
@@ -789,9 +720,6 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
       _key([s.toLowerCase()]);
     } else {
       widget.send({'t': 'text', 's': s});
-      _addEcho(s);
-      _startTyping();
-      _scheduleRead();
     }
   }
 
@@ -800,63 +728,10 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
     final all = [..._held, ...keys.where((k) => !_held.contains(k))];
     widget.send({'t': 'key', 'k': all});
     if (combo) setState(_held.clear);
-    // 输入框里刚打的字跟着变：退格删一个；回车 / 组合键（复制粘贴之类）就清掉、换回快捷键
-    if (!widget.showInput) return;
-    if (!combo && keys.length == 1 && keys.first == 'backspace') {
-      if (_echo.isNotEmpty) setState(() => _echo = _echo.characters.skipLast(1).toString());
-      if (_sinceRead.isNotEmpty) {
-        _sinceRead = _sinceRead.characters.skipLast(1).toString();
-      } else if (_pcText case final t? when t.isNotEmpty) {
-        setState(() => _pcText = t.characters.skipLast(1).toString());
-      }
-      _scheduleRead();
-      // 打的字全删光了：马上换回快捷键
-      if (_typing) _echo.isEmpty ? _stopTyping() : _startTyping();
-    } else {
-      _stopTyping();
-    }
-  }
-
-  /// 输入框亮出来（快捷键藏起来）；停下来一会儿再换回去。hold = 正在拼字，拼完之前不换回去
-  void _startTyping({bool hold = false}) {
-    if (!widget.showInput) return;
-    _idle?.cancel();
-    if (!hold) _idle = Timer(typingIdle, _stopTyping);
-    if (!_typing) setState(() => _typing = true);
-  }
-
-  void _stopTyping() {
-    _idle?.cancel();
-    if (!mounted || (!_typing && _echo.isEmpty)) return;
-    // 还在拼字：等拼完
-    final v = _controller.value;
-    if (v.composing.isValid && !v.composing.isCollapsed) return;
-    _readTimer?.cancel();
-    setState(() {
-      _typing = false;
-      _echo = '';
-      _pcText = null;
-      _sinceRead = '';
-    });
-  }
-
-  void _addEcho(String s) {
-    if (!widget.showInput) return;
-    _sinceRead += s;
-    final all = (_echo + s).replaceAll('\n', ' ').characters;
-    setState(() => _echo = all.length > 60 ? all.skip(all.length - 60).toString() : all.toString());
   }
 
   Future<void> _edit() async {
-    final r = await showShortcutEditor(
-      context,
-      widget.api,
-      _shortcuts,
-      showInput: widget.showInput,
-      onShowInput: widget.onInputChanged,
-      readField: widget.onReadChanged == null ? null : widget.readField,
-      onReadField: widget.onReadChanged,
-    );
+    final r = await showShortcutEditor(context, widget.api, _shortcuts);
     if (!mounted) return;
     if (r != null) setState(() => _shortcuts = r);
     _focus.requestFocus(); // 编辑时键盘给了编辑页，回来接着打字
@@ -890,19 +765,15 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
     Widget side(LineIcon icon, String tip, VoidCallback onTap, {Key? key}) =>
         KeyCap(key: key, icon: icon, tooltip: tip, scale: k, ghost: true, onTap: onTap);
 
-    // 真正收字的输入框。没在打字时 1×1 看不见；打字时占掉快捷键那一排（键盘栏收起时也出来，浮在画面上），
-    // 前面灰色的是刚打出去的字
-    final boxed = widget.showInput && _typing;
-    final fontSize = 15.0 * k.clamp(0.7, 1.3);
+    // 真正收字的输入框：1×1 看不见（打的字直接出现在电脑上的输入框里）
     final field = TextField(
       key: _fieldKey,
       controller: _controller,
       focusNode: _focus,
       autocorrect: false,
       enableSuggestions: false,
-      showCursor: boxed,
-      cursorColor: Colors.white,
-      style: TextStyle(color: Colors.white, fontSize: fontSize),
+      showCursor: false,
+      style: const TextStyle(color: Colors.transparent),
       decoration: const InputDecoration.collapsed(hintText: ''),
       keyboardType: TextInputType.multiline,
       maxLines: 1,
@@ -911,55 +782,6 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
         _key(['enter']);
         _focus.requestFocus();
       },
-    );
-    // 两种样子之间换来换去，输入框靠 _fieldKey 原样搬过去，键盘不会收
-    final echoStyle = TextStyle(color: Colors.white60, fontSize: fontSize);
-    // 读到了电脑输入框：显示电脑那边光标前面的字（加上刚打、电脑还没回的）；读不到就显示这次打的字
-    final pc = widget.readField ? _pcText : null;
-    final echoText = (pc != null ? pc + _sinceRead : _echo).replaceAll('\n', ' ');
-    final inputBox = Container(
-      key: const ValueKey('keyboard-input'),
-      height: h,
-      padding: EdgeInsets.symmetric(horizontal: 8 * k),
-      decoration: BoxDecoration(
-        // 半透明黑（和顶部工具栏一样），一圈淡淡的边
-        color: Colors.black54,
-        borderRadius: BorderRadius.circular(7 * k),
-        border: Border.all(color: const Color(0x1FFFFFFF), width: 0.8),
-      ),
-      child: LayoutBuilder(
-        builder: (context, c) {
-          final tp = TextPainter(
-            text: TextSpan(text: echoText, style: echoStyle),
-            textDirection: TextDirection.ltr,
-            maxLines: 1,
-          )..layout();
-          final long = tp.width > c.maxWidth * 0.6;
-          tp.dispose();
-          final echo = Text(
-            echoText,
-            key: const ValueKey('keyboard-echo'),
-            maxLines: 1,
-            softWrap: false,
-            style: echoStyle,
-          );
-          return Row(
-            children: [
-              // 刚打出去的字：短的话拼音紧跟在后面；太长时只看得到最后一段
-              if (long)
-                Expanded(
-                  child: ClipRect(
-                    child: OverflowBox(alignment: Alignment.centerRight, maxWidth: double.infinity, child: echo),
-                  ),
-                )
-              else
-                echo,
-              // 正在拼的拼音显示在这里（光标也在这）
-              if (long) IntrinsicWidth(child: field) else Expanded(child: field),
-            ],
-          );
-        },
-      ),
     );
 
     return Container(
@@ -981,9 +803,7 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
           child: Row(
             children: [
               Expanded(
-                child: boxed
-                    ? inputBox
-                    : _open
+                child: _open
                     // 一整排按自己排的顺序；放不下就左右滑，✎ 在最后面
                     ? SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
@@ -998,7 +818,7 @@ class _KeyboardPanelState extends State<KeyboardPanel> {
                     : SizedBox(height: h),
               ),
               const SizedBox(width: 4),
-              if (!boxed) SizedBox(width: 1, height: 1, child: Opacity(opacity: 0, child: field)),
+              SizedBox(width: 1, height: 1, child: Opacity(opacity: 0, child: field)),
               if (_open)
                 side(LineIcon.chevronDown, '收起键盘栏', () => _setOpen(false), key: const ValueKey('shortcut-collapse'))
               else

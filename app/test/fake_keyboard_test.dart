@@ -61,7 +61,7 @@ void main() {
     expect(c.text, 'a\nb');
   });
 
-  testWidgets('模拟键盘打字：实时画面键盘栏照样把字发到电脑，出现输入框', (t) async {
+  testWidgets('模拟键盘打字：实时画面键盘栏照样把字发到电脑', (t) async {
     t.view.physicalSize = const Size(393, 852);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
@@ -86,7 +86,6 @@ void main() {
       {'t': 'text', 's': 'o'},
       {'t': 'text', 's': 'k'},
     ]);
-    expect(find.byKey(const ValueKey('keyboard-input')), findsOneWidget);
     await tapKey(t, 'backspace');
     expect(sent.last, {
       't': 'key',
