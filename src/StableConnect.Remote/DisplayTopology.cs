@@ -164,6 +164,16 @@ public static class DisplayTopology
         }
     }
 
+    /// <summary>
+    /// 显示器断电 / 拔掉 / 接回来：Windows 会按系统设置里存的布局把桌面重排一遍，坐标又和系统存的布局对上了，
+    /// 之前攒下的"挪了多少"作废（不清掉的话点击会偏出去一整块屏）。重新设主屏时从 0 算。
+    /// 进画面前记下的原来布局照旧留着，看完还按它恢复
+    /// </summary>
+    public static void ExternalChange()
+    {
+        lock (Lock) shiftX = shiftY = 0;
+    }
+
     /// <summary>过一会儿恢复（中途重连时不用来回切）</summary>
     public static void ScheduleRestore(TimeSpan delay, Action<string> log)
     {

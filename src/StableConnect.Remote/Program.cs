@@ -584,6 +584,7 @@ try
 {
     await app.StartAsync();
     ScreenStream.KeepChanged(Log); // 虚拟屏驱动常驻：开机后先把驱动开好
+    ScreenStream.WatchStray(Log);
 }
 catch (Exception e)
 {

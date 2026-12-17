@@ -135,14 +135,20 @@ public static class WindowOrder
     }
 
     /// <summary>"退出后窗口放回原样"开着没有（没设过 = 开）</summary>
-    static bool RestoreEnabled(string? dev)
+    static bool RestoreEnabled(string? dev) => Flag(dev, "restore");
+
+    /// <summary>"显示器重新通电后窗口放回原处"开着没有（没设过 = 开）</summary>
+    public static bool MonitorBackEnabled(string? dev) => Flag(dev, "monitorBack");
+
+    /// <summary>"画面"页里按设备存的开关（没设过 = 开）</summary>
+    static bool Flag(string? dev, string key)
     {
         try
         {
             var path = PrefsPath(dev);
             if (!File.Exists(path)) return true;
             using var doc = JsonDocument.Parse(File.ReadAllText(path));
-            return !(doc.RootElement.TryGetProperty("restore", out var r) && r.ValueKind == JsonValueKind.False);
+            return !(doc.RootElement.TryGetProperty(key, out var r) && r.ValueKind == JsonValueKind.False);
         }
         catch { return true; }
     }

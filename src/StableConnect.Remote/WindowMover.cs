@@ -27,15 +27,27 @@ public static class WindowMover
     static CancellationTokenSource? loop, restoreTimer;
     static readonly int ownPid = Environment.ProcessId;
 
+    // 看完放回时有显示器不在（断电 / 拔掉了）：窗口原来在它上面的话放不回去，Windows 会把它们挤到别的屏上。
+    // 记下原来的位置，那块显示器接回来后再放一次（一直等到它回来；"画面"页里的"显示器重新通电后窗口放回原处"关了就不等）
+    static string[] monitorsAtStart = [];
+    static readonly Dictionary<IntPtr, WINDOWPLACEMENT> waiting = new();
+    static string[] waitingFor = [];
+    static bool watching;
+    static string? device; // 正在看的是哪台设备（iPhone / iPad / 界面编辑器，开关按设备存）
+    static Action<string>? waitLog;
+
     public static bool Active { get { lock (Lock) return loop != null; } }
 
     /// <summary>开始（或换一块目标屏幕）：现有窗口马上挪过去，之后每秒检查新窗口</summary>
-    public static void Start(IntPtr monitor, Action<string> log)
+    public static void Start(IntPtr monitor, string? dev, Action<string> log)
     {
+        device = dev;
         CancelRestore();
         int n;
         lock (Lock)
         {
+            // 刚开始看：记下电脑现在接着哪些显示器（上次还有窗口等着显示器回来的话，按那时候的算）
+            if (loop == null && moved.Count == 0) monitorsAtStart = waiting.Count > 0 ? waitingFor : VirtualDisplay.RealMonitors();
             target = monitor;
             n = SweepLocked();
             if (loop == null)
@@ -92,9 +104,59 @@ public static class WindowMover
                 var off = WorkspaceOffset(h);
                 if (Place(h, m.Original, m.Original.rcNormalPosition.Offset(off.X, off.Y))) n++;
             }
+            var missing = monitorsAtStart.Except(VirtualDisplay.RealMonitors(), StringComparer.OrdinalIgnoreCase).Any();
+            if (missing && WindowOrder.MonitorBackEnabled(device))
+            {
+                foreach (var (h, m) in moved)
+                    if (IsWindow(h)) waiting[h] = m.Original;
+                waitingFor = monitorsAtStart;
+                waitLog = log;
+                if (!watching)
+                {
+                    watching = true;
+                    Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
+                }
+            }
             moved.Clear();
         }
         log($"窗口：放回原处 {n} 个");
+        if (waiting.Count > 0) log("窗口：有显示器不在（断电或拔掉了），等它接回来再把窗口放回原处");
+    }
+
+    /// <summary>显示设置变了：等着的显示器都接回来了，就把窗口放回看画面之前的位置</summary>
+    static void OnDisplayChanged(object? sender, EventArgs e)
+    {
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(3000); // 显示器刚接回来，等 Windows 把桌面排好
+            int n = 0;
+            Action<string>? log;
+            lock (Lock)
+            {
+                log = waitLog;
+                // 关掉的窗口不用等了；都关掉了就不用再看
+                foreach (var dead in waiting.Keys.Where(k => !IsWindow(k)).ToList()) waiting.Remove(dead);
+                if (waiting.Count == 0) { StopWatchingLocked(); return; }
+                if (loop != null) return; // 正在看画面：看完放回时会用这些原来的位置
+                if (waitingFor.Except(VirtualDisplay.RealMonitors(), StringComparer.OrdinalIgnoreCase).Any()) return;
+                foreach (var h in ZOrder().Where(waiting.ContainsKey).Reverse().ToList())
+                {
+                    var wp = waiting[h];
+                    var off = WorkspaceOffset(h);
+                    if (Place(h, wp, wp.rcNormalPosition.Offset(off.X, off.Y))) n++;
+                }
+                waiting.Clear();
+                StopWatchingLocked();
+            }
+            log?.Invoke($"窗口：显示器接回来了，放回原处 {n} 个");
+        });
+    }
+
+    static void StopWatchingLocked()
+    {
+        if (!watching) return;
+        watching = false;
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
     }
 
     static void CancelRestore() => Interlocked.Exchange(ref restoreTimer, null)?.Cancel();
@@ -114,7 +176,8 @@ public static class WindowMover
             if (moved.TryGetValue(h, out var m) && m.Count >= 3) continue;
             var wp = Placement(h);
             if (wp == null) continue;
-            if (m == null) moved[h] = m = new Moved { Original = wp.Value };
+            // 上次看完还在等显示器回来的窗口：原来的位置用那时记下的（不是现在被挤过去的位置）
+            if (m == null) moved[h] = m = new Moved { Original = waiting.Remove(h, out var old) ? old : wp.Value };
             m.Count++;
             if (MoveTo(h, wp.Value, dst)) n++;
         }

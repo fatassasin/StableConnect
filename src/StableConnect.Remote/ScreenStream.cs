@@ -117,6 +117,12 @@ public static class ScreenStream
         });
     }
 
+    /// <summary>遥控器启动时调用：没人看时虚拟屏幕被 Windows 放回桌面的话再拿掉（见 VirtualDisplay.WatchStray）</summary>
+    public static void WatchStray(Action<string> log)
+    {
+        VirtualDisplay.WatchStray(() => { lock (Gate) return current != null; }, log);
+    }
+
     public static void Warm(int width, int height, Action<string> log)
     {
         lock (Gate) { if (current != null) return; } // 已经在看了
@@ -179,6 +185,9 @@ public static class ScreenStream
         readonly string ffmpegPath;
         readonly Action<string> log;
         readonly SemaphoreSlim captureGate = new(1, 1);
+        string[]? monitorsSeen;                 // 上次准备屏幕时电脑接着哪些真显示器（断电 / 插拔后要重新设主屏、对准点击）
+        int displayGen;                         // 显示设置一会儿变好几次：只处理最后一次
+        EventHandler? displayChanged;
         RTCDataChannel? channel;
         InputInjector? input;
         Process? ffmpeg;
@@ -231,6 +240,11 @@ public static class ScreenStream
             rate = new StreamRate(options.Mbps, options.Fps, options.FixedFps);
             pacer = new SendPacer(rate.Current.Kbps);
             firstPath = NetPath.LookupAsync(phoneIp);
+            if (options.Virtual)
+            {
+                displayChanged = (_, _) => OnDisplayChanged();
+                Microsoft.Win32.SystemEvents.DisplaySettingsChanged += displayChanged;
+            }
             // 虚拟屏幕现在就开始准备，不等连接建好（建连接时手机和电脑来回几趟，这段时间正好用来开屏）
             if (options.Virtual)
             {
@@ -677,7 +691,21 @@ public static class ScreenStream
                 // 分辨率、窗口都没变（只改缩放，或者手机在鼠标 / 触屏之间切换、要不要在画面里画鼠标变了）：
                 // 屏幕不用重新准备。缩放直接改（画面尺寸不变，桌面会自己重新排版）；
                 // 鼠标要不要画是抓屏的参数，只重开一下抓屏（第一帧就是完整画面），不提示"正在准备"
-                if (!first && screen != null && ffmpeg != null && soloSame && screen.Width == size.Item1 && screen.Height == size.Item2)
+                // 电脑的显示器变了（断电 / 拔掉 / 接回来）：Windows 把桌面重排过了，虚拟屏幕多半不再是主屏，
+                // 点击位置也对不上了。整个重新准备一遍（设主屏、挪窗口、对准点击）
+                bool monitorsChanged = false;
+                if (options.Virtual && !first && monitorsSeen != null)
+                {
+                    var now = VirtualDisplay.RealMonitors();
+                    if (!now.SequenceEqual(monitorsSeen, StringComparer.OrdinalIgnoreCase))
+                    {
+                        log($"显示器：电脑的显示器变了（{monitorsSeen.Length} 块 → {now.Length} 块，断电或插拔），重新设主屏、对准点击位置");
+                        monitorsSeen = now;
+                        DisplayTopology.ExternalChange();
+                        monitorsChanged = true;
+                    }
+                }
+                if (!first && !monitorsChanged && screen != null && ffmpeg != null && soloSame && screen.Width == size.Item1 && screen.Height == size.Item2)
                 {
                     if (options.Virtual) SetVirtualScale(screen, target.Scale);
                     else screen = MainDisplay.Apply(target.W, target.H, target.Scale, log);
@@ -755,6 +783,7 @@ public static class ScreenStream
 
                 if (input == null) input = new InputInjector(screen, log);
                 else input.SetTarget(screen);
+                if (options.Virtual) monitorsSeen = VirtualDisplay.RealMonitors();
 
                 if (first && (options.Adapt || options.AutoTop))
                 {
@@ -818,7 +847,7 @@ public static class ScreenStream
         /// <summary>把电脑上的窗口挪到虚拟屏幕 / 放回原处（显示器都不动）</summary>
         void ApplyWindows(VirtualDisplay.Screen s, bool solo)
         {
-            if (solo) WindowMover.Start(s.HMonitor, log);
+            if (solo) WindowMover.Start(s.HMonitor, options.Device, log);
             else if (WindowMover.Active) WindowMover.RestoreNow(log);
             soloApplied = solo;
         }
@@ -919,6 +948,25 @@ public static class ScreenStream
             try { if (!p.HasExited) p.Kill(); } catch { }
             if (pump != null) await Task.WhenAny(pump, Task.Delay(3000));
             pump = null;
+        }
+
+        /// <summary>
+        /// Windows 的显示设置变了（自己设主屏、换分辨率也会触发）：等 2 秒稳定下来，
+        /// 只有电脑接着的真显示器变了（断电 / 拔掉 / 接回来）才重新准备屏幕
+        /// </summary>
+        void OnDisplayChanged()
+        {
+            if (closed != 0) return;
+            int gen = Interlocked.Increment(ref displayGen);
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(2000);
+                if (closed != 0 || gen != Volatile.Read(ref displayGen)) return;
+                var seen = monitorsSeen;
+                if (seen == null || VirtualDisplay.RealMonitors().SequenceEqual(seen, StringComparer.OrdinalIgnoreCase)) return;
+                try { await RestartCaptureAsync(first: false); }
+                catch (Exception e) { log("看屏幕：显示器变了以后重新准备失败 " + e.Message); }
+            });
         }
 
         static string SafeExitCode(Process p) { try { return p.ExitCode.ToString(); } catch { return "?"; } }
@@ -1039,6 +1087,7 @@ public static class ScreenStream
         public void Close(string reason, bool now = false)
         {
             if (Interlocked.Exchange(ref closed, 1) != 0) return;
+            if (displayChanged != null) Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= displayChanged;
             log($"看屏幕：结束（{reason}）");
             // 手机确实不看了：窗口最先放回（关视频、关连接有时要一秒多，别让窗口等着）
             if (now && options.Virtual) WindowMover.RestoreNow(log);

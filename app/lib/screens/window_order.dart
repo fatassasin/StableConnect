@@ -47,6 +47,7 @@ class _WindowOrderSectionState extends State<WindowOrderSection> {
 
   /// 退出实时画面后，把窗口的前后顺序（和前台窗口）放回进画面前的样子（只管还开着的窗口）
   bool _restore = true;
+  bool _monitorBack = true; // 显示器断电 / 拔掉时退出了画面：它接回来后把窗口放回原处
   String? _error;
 
   @override
@@ -66,6 +67,7 @@ class _WindowOrderSectionState extends State<WindowOrderSection> {
       if (!mounted) return;
       setState(() {
         _restore = m?['restore'] as bool? ?? true;
+        _monitorBack = m?['monitorBack'] as bool? ?? true;
         _entries = [
           for (final a in order)
             _Entry(
@@ -194,6 +196,7 @@ class _WindowOrderSectionState extends State<WindowOrderSection> {
       api
           .savePrefs(_prefsName, {
             'restore': _restore,
+            'monitorBack': _monitorBack,
             'order': [for (final e in _entries) e.app],
             'names': {for (final e in _entries) e.app: e.name},
             'tabs': {
@@ -244,6 +247,20 @@ class _WindowOrderSectionState extends State<WindowOrderSection> {
                     : (v) {
                         Sfx.press();
                         _restore = v;
+                        _save();
+                      },
+              ),
+            ),
+            NeuRow(
+              title: '显示器重新通电后窗口放回原处',
+              trailing: NeuToggle(
+                key: const ValueKey('monitor-back'),
+                value: _monitorBack,
+                onChanged: widget.api == null
+                    ? null
+                    : (v) {
+                        Sfx.press();
+                        _monitorBack = v;
                         _save();
                       },
               ),

@@ -37,6 +37,7 @@ public static class VirtualDisplay
     static readonly SemaphoreSlim Gate = new(1, 1);
     static CancellationTokenSource? offTimer;
     static CancellationTokenSource? driverOffTimer;
+    static int strayGen;
 
     /// 看完后虚拟屏幕马上从桌面拿掉，驱动再留这么久：这段时间里再看，直接接回桌面（一瞬间），
     /// 不用等管理员小帮手开驱动（要 3–5 秒，偶尔更久）
@@ -151,8 +152,43 @@ public static class VirtualDisplay
                 else await RunHelperAsync("off");
             }
             catch (Exception e) { log("虚拟屏幕：关闭失败 " + e.Message); }
-            finally { Gate.Release(); }
+            finally
+            {
+                Interlocked.CompareExchange(ref offTimer, null, cts); // 这次"过一会儿关"办完了
+                Gate.Release();
+            }
         });
+    }
+
+    /// <summary>
+    /// 没人看时虚拟屏幕不该留在桌面上。但显示器断电再接回来（或插拔）时，Windows 会按它存的那份布局重排桌面，
+    /// 那份布局里虚拟屏幕可能是接着的，于是它又回到桌面上，贴边小工具、新窗口都可能跑过去。
+    /// 所以显示设置一变就看一眼：没人在看、也没有"过一会儿关"在等着，却还接在桌面上，就再拿掉。
+    /// inUse = 现在有人在看实时画面
+    /// </summary>
+    public static void WatchStray(Func<bool> inUse, Action<string> log)
+    {
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (_, _) => Check();
+        Check(); // 遥控器刚启动时也看一眼（上次退出后它可能已经被放回桌面了）
+
+        void Check()
+        {
+            int gen = Interlocked.Increment(ref strayGen);
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(3000); // 显示设置一会儿变好几次：等稳定下来，只看最后一次
+                if (gen != Volatile.Read(ref strayGen) || !IsInstalled) return;
+                if (!await Gate.WaitAsync(0)) return; // 正在开 / 关虚拟屏幕
+                try
+                {
+                    if (inUse() || Volatile.Read(ref offTimer) != null || Find() == null) return;
+                    log("虚拟屏幕：没人在看却又回到了桌面上（显示器断电再接回来时 Windows 放回去的），拿掉");
+                    if (Detach(log)) ScheduleDriverOff(log);
+                }
+                catch (Exception e) { log("虚拟屏幕：拿掉失败 " + e.Message); }
+                finally { Gate.Release(); }
+            });
+        }
     }
 
     /// <summary>从桌面拿掉之后，驱动过 Standby 再关（这期间又有人看就取消）</summary>
@@ -357,6 +393,24 @@ public static class VirtualDisplay
                 throw new TimeoutException("虚拟屏幕没有出现");
             await Task.Delay(250);
         }
+    }
+
+    /// <summary>
+    /// 接在桌面上的真显示器（不含虚拟屏幕），比如 \\.\DISPLAY1。显示器断电 / 拔掉时它就不在这里了，
+    /// 拿来看"电脑的显示器有没有变"
+    /// </summary>
+    public static string[] RealMonitors()
+    {
+        var list = new List<string>();
+        for (int i = 0; i < 128; i++)
+        {
+            var dd = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
+            if (!EnumDisplayDevicesW(null, i, ref dd, 0)) break;
+            if ((dd.StateFlags & 1) == 0 || (dd.StateFlags & 8) != 0 || dd.DeviceString == AdapterName) continue; // 没接到桌面 / 镜像用的假设备 / 虚拟屏幕
+            list.Add(dd.DeviceName);
+        }
+        list.Sort(StringComparer.OrdinalIgnoreCase);
+        return list.ToArray();
     }
 
     public static Screen? Find()
