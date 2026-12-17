@@ -50,6 +50,19 @@ static class PcMute
         }
     }
 
+    /// <summary>
+    /// 默认扬声器换了（音箱断电又接回来之类）：还有人要电脑静音、我们又还没静音过真音箱的话，把现在的默认扬声器静音。
+    /// 已经静音过的那台不动（它断电时我们没法取消静音，接回来后照旧静音着，看完再恢复）
+    /// </summary>
+    public static void Refresh()
+    {
+        lock (gate)
+        {
+            try { if (wanting.Count > 0 && mutedId == null) Mute(); }
+            catch (Exception e) { log("声音：电脑静音失败 " + e.Message); }
+        }
+    }
+
     static void ReleaseAll()
     {
         lock (gate)

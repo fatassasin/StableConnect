@@ -67,6 +67,17 @@ sealed class PcAudio : IDisposable
     }
 
     /// <summary>开始录、开始发；电脑没有声卡 / 录不了时返回 null（只写一行运行记录，画面照常）</summary>
+    /// <summary>电脑现在的默认扬声器（设备编号）；读不了返回 null</summary>
+    public static string? DefaultSpeakerId()
+    {
+        try
+        {
+            using var dev = AudioDevices.Enumerator.GetDefaultAudioEndpoint(NAudio.CoreAudioApi.DataFlow.Render, NAudio.CoreAudioApi.Role.Multimedia);
+            return dev.ID;
+        }
+        catch { return null; }
+    }
+
     public static PcAudio? Start(Action<uint, byte[]> send, Action<string> log, bool hold = false)
     {
         // 默认扬声器停在虚拟线 Reach speaker 上、真音箱又回来了的话，先换回真音箱

@@ -34,6 +34,15 @@ public static class WindowMover
     static string[] waitingFor = [];
     static bool watching;
     static string? device; // 正在看的是哪台设备（iPhone / iPad / 界面编辑器，开关按设备存）
+
+    // 看画面时显示器断电 / 插拔：Windows 会重排桌面，虚拟屏幕上的窗口被挪、前后顺序也乱了。
+    // 所以每秒记一次虚拟屏幕上的窗口（位置、是不是最大化、前后顺序、前台是谁）；显示器一变就不再更新（留着变之前的样子），
+    // 重新设好主屏后照着它放回去
+    sealed record Kept(IntPtr H, RECT Rect, bool Max);
+    static List<Kept> layout = [];
+    static IntPtr layoutFg;
+    static string[]? layoutMonitors;
+    static DateTime frozenAt; // 显示器变了的时间；default = 没在等
     static Action<string>? waitLog;
 
     public static bool Active { get { lock (Lock) return loop != null; } }
@@ -62,7 +71,15 @@ public static class WindowMover
                         lock (Lock)
                         {
                             if (cts.IsCancellationRequested) return;
-                            try { SweepLocked(); } catch { }
+                            try
+                            {
+                                if (!LayoutFrozenLocked())
+                                {
+                                    SweepLocked();
+                                    RememberLayoutLocked();
+                                }
+                            }
+                            catch { }
                         }
                     }
                 });
@@ -118,9 +135,86 @@ public static class WindowMover
                 }
             }
             moved.Clear();
+            layout = [];
+            layoutMonitors = null;
+            frozenAt = default;
         }
         log($"窗口：放回原处 {n} 个");
         if (waiting.Count > 0) log("窗口：有显示器不在（断电或拔掉了），等它接回来再把窗口放回原处");
+    }
+
+    /// <summary>显示器刚变过、还没放回（这时不挪窗口、不更新记下的样子）；等了 15 秒还没人来放就算了</summary>
+    static bool LayoutFrozenLocked()
+    {
+        var now = VirtualDisplay.RealMonitors();
+        if (frozenAt != default)
+        {
+            if (DateTime.UtcNow - frozenAt < TimeSpan.FromSeconds(15)) return true;
+            frozenAt = default;
+            layoutMonitors = now;
+            return false;
+        }
+        if (layoutMonitors != null && !now.SequenceEqual(layoutMonitors, StringComparer.OrdinalIgnoreCase))
+        {
+            frozenAt = DateTime.UtcNow;
+            return true;
+        }
+        layoutMonitors = now;
+        return false;
+    }
+
+    static void RememberLayoutLocked()
+    {
+        if (target == IntPtr.Zero) return;
+        var list = new List<Kept>();
+        foreach (var h in ZOrder())
+        {
+            if (!IsCandidate(h) || IsIconic(h) || MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) != target) continue;
+            if (GetWindowRect(h, out var r)) list.Add(new Kept(h, r, IsZoomed(h)));
+        }
+        layout = list;
+        layoutFg = GetForegroundWindow();
+    }
+
+    /// <summary>
+    /// 显示器断电 / 插拔、重新设好主屏之后调用：虚拟屏幕上的窗口放回显示器变之前的位置和前后顺序，原来的前台窗口放回前台
+    /// </summary>
+    public static void RestoreLayout(Action<string> log)
+    {
+        int n = 0;
+        IntPtr fg;
+        lock (Lock)
+        {
+            if (frozenAt == default) return;
+            frozenAt = default;
+            layoutMonitors = VirtualDisplay.RealMonitors();
+            var work = WorkArea(target);
+            // 从下往上放，每个都放到最上面，放完前后顺序就和原来一样
+            for (int i = layout.Count - 1; i >= 0; i--)
+            {
+                var k = layout[i];
+                if (!IsWindow(k.H) || IsIconic(k.H)) continue;
+                if (k.Max)
+                {
+                    if (MonitorFromWindow(k.H, MONITOR_DEFAULTTONEAREST) != target && work.Width > 0)
+                        SetWindowPos(k.H, IntPtr.Zero, work.Left, work.Top, work.Width, work.Height, SWP_NOACTIVATE);
+                    else
+                        SetWindowPos(k.H, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+                else
+                {
+                    var r = k.Rect;
+                    SetWindowPos(k.H, IntPtr.Zero, r.Left, r.Top, r.Width, r.Height, SWP_NOACTIVATE);
+                    // 缩放不一样的屏之间挪过时程序会自己改大小：再摆一次
+                    if (GetWindowRect(k.H, out var now) && (now.Left != r.Left || now.Top != r.Top || now.Width != r.Width || now.Height != r.Height))
+                        SetWindowPos(k.H, IntPtr.Zero, r.Left, r.Top, r.Width, r.Height, SWP_NOZORDER | SWP_NOACTIVATE);
+                }
+                n++;
+            }
+            fg = layoutFg;
+        }
+        if (fg != IntPtr.Zero && IsWindow(fg) && !IsIconic(fg)) WindowOrder.BringToFront(fg);
+        log($"窗口：虚拟屏幕上的 {n} 个窗口放回显示器变之前的位置和前后顺序");
     }
 
     /// <summary>显示设置变了：等着的显示器都接回来了，就把窗口放回看画面之前的位置</summary>
@@ -316,7 +410,7 @@ public static class WindowMover
 
     const int SW_SHOWMINNOACTIVE = 7, SW_SHOWNA = 8;
     const uint GW_OWNER = 4, MONITOR_DEFAULTTOPRIMARY = 1, MONITOR_DEFAULTTONEAREST = 2;
-    const uint SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10;
+    const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10;
     const int GWL_EXSTYLE = -20, DWMWA_CLOAKED = 14;
     const long WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000, WS_EX_NOACTIVATE = 0x8000000;
 
@@ -333,6 +427,7 @@ public static class WindowMover
     [DllImport("user32.dll")] static extern bool GetWindowPlacement(IntPtr h, ref WINDOWPLACEMENT wp);
     [DllImport("user32.dll")] static extern bool SetWindowPlacement(IntPtr h, ref WINDOWPLACEMENT wp);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hgt, uint flags);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
     [DllImport("user32.dll")] static extern IntPtr MonitorFromRect(ref RECT r, uint flags);
     [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT p, uint flags);

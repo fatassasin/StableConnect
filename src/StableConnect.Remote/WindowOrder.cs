@@ -225,7 +225,7 @@ public static class WindowOrder
     }
 
     /// <summary>把窗口设成前台（借用当前前台窗口的输入队列，Windows 才允许后台程序这样做）</summary>
-    static bool BringToFront(IntPtr h)
+    internal static bool BringToFront(IntPtr h)
     {
         var fg = GetForegroundWindow();
         if (fg == h) return true;

@@ -32,6 +32,9 @@ public sealed class InputInjector : IDisposable
     readonly Dictionary<long, Contact> contacts = new();
     long lastTouchTick;
     Timer? touchKeepAlive;
+    Timer? cursorCheck;               // 手指都抬起后看一眼光标停在哪
+    int lastUpX, lastUpY;             // 最后抬起的手指在哪（桌面坐标）
+    int cursorLogs;                   // 最多记几条，免得刷屏
 
     sealed class Contact { public uint Slot; public int X, Y; public bool Primary; public bool Updated; }
 
@@ -246,6 +249,30 @@ public sealed class InputInjector : IDisposable
             contacts.Remove(id);
         }
         if (frame.Count > 0) Inject(frame);
+        if (contacts.Count == 0 && frame.Count > 0)
+        {
+            var last = frame[^1].C;
+            lastUpX = last.X; lastUpY = last.Y;
+            cursorCheck ??= new Timer(_ => CheckCursor());
+            cursorCheck.Change(150, Timeout.Infinite);
+        }
+    }
+
+    // 触摸时光标是藏着的，但它的位置还在。要是它停在被看那块屏幕的最上沿，网页 / 全屏程序会以为鼠标
+    // 移到了顶上，一直把顶部的栏放下来。手指都抬起后看一眼：停在最上沿就挪到最后点的地方（真触摸屏也是这样）。
+    void CheckCursor()
+    {
+        lock (gate)
+        {
+            if (contacts.Count > 0 || !GetCursorPos(out var p)) return;
+            bool top = Inside(p.X, p.Y) && p.Y <= target.Y + 1;
+            if ((cursorLogs == 0 || top) && cursorLogs < 5)
+            {
+                cursorLogs++;
+                log($"触摸：手指抬起后光标在 ({p.X},{p.Y})，点的地方 ({lastUpX},{lastUpY}){(top ? "；光标停在屏幕最上沿，挪到点的地方" : "")}");
+            }
+            if (top) MoveTo(lastUpX, lastUpY);
+        }
     }
 
     const uint MaxContacts = 10;
@@ -398,6 +425,8 @@ public sealed class InputInjector : IDisposable
         {
             touchKeepAlive?.Dispose();
             touchKeepAlive = null;
+            cursorCheck?.Dispose();
+            cursorCheck = null;
             ReleaseAllTouches();
             if (touchDevice != IntPtr.Zero) { DestroySyntheticPointerDevice(touchDevice); touchDevice = IntPtr.Zero; }
         }

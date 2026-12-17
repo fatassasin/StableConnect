@@ -188,6 +188,8 @@ public static class ScreenStream
         string[]? monitorsSeen;                 // 上次准备屏幕时电脑接着哪些真显示器（断电 / 插拔后要重新设主屏、对准点击）
         int displayGen;                         // 显示设置一会儿变好几次：只处理最后一次
         EventHandler? displayChanged;
+        readonly System.Threading.Timer speakerWatch; // 每 2 秒看一下电脑的默认扬声器换没换
+        string? speakerId;
         RTCDataChannel? channel;
         InputInjector? input;
         Process? ffmpeg;
@@ -240,6 +242,7 @@ public static class ScreenStream
             rate = new StreamRate(options.Mbps, options.Fps, options.FixedFps);
             pacer = new SendPacer(rate.Current.Kbps);
             firstPath = NetPath.LookupAsync(phoneIp);
+            speakerWatch = new System.Threading.Timer(_ => WatchSpeaker(), null, 2000, 2000);
             if (options.Virtual)
             {
                 displayChanged = (_, _) => OnDisplayChanged();
@@ -528,6 +531,38 @@ public static class ScreenStream
             else if (micStarted) Send(new { t = "mic", ok = true, device = mic?.MicName ?? "CABLE Output" });
         }
 
+        /// <summary>
+        /// 电脑的默认扬声器换了（音箱接在显示器上，显示器一断电音箱就没了，Windows 换成别的扬声器；接回来又换回去）：
+        /// 正在录的电脑声音跟着旧扬声器断了，手机上就没声音。重新开始录；要静音的话把新的默认扬声器静音
+        /// </summary>
+        void WatchSpeaker()
+        {
+            try
+            {
+                if (closed != 0) return;
+                var id = PcAudio.DefaultSpeakerId();
+                if (id == null || id == speakerId) return;
+                bool firstLook = speakerId == null;
+                speakerId = id;
+                if (firstLook) return;
+                bool restarted = false;
+                lock (soundGate)
+                {
+                    if (closed != 0) return;
+                    if (audio != null)
+                    {
+                        audio.Dispose();
+                        audio = null;
+                        restarted = true;
+                    }
+                }
+                if (restarted) log("声音：电脑的默认扬声器换了（音箱断电或接回来），重新开始录电脑的声音");
+                ApplySound();
+                PcMute.Refresh();
+            }
+            catch (Exception e) { log("声音：换扬声器后重新录失败 " + e.Message); }
+        }
+
         /// <summary>手机请求里 Opus 声音的编号（没有 = null）</summary>
         static int? OpusPayloadType(string sdp) =>
             Regex.Match(sdp, @"a=rtpmap:(\d+) opus/48000", RegexOptions.IgnoreCase) is { Success: true } m
@@ -754,6 +789,7 @@ public static class ScreenStream
                     }
                     var tPrimary = clock.Elapsed.TotalSeconds;
                     ApplyWindows(screen, target.Solo);
+                    if (monitorsChanged && target.Solo) WindowMover.RestoreLayout(log);
                     if (closed != 0) { UndoAfterClose(); return; }
                     scaleChanged |= SetVirtualScale(screen, target.Scale); // 设主屏后万一又被改回去，再设一次（一样就什么都不做）
                     // 缩放刚改过：等窗口、任务栏按新缩放排好再开始抓，手机上第一眼就是排好的样子
@@ -1088,6 +1124,7 @@ public static class ScreenStream
         {
             if (Interlocked.Exchange(ref closed, 1) != 0) return;
             if (displayChanged != null) Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= displayChanged;
+            speakerWatch.Dispose();
             log($"看屏幕：结束（{reason}）");
             // 手机确实不看了：窗口最先放回（关视频、关连接有时要一秒多，别让窗口等着）
             if (now && options.Virtual) WindowMover.RestoreNow(log);
