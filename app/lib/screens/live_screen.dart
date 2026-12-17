@@ -421,6 +421,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       _stopSnapshots();
       _connectedAt = null;
       _connected = false;
+      _resetAudioWatch();
       _screenW = _screenH = 0;
     });
 
@@ -879,6 +880,54 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     }
     if (_sessionMode != null) m['mode'] = _sessionMode!;
     _send(m);
+    _watchAudio(m['rx'] as num?, m['play'] as num?, m['tx'] as num?);
+  }
+
+  num? _lastRx, _lastPlay, _lastTx; // 上一次（3 秒前）的声音统计
+  int _audioKicks = 0; // 这个连接里已经重启过几次声音模块
+  bool _audioKicking = false;
+
+  void _resetAudioWatch() {
+    _lastRx = _lastPlay = _lastTx = null;
+    _audioKicks = 0;
+  }
+
+  /// iPhone / iPad：声音模块偶尔没起来（多见于 App 刚闪退 / 被划掉又马上回到实时画面）：
+  /// 电脑的声音一直收到却一秒都没放出来，或者麦克风开着却一包都没发出去，之后整个连接都没声音。
+  /// 看到这样就把声音模块重启一下（麦克风静音来回切一下，插件就会把声音模块重建），每个连接最多两次
+  void _watchAudio(num? rx, num? play, num? tx) {
+    final lastRx = _lastRx, lastPlay = _lastPlay, lastTx = _lastTx;
+    _lastRx = rx;
+    _lastPlay = play;
+    _lastTx = tx;
+    if (widget.preview || !Platform.isIOS || _inBackground || _audioKicking || _audioKicks >= 2) return;
+    final at = _connectedAt;
+    if (at == null || DateTime.now().difference(at) < const Duration(seconds: 5)) return;
+    final playDead =
+        _prefs.pcAudio &&
+        rx != null &&
+        lastRx != null &&
+        rx - lastRx > 50 &&
+        play != null &&
+        lastPlay != null &&
+        play - lastPlay <= 0;
+    final micDead = _micStream != null && tx != null && lastTx != null && tx - lastTx <= 0;
+    if (!playDead && !micDead) return;
+    _audioKicks++;
+    unawaited(_kickAudio());
+  }
+
+  Future<void> _kickAudio() async {
+    _audioKicking = true;
+    final muted = _micStream == null;
+    try {
+      await Helper.setMicrophoneMuted(!muted);
+      await Helper.setMicrophoneMuted(muted);
+    } catch (_) {
+      // 设不了就算了，不影响画面
+    }
+    _lastRx = _lastPlay = _lastTx = null; // 重启后重新看
+    _audioKicking = false;
   }
 
   // ── 设置 ───────────────────────────────────────────────────────────────

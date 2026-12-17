@@ -59,10 +59,15 @@ public static class ScreenStream
         var ffmpeg = FindFfmpeg() ?? throw new InvalidOperationException("找不到 tools\\ffmpeg\\ffmpeg.exe");
         if (options.Virtual && !VirtualDisplay.IsInstalled)
             throw new InvalidOperationException("电脑上没装虚拟屏幕驱动，请先运行 tools\\VirtualDisplay\\install.ps1");
-        var session = new Session(bindIp, phoneIp, options, ffmpeg, log, offerSdp);
+        // 先收拾旧连接，再建新的：旧连接收拾时会定"半分钟后关虚拟屏幕"，新连接一建就开始准备屏幕、
+        // 顺手取消这个定时。以前顺序反了（先建新的再收拾旧的），定时取消不掉，半分钟后虚拟屏幕被关、画面卡住
+        //（App 重开或闪退后马上回到实时画面时就会这样）
         Session? old;
-        lock (Gate) { old = current; current = session; }
+        lock (Gate) { old = current; current = null; }
         old?.Close("有新的连接");
+        var session = new Session(bindIp, phoneIp, options, ffmpeg, log, offerSdp);
+        lock (Gate) { old = current; current = session; }
+        old?.Close("有新的连接"); // 极少见：两个连接同时进来
         try
         {
             return await session.AnswerAsync(offerSdp);
