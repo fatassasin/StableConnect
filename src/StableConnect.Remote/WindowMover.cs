@@ -302,6 +302,9 @@ public static class WindowMover
     /// </summary>
     static bool Place(IntPtr h, WINDOWPLACEMENT wp, RECT normal)
     {
+        // 看画面时被关掉、只是藏起来了的窗口（比如关到托盘的 Claude）不碰：
+        // 改它的位置会顺带把它重新显示出来，变成一个点不动的空窗口
+        if (!IsWindowVisible(h)) return false;
         var off = WorkspaceOffset(h);
         wp.length = Marshal.SizeOf<WINDOWPLACEMENT>();
         wp.rcNormalPosition = normal.Offset(-off.X, -off.Y);

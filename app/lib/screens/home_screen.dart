@@ -407,8 +407,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           await _run((a) => a.sleep());
         }
       case 'shutdown':
-        if (await _confirm('60 秒后关机？', '在倒计时结束前可以点“取消关机”。', '关机')) {
-          await _run((a) => a.shutdown(delaySeconds: 60));
+        if (await _confirm('5 秒后关机？', '5 秒内可以点“取消关机”，再点一次“关机”就马上关。', '关机')) {
+          await _run((a) => a.shutdown(delaySeconds: 5));
         }
       case 'shutdown-cancel':
         return _run((a) => a.cancelShutdown());

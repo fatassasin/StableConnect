@@ -8,7 +8,7 @@
 #   2. 打包界面编辑器（电脑上的手机模拟器），放到 publish\editor
 #   3. 停掉正在运行的遥控器（会先把屏幕设置改回原样），换成新版本
 #   4. 第一次安装时，把开发版遥控器的配置（令牌）搬过来，手机不用重新填
-#   5. 设为开机自动启动，然后在后台启动它
+#   5. 设为开机自动启动（计划任务，登录后以管理员身份运行；第一次会弹一次 Windows 确认框），然后在后台启动它
 #
 # 可选参数：
 #   -NoEditor   不打包界面编辑器（只更新遥控器，快很多）
@@ -27,6 +27,14 @@ $RemoteDir = Join-Path $Root 'publish\remote'
 $Staging = Join-Path $Root 'publish\remote.new'
 $EditorDir = Join-Path $Root 'publish\editor'
 $Exe = Join-Path $RemoteDir 'StableConnect.Remote.exe'
+$TaskName = 'StableConnect 遥控器'
+
+# 计划任务在、启动的是这个 exe、以管理员身份运行
+function TaskReady {
+    $t = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    return $t -and $t.State -ne 'Disabled' -and $t.Principal.RunLevel -eq 'Highest' -and
+        @($t.Actions | Where-Object { $_.Execute -ieq $Exe }).Count -gt 0
+}
 
 function Step([string]$text) { Write-Host ""; Write-Host "== $text" -ForegroundColor Cyan }
 
@@ -78,11 +86,13 @@ if ($running.Count -eq 0) {
     while ((Get-Process StableConnect.Remote -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
         Start-Sleep -Milliseconds 300
     }
-    # 老版本（有黑色窗口的那种）不认识 --quit，只能直接关掉
+    # 老版本（有黑色窗口的那种）不认识 --quit，只能直接关掉；管理员身份的这里关不掉，交给计划任务去停
     $left = @(Get-Process StableConnect.Remote -ErrorAction SilentlyContinue)
     if ($left.Count -gt 0) {
-        $left | Stop-Process -Force
-        Start-Sleep -Milliseconds 500
+        $left | Stop-Process -Force -ErrorAction SilentlyContinue
+        schtasks /end /tn $TaskName 2>&1 | Out-Null
+        Start-Sleep -Milliseconds 800
+        if (Get-Process StableConnect.Remote -ErrorAction SilentlyContinue) { throw '旧的遥控器关不掉（它是管理员身份）：请在任务栏右下角它的图标上点"退出"，再运行一次' }
     }
     Write-Host '已停止'
 }
@@ -120,15 +130,34 @@ if (-not (Test-Path (Join-Path $data 'config.json'))) {
 
 # ── 5. 开机自启 + 启动 ──────────────────────────────────────────────────────
 Step '设为开机自动启动'
-$p = Start-Process -FilePath $Exe -ArgumentList '--enable-autostart' -Wait -WindowStyle Hidden -PassThru
-$run = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name StableConnect -ErrorAction SilentlyContinue
-if ($p.ExitCode -ne 0 -or -not $run -or $run.StableConnect -notlike "*$Exe*") { throw '设置开机自动启动失败' }
-Write-Host '已设好（登录 Windows 后自动在后台运行；任务管理器的"启动应用"里可以关掉）'
+if (-not (TaskReady)) {
+    # 建计划任务要管理员身份：弹一次 Windows 确认框（以后再装就不用了）
+    Write-Host '要以管理员身份运行遥控器，Windows 会弹一个确认框，请点"是"'
+    try {
+        Start-Process -FilePath $Exe -ArgumentList '--enable-autostart' -Verb RunAs -Wait -WindowStyle Hidden
+    } catch {
+        Write-Warning '没有同意：遥控器还是普通身份运行（手机点不了任务管理器这类管理员窗口）'
+    }
+}
+if (TaskReady) {
+    Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name StableConnect -ErrorAction SilentlyContinue
+    Write-Host '已设好（登录 Windows 后以管理员身份在后台运行，不弹确认框；计划任务里叫"StableConnect 遥控器"）'
+} else {
+    $p = Start-Process -FilePath $Exe -ArgumentList '--enable-autostart' -Wait -WindowStyle Hidden -PassThru
+    $run = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name StableConnect -ErrorAction SilentlyContinue
+    if ($p.ExitCode -ne 0 -or -not $run -or $run.StableConnect -notlike "*$Exe*") { throw '设置开机自动启动失败' }
+    Write-Host '已设好（登录 Windows 后自动在后台运行，普通身份；任务管理器的"启动应用"里可以关掉）'
+}
 
 if (-not $NoStart) {
     Step '启动遥控器'
-    # 用资源管理器来启动，这样关掉这个命令行窗口也不会把遥控器一起关掉
-    Start-Process explorer.exe -ArgumentList "`"$Exe`""
+    # 有计划任务就用它启动（管理员身份、不弹确认框）；没有就用资源管理器启动，
+    # 这样关掉这个命令行窗口也不会把遥控器一起关掉
+    if (TaskReady) {
+        schtasks /run /tn $TaskName | Out-Null
+    } else {
+        Start-Process explorer.exe -ArgumentList "`"$Exe`""
+    }
     $deadline = (Get-Date).AddSeconds(20)
     do { Start-Sleep -Milliseconds 500 } until ((Get-Process StableConnect.Remote -ErrorAction SilentlyContinue) -or (Get-Date) -gt $deadline)
     Start-Sleep -Seconds 2

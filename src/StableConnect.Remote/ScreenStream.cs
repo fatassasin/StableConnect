@@ -988,7 +988,11 @@ public static class ScreenStream
             // 编码参数：
             //   h264_nvenc     NVIDIA 显卡硬件编码；p1 + ull + zerolatency = 最低延迟
             //   baseline/bf 0  不用 B 帧，手机收到一帧就能马上显示
-            //   cbr + bufsize  码率稳定，单帧不会突然变得特别大
+            //   vbr + cq       画质封顶的可变码率：画面不动时画质停在完整画面那一档，不会每个完整画面先糊后清
+            //                  （以前用固定码率，画面不动时后面的帧越补越清楚，下一个完整画面又掉回去，暗的画面特别明显）；
+            //                  画面在动时码率顶到上限，和固定码率一样。顺带画面不动时省很多流量
+            //   bufsize        单帧不会突然变得特别大
+            //   码率按 92% 给   可变码率短时间会冲过上限一点，留出余量免得排队变卡
             //   g              每 2 秒一个完整画面（关键帧），丢包后最多 2 秒自动恢复（选了"丢包后恢复更快"是 1 秒）
             //   hevc_nvenc     选了 H.265 时用它，参数一样（main 档次，同样不用 B 帧）
             //   flv            每帧前面写明长度，读完一帧马上发（见 FlvVideoReader）；flush_packets 每帧立刻写出来
@@ -1001,7 +1005,7 @@ public static class ScreenStream
                 hevc
                     ? "-c:v hevc_nvenc -preset p1 -tune ull -zerolatency 1 -profile:v main -bf 0"
                     : "-c:v h264_nvenc -preset p1 -tune ull -zerolatency 1 -profile:v baseline -bf 0",
-                $"-rc cbr -b:v {kbps}k -maxrate {kbps}k -bufsize {kbps / fps * 2}k",
+                $"-rc vbr -cq {(kbps >= 10000 ? 19 : 22)} -b:v {kbps * 92 / 100}k -maxrate {kbps * 92 / 100}k -bufsize {kbps * 92 / 100 / fps * 2}k",
                 $"-g {fps * (o.FastRecover ? 1 : 2)} -forced-idr 1",
                 "-flush_packets 1 -f flv -flvflags no_duration_filesize -");
 

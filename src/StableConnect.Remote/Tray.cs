@@ -1,7 +1,8 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using System.Security.Principal;
 using Microsoft.Win32;
 
 namespace StableConnect.Remote;
@@ -327,32 +328,112 @@ sealed class LogWindow : Form
 }
 
 /// <summary>
-/// 开机自启：在"当前用户"的启动项（注册表 HKCU\...\Run）里写一条。
-/// 只对你自己的账号生效、不需要管理员权限，登录 Windows 后自动运行（遥控器必须在登录后运行）。
-/// 任务管理器的"启动应用"页里也能看到、关掉它。
+/// 开机自启，两种方式：
+///   - 计划任务"StableConnect 遥控器"：登录后以管理员身份运行（手机才能点任务管理器这类管理员窗口），
+///     不弹确认框。建这个任务要管理员身份（安装脚本第一次会弹一次 Windows 确认框）。
+///   - 老方式：当前用户的启动项（注册表 HKCU\...\Run），普通身份运行。
+/// 有计划任务就用计划任务，同时删掉启动项（不然会开两遍）。
 /// </summary>
 static class AutoStart
 {
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string Name = "StableConnect";
+    public const string TaskName = "StableConnect 遥控器";
 
     static string Command => $"\"{Environment.ProcessPath}\" --autostart";
 
     /// <summary>开机启动的是不是"现在这个"遥控器</summary>
-    public static bool IsOn
+    public static bool IsOn => TaskIsOn() || RunKeyIsOn();
+
+    /// <summary>计划任务在、开着、启动的是现在这个 exe</summary>
+    public static bool TaskIsOn()
     {
-        get
-        {
-            using var key = Registry.CurrentUser.OpenSubKey(RunKey);
-            return string.Equals(key?.GetValue(Name) as string, Command, StringComparison.OrdinalIgnoreCase);
-        }
+        var (code, xml) = Schtasks("/query", "/tn", TaskName, "/xml");
+        if (code != 0) return false;
+        // 输出按控制台代码页编码，路径里的中文可能读歪，只核对文件名
+        return xml.Contains(Path.GetFileName(Environment.ProcessPath!), StringComparison.OrdinalIgnoreCase)
+            && !xml.Contains("<Enabled>false</Enabled>", StringComparison.OrdinalIgnoreCase)
+            && xml.Contains("HighestAvailable", StringComparison.OrdinalIgnoreCase);
+    }
+
+    static bool RunKeyIsOn()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(RunKey);
+        return string.Equals(key?.GetValue(Name) as string, Command, StringComparison.OrdinalIgnoreCase);
     }
 
     public static void Set(bool on)
     {
         using var key = Registry.CurrentUser.CreateSubKey(RunKey);
-        if (on) key.SetValue(Name, Command);
-        else key.DeleteValue(Name, throwOnMissingValue: false);
+        if (!on)
+        {
+            key.DeleteValue(Name, throwOnMissingValue: false);
+            if (Elevation.IsElevated) Schtasks("/delete", "/tn", TaskName, "/f");
+            else Schtasks("/change", "/tn", TaskName, "/disable");
+            return;
+        }
+        if (Elevation.IsElevated && CreateTask())
+        {
+            key.DeleteValue(Name, throwOnMissingValue: false);
+            return;
+        }
+        if (TaskIsOn()) { key.DeleteValue(Name, throwOnMissingValue: false); return; }
+        key.SetValue(Name, Command);
+    }
+
+    static bool CreateTask()
+    {
+        string user = WindowsIdentity.GetCurrent().Name;
+        string Esc(string v) => System.Security.SecurityElement.Escape(v)!;
+        string exe = Environment.ProcessPath!;
+        // 优先级 4 = 普通（计划任务默认 7 = 低于普通，看画面会卡）；不限运行时间；用电池也照常运行
+        string xml = $"""
+            <?xml version="1.0" encoding="UTF-16"?>
+            <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+              <RegistrationInfo><Description>Reach 遥控器：登录 Windows 后以管理员身份在后台运行</Description></RegistrationInfo>
+              <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{Esc(user)}</UserId></LogonTrigger></Triggers>
+              <Principals><Principal id="Author"><UserId>{Esc(user)}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+              <Settings>
+                <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+                <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+                <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+                <AllowHardTerminate>true</AllowHardTerminate>
+                <StartWhenAvailable>false</StartWhenAvailable>
+                <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>
+                <AllowStartOnDemand>true</AllowStartOnDemand>
+                <Enabled>true</Enabled>
+                <Hidden>false</Hidden>
+                <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+                <Priority>4</Priority>
+              </Settings>
+              <Actions Context="Author"><Exec><Command>{Esc(exe)}</Command><Arguments>--autostart</Arguments><WorkingDirectory>{Esc(Path.GetDirectoryName(exe)!)}</WorkingDirectory></Exec></Actions>
+            </Task>
+            """;
+        var file = Path.Combine(Path.GetTempPath(), "stableconnect-task.xml");
+        File.WriteAllText(file, xml, System.Text.Encoding.Unicode);
+        try { return Schtasks("/create", "/tn", TaskName, "/xml", file, "/f").Code == 0; }
+        finally { try { File.Delete(file); } catch { } }
+    }
+
+    static (int Code, string Output) Schtasks(params string[] args)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo("schtasks.exe")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            foreach (var a in args) psi.ArgumentList.Add(a);
+            using var p = Process.Start(psi)!;
+            var output = p.StandardOutput.ReadToEndAsync();
+            p.StandardError.ReadToEnd();
+            p.WaitForExit(10000);
+            return (p.HasExited ? p.ExitCode : -1, output.Result);
+        }
+        catch { return (-1, ""); }
     }
 }
 

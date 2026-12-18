@@ -149,10 +149,10 @@ Future<String?> runPcOp(BuildContext context, RemoteApi api, String op) async {
       case 'sleep':
         if (await confirm('让电脑睡眠？', '睡眠后要在电脑上按键或按电源键唤醒，手机连不上它。', '睡眠')) await api.sleep();
       case 'shutdown':
-        if (await confirm('60 秒后关机？', '倒计时结束前可以点"取消关机 / 重启"。', '关机')) await api.shutdown(delaySeconds: 60);
+        if (await confirm('5 秒后关机？', '5 秒内可以点"取消关机 / 重启"，再点一次"关机"就马上关。', '关机')) await api.shutdown(delaySeconds: 5);
       case 'restart':
-        if (await confirm('60 秒后重启？', '倒计时结束前可以点"取消关机 / 重启"。重启后要等电脑登录进桌面才能再连。', '重启')) {
-          await api.restart(delaySeconds: 60);
+        if (await confirm('5 秒后重启？', '5 秒内可以点"取消关机 / 重启"，再点一次"重启"就马上重启。重启后要等电脑登录进桌面才能再连。', '重启')) {
+          await api.restart(delaySeconds: 5);
         }
       case 'logoff':
         if (await confirm('注销电脑？', '没保存的东西会丢；注销后遥控器也会退出，要在电脑上重新登录才能再连。', '注销')) await api.logoff();

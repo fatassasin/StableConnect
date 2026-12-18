@@ -36,11 +36,26 @@ static class PcActions
     public static void MonitorOff() =>
         Native.PostMessage(Native.HWND_BROADCAST, Native.WM_SYSCOMMAND, Native.SC_MONITORPOWER, 2);
 
-    public static void Shutdown(int delaySeconds) =>
-        RunHidden("shutdown.exe", $"/s /t {delaySeconds} /c \"Reach：手机发起了关机，{delaySeconds} 秒后关机\"");
+    /// <summary>
+    /// 关机 / 重启。已经在倒计时了（手机又按了一次）就不再等：取消倒计时，马上强制关。
+    /// 返回 true = 马上关
+    /// </summary>
+    public static bool Shutdown(int delaySeconds) => PowerOff("/s", "关机", delaySeconds);
 
-    public static void Restart(int delaySeconds) =>
-        RunHidden("shutdown.exe", $"/r /t {delaySeconds} /c \"Reach：手机发起了重启，{delaySeconds} 秒后重启\"");
+    public static bool Restart(int delaySeconds) => PowerOff("/r", "重启", delaySeconds);
+
+    const int ErrorShutdownIsScheduled = 1190;
+
+    static bool PowerOff(string kind, string name, int delaySeconds)
+    {
+        if (delaySeconds > 0 &&
+            RunHidden("shutdown.exe", $"{kind} /t {delaySeconds} /c \"Reach：手机发起了{name}，{delaySeconds} 秒后{name}\"") != ErrorShutdownIsScheduled)
+            return false;
+        RunHidden("shutdown.exe", "/a");
+        // /t 0 不会自动带 /f：加上，没保存的程序也不拦着
+        RunHidden("shutdown.exe", $"{kind} /f /t 0");
+        return true;
+    }
 
     /// <summary>注销当前用户（遥控器也跟着退出，要在电脑上重新登录）</summary>
     public static void Logoff() => RunHidden("shutdown.exe", "/l");
@@ -172,8 +187,16 @@ static class PcActions
 
     // ── 打开程序：只允许打开 config.json 里 Apps 列出的程序 ──────────────
 
-    public static void Launch(string command) =>
-        Process.Start(new ProcessStartInfo(command) { UseShellExecute = true });
+    // 遥控器是管理员身份时，打开的程序也会是管理员身份：改用"桌面"（资源管理器）的身份打开，和你在电脑上双击一样
+    public static void Launch(string command)
+    {
+        if (!Elevation.IsElevated || command.Contains('"'))
+        {
+            Process.Start(new ProcessStartInfo(command) { UseShellExecute = true });
+            return;
+        }
+        Elevation.StartAsDesktopUser($"cmd.exe /d /c start \"\" \"{command}\"");
+    }
 }
 
 /// <summary>

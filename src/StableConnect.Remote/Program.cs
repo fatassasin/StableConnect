@@ -37,9 +37,10 @@ if (args.Contains("--enable-autostart") || args.Contains("--disable-autostart"))
 bool autostarted = args.Contains("--autostart");
 
 // 同一时间只能运行一个遥控器（端口只有一个）
-using var instance = new Mutex(true, @"Local\StableConnect.Remote", out bool firstInstance);
-using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\StableConnect.Remote.Show");
-using var quitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\StableConnect.Remote.Quit");
+// 遥控器是管理员身份时，普通身份的 --quit / 再开一个 也要能打开这几个"信号"，所以显式允许你自己的账号
+using var instance = Elevation.SharedMutex(@"Local\StableConnect.Remote", out bool firstInstance);
+using var showSignal = Elevation.SharedEvent(@"Local\StableConnect.Remote.Show");
+using var quitSignal = Elevation.SharedEvent(@"Local\StableConnect.Remote.Quit");
 if (args.Contains("--quit"))
 {
     if (firstInstance) return; // 本来就没在运行
@@ -174,9 +175,9 @@ api.MapPost("/monitor-off", () => { PcActions.MonitorOff(); return Ok("已关闭
 
 api.MapPost("/shutdown", (int? delay) =>
 {
-    int seconds = Math.Clamp(delay ?? 60, 0, 3600);
-    PcActions.Shutdown(seconds);
-    return Ok($"{seconds} 秒后关机，可以取消");
+    // 最多等 5 秒（老版本 App 会传 60）；倒计时中再按一次 = 马上关
+    int seconds = Math.Clamp(delay ?? 5, 0, 5);
+    return Ok(PcActions.Shutdown(seconds) ? "马上关机" : $"{seconds} 秒后关机，可以取消");
 });
 
 api.MapPost("/shutdown/cancel", () =>
@@ -184,9 +185,8 @@ api.MapPost("/shutdown/cancel", () =>
 
 api.MapPost("/restart", (int? delay) =>
 {
-    int seconds = Math.Clamp(delay ?? 60, 0, 3600);
-    PcActions.Restart(seconds);
-    return Ok($"{seconds} 秒后重启，可以取消");
+    int seconds = Math.Clamp(delay ?? 5, 0, 5);
+    return Ok(PcActions.Restart(seconds) ? "马上重启" : $"{seconds} 秒后重启，可以取消");
 });
 
 // 注销：先回话再注销（注销会把遥控器自己也关掉）
