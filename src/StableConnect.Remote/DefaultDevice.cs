@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using NAudio.CoreAudioApi;
+using NAudio.CoreAudioApi.Interfaces;
 
 /// <summary>
 /// Windows 的默认麦克风 / 默认扬声器别停在虚拟声卡 VB-CABLE（Reach mic / Reach speaker）上。
@@ -9,10 +10,13 @@ using NAudio.CoreAudioApi;
 /// - 默认停在 Reach mic：电脑上的软件都收不到真麦克风的声音；
 /// - 默认停在 Reach speaker：电脑的声音都放进虚拟线，手机麦克风的声音也放在这里，
 ///   录"电脑声音"传给手机时就把手机自己录的声音又传了回去（PcAudio 那边看到这种情况不录）。
+/// 2026-12-18：KEF 音箱关着、打开 HDMI 接的索尼电视，声音却在 Reach speaker 上——以前只在遥控器启动、
+/// 实时画面开始 / 结束时才看一眼，平时被换了没人管；记下的真设备（KEF）不在、真设备又不止一个时也不换。
 /// 做法（麦克风、扬声器各一份）：
-/// - 看到默认是真设备时记下来（data/real-mic.txt、data/real-speaker.txt，遥控器重启也记得）；
-/// - 遥控器启动、进实时画面、实时画面结束时：默认要是成了 VB-CABLE，就换回记下的那个；
-/// - 每次都把默认是谁写进运行记录，下次再被换能看出是什么时候换的。
+/// - 看到默认是真设备时记下来（data/real-mic.txt、data/real-speaker.txt，最近用过的排前面，遥控器重启也记得）；
+/// - 一直听着 Windows 的声音设备变化（插拔、开关、默认被换），加上遥控器启动、进实时画面、实时画面结束时：
+///   默认要是成了 VB-CABLE，就换回记下的、还在的那个；记下的都不在，就换成随便一个在的真设备；
+/// - 默认是谁写进运行记录（换了才写），下次再被换能看出是什么时候换的。
 /// 会议软件里自己选 Reach mic 不受影响（那是软件里的选择，不是 Windows 默认）。
 /// </summary>
 sealed class DefaultDevice
@@ -42,10 +46,35 @@ sealed class DefaultDevice
         dataDir = dir;
         Mic.Check("遥控器启动");
         Speaker.Check("遥控器启动");
+        try { AudioDevices.Enumerator.RegisterEndpointNotificationCallback(Watcher.Instance); }
+        catch (Exception e) { log($"声音设备：没法监听声音设备的变化（{e.Message}），只在遥控器启动、实时画面开始 / 结束时检查"); }
     }
 
+    /// <summary>
+    /// Windows 的声音设备变化通知（插拔、开关、默认被换）。通知是在 Windows 自己的线程上来的，
+    /// 不能在里面再调声音设备的接口，而且一次开关往往连着来好几条：等安静 1.5 秒再检查一次
+    /// </summary>
+    sealed class Watcher : IMMNotificationClient
+    {
+        public static readonly Watcher Instance = new(); // 常驻：被回收了 Windows 回调时就崩
+        readonly System.Threading.Timer timer = new(_ =>
+        {
+            Mic.Check("声音设备变了", quiet: true);
+            Speaker.Check("声音设备变了", quiet: true);
+        });
+
+        void Soon() { try { timer.Change(1500, Timeout.Infinite); } catch { } }
+        public void OnDeviceStateChanged(string deviceId, DeviceState newState) => Soon();
+        public void OnDeviceAdded(string pwstrDeviceId) => Soon();
+        public void OnDeviceRemoved(string deviceId) => Soon();
+        public void OnDefaultDeviceChanged(DataFlow flow, Role role, string defaultDeviceId) => Soon();
+        public void OnPropertyValueChanged(string pwstrDeviceId, PropertyKey key) { } // 音量、名字之类，一直在来，不管
+    }
+
+    string? lastSeen; // 上次看到的默认设备：quiet 时没变就不写运行记录
+
     /// <summary>看一眼默认设备：是真设备就记下；是 VB-CABLE 就换回记下的真设备</summary>
-    public void Check(string when)
+    public void Check(string when, bool quiet = false)
     {
         lock (gate)
         {
@@ -57,32 +86,27 @@ sealed class DefaultDevice
                 if (now == null) return;
                 using (now)
                 {
+                    bool changed = lastSeen != now.ID;
+                    lastSeen = now.ID;
                     if (!IsCable(now))
                     {
-                        if (Saved() != now.ID) File.WriteAllText(SavePath, now.ID);
-                        log($"{noun}：{when}，电脑默认{noun}是 {now.FriendlyName}");
+                        Remember(now.ID);
+                        if (!quiet || changed) log($"{noun}：{when}，电脑默认{noun}是 {now.FriendlyName}");
                         return;
                     }
-                    var id = Saved();
-                    MMDevice? real = null;
-                    try { if (id != null) real = AudioDevices.Enumerator.GetDevice(id); } catch { }
-                    // 还没记过（或者记的那个拔掉了）：电脑上只有一个真设备的话就用它
-                    if (real == null || real.State != DeviceState.Active)
+                    using (var real = PickReal())
                     {
-                        real?.Dispose();
-                        real = OnlyReal();
-                    }
-                    using (real)
-                    {
-                        if (real == null || real.State != DeviceState.Active)
+                        if (real == null)
                         {
-                            log($"{noun}：{when}，电脑默认{noun}是虚拟的 {now.FriendlyName}，原来的真{noun}不在（拔掉了 / 掉线了），没法换回");
+                            if (!quiet || changed)
+                                log($"{noun}：{when}，电脑默认{noun}是虚拟的 {now.FriendlyName}，电脑上没有别的真{noun}在（拔掉了 / 关着），没法换");
                             return;
                         }
                         // 默认设备分三种用途（一般、多媒体、通讯），都换回去
                         var policy = (IPolicyConfig)new PolicyConfigClient();
                         foreach (var role in new[] { 0, 1, 2 })
                             Marshal.ThrowExceptionForHR(policy.SetDefaultEndpoint(real.ID, role));
+                        lastSeen = real.ID;
                         log($"{noun}：{when}，电脑默认{noun}被换成了虚拟的 {now.FriendlyName}，已换回 {real.FriendlyName}");
                     }
                 }
@@ -104,13 +128,21 @@ sealed class DefaultDevice
         catch { return false; }
     }
 
-    /// <summary>电脑上唯一一个真设备（不是 VB-CABLE、也不是别的软件的虚拟声卡）；没有或者不止一个就不猜</summary>
-    MMDevice? OnlyReal()
+    /// <summary>
+    /// 换成谁：记下的真设备里最近用过、现在还在的那个；记下的都不在，就是现在在的真设备里的第一个
+    /// （不是 VB-CABLE、也不是别的软件的虚拟声卡）。一个都没有返回 null
+    /// </summary>
+    MMDevice? PickReal()
     {
         var all = AudioDevices.Enumerator.EnumerateAudioEndPoints(flow, DeviceState.Active).ToList();
         var real = all.Where(d => !IsCable(d) && !LooksVirtual(d)).ToList();
-        foreach (var d in all) if (real.Count != 1 || d != real[0]) d.Dispose();
-        return real.Count == 1 ? real[0] : null;
+        var saved = Saved();
+        MMDevice? pick = null;
+        foreach (var id in saved)
+            if ((pick = real.FirstOrDefault(d => d.ID == id)) != null) break;
+        pick ??= real.FirstOrDefault();
+        foreach (var d in all) if (d != pick) d.Dispose();
+        return pick;
     }
 
     /// <summary>别的软件装的虚拟声卡（比如"UU远程虚拟音频设备"、"Virtual Desktop Audio"）</summary>
@@ -122,9 +154,26 @@ sealed class DefaultDevice
             || d.FriendlyName.Contains("Steam Streaming", StringComparison.OrdinalIgnoreCase);
     }
 
-    string? Saved()
+    /// <summary>记下的真设备，最近用过的在前（以前的文件只有一行，照样读）</summary>
+    List<string> Saved()
     {
-        try { return File.Exists(SavePath) ? File.ReadAllText(SavePath).Trim() : null; } catch { return null; }
+        try
+        {
+            return File.Exists(SavePath)
+                ? File.ReadAllLines(SavePath).Select(l => l.Trim()).Where(l => l.Length > 0).ToList()
+                : [];
+        }
+        catch { return []; }
+    }
+
+    /// <summary>把这个真设备排到最前面，最多记 8 个</summary>
+    void Remember(string id)
+    {
+        var list = Saved();
+        if (list.Count > 0 && list[0] == id) return;
+        list.Remove(id);
+        list.Insert(0, id);
+        try { File.WriteAllLines(SavePath, list.Take(8)); } catch { }
     }
 
     /// <summary>VB-CABLE 的录音端 / 播放端（改了名也认得出：看声卡名）</summary>
