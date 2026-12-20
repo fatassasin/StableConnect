@@ -73,6 +73,7 @@ sealed class PhoneMic : IDisposable
     public static (PhoneMic? Mic, string? Why) Start(Action<string> log)
     {
         DefaultDevice.Mic.Check("打开手机麦克风"); // 记下这时电脑默认麦克风是谁
+        DefaultDevice.Mic.UseReachOnce("打开手机麦克风"); // 这一轮第一次：默认麦克风换成 Reach mic
         try
         {
             var devices = AudioDevices.Enumerator; // 整个遥控器共用一个，不释放

@@ -53,6 +53,9 @@ public static class ScreenStream
     static readonly object Gate = new();
     static Session? current;
 
+    /// <summary>实时画面开着（正在用 Reach）</summary>
+    public static bool Active { get { lock (Gate) return current != null; } }
+
     /// <param name="phoneIp">手机的地址（用来问 Tailscale 现在走的是直连还是中转）</param>
     public static async Task<string> StartAsync(string offerSdp, IPAddress? bindIp, IPAddress? phoneIp, Options options, Action<string> log)
     {
@@ -1202,11 +1205,13 @@ public static class ScreenStream
                 mic = null;
             }
             PcMute.Want(this, false);
-            // 默认麦克风 / 扬声器要是被换成了虚拟声卡（Reach mic / Reach speaker），换回真设备
-            _ = Task.Run(() =>
+            // 默认麦克风 / 扬声器要是被换成了虚拟声卡（Reach mic / Reach speaker），换回真设备。
+            // 等 5 秒：手机切回来、换画质时会马上重新连上，那时还在用 Reach，别把自己选的 Reach speaker 换掉
+            _ = Task.Run(async () =>
             {
-                DefaultDevice.Mic.Check("实时画面结束");
-                DefaultDevice.Speaker.Check("实时画面结束");
+                await Task.Delay(5000);
+                DefaultDevice.Mic.Released("实时画面结束");
+                DefaultDevice.Speaker.Released("实时画面结束");
             });
             try { pc.close(); } catch { }
             pacer.Dispose();

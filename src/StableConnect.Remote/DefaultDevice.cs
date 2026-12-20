@@ -16,6 +16,10 @@ using NAudio.CoreAudioApi.Interfaces;
 /// - 看到默认是真设备时记下来（data/real-mic.txt、data/real-speaker.txt，最近用过的排前面，遥控器重启也记得）；
 /// - 一直听着 Windows 的声音设备变化（插拔、开关、默认被换），加上遥控器启动、进实时画面、实时画面结束时：
 ///   默认要是成了 VB-CABLE，就换回记下的、还在的那个；记下的都不在，就换成随便一个在的真设备；
+/// - 开始用 Reach 时自动切一次：开始传电脑声音时默认扬声器换成 Reach speaker，打开手机麦克风时默认麦克风换成
+///   Reach mic（电脑的声音、麦克风都走手机 / iPad）。只切一次：之后在声音设置里自己换成别的，这一轮不再切回来；
+/// - 正在用 Reach（实时画面开着）时不往真设备换。实时画面结束 5 秒后还没重新连上，才算这一轮用完：换回真设备，
+///   下一轮再自动切一次（手机切出去又回来、换画质这种马上重连的，还算同一轮）；
 /// - 默认是谁写进运行记录（换了才写），下次再被换能看出是什么时候换的。
 /// 会议软件里自己选 Reach mic 不受影响（那是软件里的选择，不是 Windows 默认）。
 /// </summary>
@@ -25,6 +29,9 @@ sealed class DefaultDevice
     public static readonly DefaultDevice Speaker = new(DataFlow.Render, "扬声器", "real-speaker.txt");
 
     static Action<string> log = _ => { };
+
+    /// <summary>正在用 Reach（实时画面开着）：这时默认是 VB-CABLE 也不换</summary>
+    public static Func<bool> InUse = () => false;
     static string dataDir = "";
 
     readonly object gate = new();
@@ -72,6 +79,51 @@ sealed class DefaultDevice
     }
 
     string? lastSeen; // 上次看到的默认设备：quiet 时没变就不写运行记录
+    bool switchedThisRound; // 这一轮用 Reach 已经自动切过了：自己换成别的就不再切
+
+    /// <summary>开始用 Reach：这一轮还没切过的话，把默认设备换成 VB-CABLE（Reach speaker / Reach mic）</summary>
+    public void UseReachOnce(string when)
+    {
+        lock (gate)
+        {
+            if (switchedThisRound) return;
+            switchedThisRound = true;
+            try
+            {
+                MMDevice? now = null;
+                try { now = AudioDevices.Enumerator.GetDefaultAudioEndpoint(flow, Role.Multimedia); } catch (COMException) { }
+                using (now)
+                {
+                    if (now != null && IsCable(now)) return;
+                    if (now != null) Remember(now.ID); // 用完换回它
+                }
+                var all = AudioDevices.Enumerator.EnumerateAudioEndPoints(flow, DeviceState.Active).ToList();
+                var cable = all.FirstOrDefault(IsCable);
+                foreach (var d in all) if (d != cable) d.Dispose();
+                if (cable == null) return;
+                using (cable)
+                {
+                    var policy = (IPolicyConfig)new PolicyConfigClient();
+                    foreach (var role in new[] { 0, 1, 2 })
+                        Marshal.ThrowExceptionForHR(policy.SetDefaultEndpoint(cable.ID, role));
+                    lastSeen = cable.ID;
+                    log($"{noun}：{when}，电脑默认{noun}换成 {cable.FriendlyName}（这一轮只换这一次，自己换成别的不再换回来；用完换回真{noun}）");
+                }
+            }
+            catch (Exception e) { log($"{noun}：{when}，换成 Reach 失败 {e.Message}"); }
+        }
+    }
+
+    /// <summary>这一轮 Reach 用完了（实时画面结束后一直没重连）：换回真设备，下一轮再自动切</summary>
+    public void Released(string when)
+    {
+        lock (gate)
+        {
+            if (InUse()) return;
+            switchedThisRound = false;
+        }
+        Check(when);
+    }
 
     /// <summary>看一眼默认设备：是真设备就记下；是 VB-CABLE 就换回记下的真设备</summary>
     public void Check(string when, bool quiet = false)
@@ -92,6 +144,11 @@ sealed class DefaultDevice
                     {
                         Remember(now.ID);
                         if (!quiet || changed) log($"{noun}：{when}，电脑默认{noun}是 {now.FriendlyName}");
+                        return;
+                    }
+                    if (InUse())
+                    {
+                        if (!quiet || changed) log($"{noun}：{when}，电脑默认{noun}是虚拟的 {now.FriendlyName}，正在用 Reach，不换");
                         return;
                     }
                     using (var real = PickReal())

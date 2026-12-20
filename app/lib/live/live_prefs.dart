@@ -127,6 +127,7 @@ class LivePrefs {
     this.kbBarNoClose = true,
     this.holdDrag = true,
     this.holdMs = 500,
+    this.powerDelay = 5,
     Set<String>? hiddenPresets,
   }) : hiddenPresets = hiddenPresets ?? {},
        barOrder = barOrder ?? [...barItems.keys],
@@ -347,6 +348,9 @@ class LivePrefs {
 
   /// 按住多久（毫秒）才算"按住"
   int holdMs;
+
+  /// 关机 / 重启倒计时几秒（快捷键菜单里直接填，不设上限；0 = 不倒计时，马上关）
+  int powerDelay;
   static const holdMsMin = 100, holdMsMax = 1500;
 
   /// 画质档位 → 码率上限（Mbps）。
@@ -504,6 +508,10 @@ class LivePrefs {
         kbBarNoClose: m['kbnc'] as bool? ?? true,
         holdDrag: m['hdrag'] as bool? ?? true,
         holdMs: range(m['hms'], holdMsMin.toDouble(), holdMsMax.toDouble(), 500).round(),
+        powerDelay: switch (m['pwd']) {
+          final int v when v >= 0 => v,
+          _ => 5,
+        },
         hiddenPresets: {
           for (final h in (m['hide'] as List? ?? []))
             if (h is String) h,
@@ -622,6 +630,7 @@ class LivePrefs {
     'kbnc': kbBarNoClose,
     'hdrag': holdDrag,
     'hms': holdMs,
+    'pwd': powerDelay,
     'hide': hiddenPresets.toList(),
   };
 

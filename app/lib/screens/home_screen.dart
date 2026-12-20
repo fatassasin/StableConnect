@@ -13,6 +13,7 @@ import '../app_settings_sync.dart';
 import '../layout/home_layout.dart';
 import '../layout/layout_editor_screen.dart';
 import '../live/live_prefs.dart';
+import '../live/power_countdown.dart';
 import '../photo_sync.dart';
 import '../live/live_settings_sheet.dart';
 import '../settings.dart';
@@ -407,9 +408,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           await _run((a) => a.sleep());
         }
       case 'shutdown':
-        if (await _confirm('5 秒后关机？', '5 秒内可以点“取消关机”，再点一次“关机”就马上关。', '关机')) {
-          await _run((a) => a.shutdown(delaySeconds: 5));
-        }
+        final seconds = (await LivePrefs.load()).powerDelay;
+        if (!mounted) return;
+        final err = await runPowerOff(context, api, restart: false, seconds: seconds);
+        if (err != null && mounted) _toast(err, error: true);
       case 'shutdown-cancel':
         return _run((a) => a.cancelShutdown());
       case 'vol-down':

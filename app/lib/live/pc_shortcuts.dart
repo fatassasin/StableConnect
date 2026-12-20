@@ -13,6 +13,7 @@ import '../ui/adaptive.dart';
 import '../ui/neu.dart';
 import '../ui/sfx.dart';
 import '../ui/sheet_parts.dart';
+import 'power_countdown.dart';
 import 'shortcuts.dart' show keyLabel, modifierKeys, hardwareKeyName;
 
 // 顶部工具栏"快捷键"（四个方块）：点开是一列常用组合键（显示桌面、切换窗口……），点一个电脑上就按一下。
@@ -117,9 +118,9 @@ bool pcOpKnown(String id) => pcOpFor(id) != null;
 String pcOpLabel(String id) => pcOpFor(id)?.label ?? id;
 String pcOpGroup(String id) => pcOpFor(id)?.group ?? '';
 
-/// 执行一个电脑操作。关机、重启、注销、睡眠先问一次。
+/// 执行一个电脑操作。注销、睡眠先问一次；关机、重启弹倒计时（[powerDelay] 秒）。
 /// 返回出错提示（null = 好了，或者取消了）
-Future<String?> runPcOp(BuildContext context, RemoteApi api, String op) async {
+Future<String?> runPcOp(BuildContext context, RemoteApi api, String op, {int powerDelay = 5}) async {
   Future<bool> confirm(String title, String body, String ok) async =>
       await showDialog<bool>(
         context: context,
@@ -148,12 +149,8 @@ Future<String?> runPcOp(BuildContext context, RemoteApi api, String op) async {
         await api.monitorOff();
       case 'sleep':
         if (await confirm('让电脑睡眠？', '睡眠后要在电脑上按键或按电源键唤醒，手机连不上它。', '睡眠')) await api.sleep();
-      case 'shutdown':
-        if (await confirm('5 秒后关机？', '5 秒内可以点"取消关机 / 重启"，再点一次"关机"就马上关。', '关机')) await api.shutdown(delaySeconds: 5);
-      case 'restart':
-        if (await confirm('5 秒后重启？', '5 秒内可以点"取消关机 / 重启"，再点一次"重启"就马上重启。重启后要等电脑登录进桌面才能再连。', '重启')) {
-          await api.restart(delaySeconds: 5);
-        }
+      case 'shutdown' || 'restart':
+        return await runPowerOff(context, api, restart: op == 'restart', seconds: powerDelay);
       case 'logoff':
         if (await confirm('注销电脑？', '没保存的东西会丢；注销后遥控器也会退出，要在电脑上重新登录才能再连。', '注销')) await api.logoff();
       case 'shutdown-cancel':

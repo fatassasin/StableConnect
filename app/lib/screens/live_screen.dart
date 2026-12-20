@@ -16,6 +16,7 @@ import '../live/live_prefs.dart';
 import '../live/live_settings_sheet.dart';
 import '../live/net_status.dart';
 import '../live/pc_shortcuts.dart';
+import '../live/power_countdown.dart';
 import '../live/pc_volume.dart';
 import '../live/toolbar_items.dart';
 import '../ui/reach_menu.dart';
@@ -1022,7 +1023,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     final op = _pcKeys[i].op;
     if (op != null) {
       // 电脑操作（锁屏、关机、打开程序、剪贴板……）：走遥控器的接口，出错放进设置最上面的提示
-      final err = await runPcOp(context, widget.api, op);
+      final err = await runPcOp(context, widget.api, op, powerDelay: _prefs.powerDelay);
       if (err != null && mounted) unawaited(_showMessage(err));
       return;
     }
@@ -1708,7 +1709,24 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
           onSelected: _runShortcut,
           entries: [
             for (final (i, s) in shown)
-              ReachMenuEntry(i, s.name, icon: s.iconData, detail: s.combo, key: ValueKey('pcs-menu-$i')),
+              ReachMenuEntry(
+                i,
+                s.name,
+                icon: s.iconData,
+                detail: s.combo,
+                key: ValueKey('pcs-menu-$i'),
+                // 关机 / 重启：右边直接填倒计时秒数
+                trailing: s.op == 'shutdown' || s.op == 'restart'
+                    ? PowerDelayField(
+                        key: ValueKey('pcs-delay-$i'),
+                        seconds: _prefs.powerDelay,
+                        onChanged: (v) {
+                          _prefs.powerDelay = v;
+                          _prefs.save(api: widget.api);
+                        },
+                      )
+                    : null,
+              ),
             if (shown.isNotEmpty) const ReachMenuEntry.divider(),
             const ReachMenuEntry(-1, '编辑快捷键…', icon: Icons.edit_outlined, key: ValueKey('pcs-menu-edit')),
           ],

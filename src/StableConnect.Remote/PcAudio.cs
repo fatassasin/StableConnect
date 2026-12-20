@@ -82,6 +82,8 @@ sealed class PcAudio : IDisposable
     {
         // 默认扬声器停在虚拟线 Reach speaker 上、真音箱又回来了的话，先换回真音箱
         DefaultDevice.Speaker.Check("传电脑声音前");
+        // 这一轮第一次传电脑声音：默认扬声器换成 Reach speaker，电脑自己不出声、声音照样传给手机（按程序录，不靠默认扬声器）
+        DefaultDevice.Speaker.UseReachOnce("开始传电脑声音");
         IWaveIn capture;
         string what;
         try

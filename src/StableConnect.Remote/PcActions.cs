@@ -37,31 +37,69 @@ static class PcActions
         Native.PostMessage(Native.HWND_BROADCAST, Native.WM_SYSCOMMAND, Native.SC_MONITORPOWER, 2);
 
     /// <summary>
-    /// 关机 / 重启。已经在倒计时了（手机又按了一次）就不再等：取消倒计时，马上强制关。
+    /// 关机 / 重启。倒计时由遥控器自己默默计（不用 Windows 的 shutdown /t：那个会在电脑上再弹一次提示），
+    /// 倒计时显示在手机上，到点直接强制关。已经在倒计时了（手机又按了一次）就不再等，马上关。
     /// 返回 true = 马上关
     /// </summary>
     public static bool Shutdown(int delaySeconds) => PowerOff("/s", "关机", delaySeconds);
 
     public static bool Restart(int delaySeconds) => PowerOff("/r", "重启", delaySeconds);
 
-    const int ErrorShutdownIsScheduled = 1190;
+    static readonly object powerGate = new();
+    static CancellationTokenSource? pendingPower; // 正在倒计时的关机 / 重启
 
     static bool PowerOff(string kind, string name, int delaySeconds)
     {
-        if (delaySeconds > 0 &&
-            RunHidden("shutdown.exe", $"{kind} /t {delaySeconds} /c \"Reach：手机发起了{name}，{delaySeconds} 秒后{name}\"") != ErrorShutdownIsScheduled)
+        lock (powerGate)
+        {
+            RunHidden("shutdown.exe", "/a"); // 老版本留下的 Windows 倒计时（会在电脑上弹提示）先取消
+            if (pendingPower != null || delaySeconds <= 0)
+            {
+                pendingPower?.Cancel();
+                pendingPower = null;
+                PowerOffNow(kind);
+                return true;
+            }
+            var cts = pendingPower = new CancellationTokenSource();
+            _ = Task.Run(async () =>
+            {
+                var end = DateTime.UtcNow.AddSeconds(delaySeconds);
+                try
+                {
+                    // 秒数不设上限：Task.Delay 一次最多等 24 天多，分段等
+                    for (var left = end - DateTime.UtcNow; left > TimeSpan.Zero; left = end - DateTime.UtcNow)
+                        await Task.Delay(left > TimeSpan.FromDays(1) ? TimeSpan.FromDays(1) : left, cts.Token);
+                }
+                catch (OperationCanceledException) { return; }
+                lock (powerGate)
+                {
+                    if (pendingPower != cts) return;
+                    pendingPower = null;
+                }
+                PowerOffNow(kind);
+            });
             return false;
-        RunHidden("shutdown.exe", "/a");
-        // /t 0 不会自动带 /f：加上，没保存的程序也不拦着
-        RunHidden("shutdown.exe", $"{kind} /f /t 0");
-        return true;
+        }
     }
+
+    // /t 0 不会自动带 /f：加上，没保存的程序也不拦着
+    static void PowerOffNow(string kind) => RunHidden("shutdown.exe", $"{kind} /f /t 0");
 
     /// <summary>注销当前用户（遥控器也跟着退出，要在电脑上重新登录）</summary>
     public static void Logoff() => RunHidden("shutdown.exe", "/l");
 
     /// <summary>shutdown /a 在没有待执行的关机时会返回错误码，这里用返回值告诉调用方</summary>
-    public static bool CancelShutdown() => RunHidden("shutdown.exe", "/a") == 0;
+    public static bool CancelShutdown()
+    {
+        bool had;
+        lock (powerGate)
+        {
+            had = pendingPower != null;
+            pendingPower?.Cancel();
+            pendingPower = null;
+        }
+        return RunHidden("shutdown.exe", "/a") == 0 || had; // 老版本留下的 Windows 倒计时也取消
+    }
 
     static int RunHidden(string file, string args)
     {

@@ -85,6 +85,7 @@ DevicePrefs.Init(dataDir);
 // 手机 App 的新版：自动从 GitHub 下载打包好的安装包
 AppUpdates.Init(dataDir, config.UpdateRepo, Log);
 PcMute.Init(dataDir, Log); // 手机放声音时电脑静音；上次没恢复的先恢复
+DefaultDevice.InUse = () => ScreenStream.Active; // 实时画面开着时自己选的 Reach speaker / Reach mic 不换掉
 DefaultDevice.Init(dataDir, Log); // 默认麦克风 / 扬声器停在虚拟声卡上的话换回真设备
 TailscaleHttps.Init(config.Port, Log);
 PhoneFiles.Init(config, configPath);
@@ -175,8 +176,8 @@ api.MapPost("/monitor-off", () => { PcActions.MonitorOff(); return Ok("已关闭
 
 api.MapPost("/shutdown", (int? delay) =>
 {
-    // 最多等 5 秒（老版本 App 会传 60）；倒计时中再按一次 = 马上关
-    int seconds = Math.Clamp(delay ?? 5, 0, 5);
+    // 倒计时显示在手机上，秒数手机上自己填、不设上限；倒计时中再按一次 = 马上关
+    int seconds = Math.Max(delay ?? 5, 0);
     return Ok(PcActions.Shutdown(seconds) ? "马上关机" : $"{seconds} 秒后关机，可以取消");
 });
 
@@ -185,7 +186,7 @@ api.MapPost("/shutdown/cancel", () =>
 
 api.MapPost("/restart", (int? delay) =>
 {
-    int seconds = Math.Clamp(delay ?? 5, 0, 5);
+    int seconds = Math.Max(delay ?? 5, 0);
     return Ok(PcActions.Restart(seconds) ? "马上重启" : $"{seconds} 秒后重启，可以取消");
 });
 

@@ -4,7 +4,7 @@ import 'sfx.dart';
 
 /// 下拉菜单里的一项。divider = 一条分隔线（其他字段不用）
 class ReachMenuEntry<T> {
-  const ReachMenuEntry(this.value, this.title, {this.detail, this.selected = false, this.icon, this.key})
+  const ReachMenuEntry(this.value, this.title, {this.detail, this.selected = false, this.icon, this.key, this.trailing})
     : divider = false;
   const ReachMenuEntry.divider()
     : value = null,
@@ -13,6 +13,7 @@ class ReachMenuEntry<T> {
       selected = false,
       icon = null,
       key = null,
+      trailing = null,
       divider = true;
 
   final T? value;
@@ -28,6 +29,9 @@ class ReachMenuEntry<T> {
   final IconData? icon;
   final Key? key;
   final bool divider;
+
+  /// 最右边放的小控件（比如关机那一行的倒计时秒数框）
+  final Widget? trailing;
 }
 
 /// 实时画面顶部工具栏用的下拉菜单：深色圆角卡片，在按钮下面弹出，选中的打勾，右边灰色小字。
@@ -104,6 +108,7 @@ class ReachMenuButton<T> extends StatelessWidget {
                     const SizedBox(width: 16),
                     Text(e.detail!, style: const TextStyle(color: Colors.white54, fontSize: 13)),
                   ],
+                  if (e.trailing != null) ...[const SizedBox(width: 12), e.trailing!],
                 ],
               ),
             ),
