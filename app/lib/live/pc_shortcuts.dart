@@ -24,10 +24,10 @@ import 'shortcuts.dart' show keyLabel, modifierKeys, hardwareKeyName;
 /// 一个快捷键：名字、按键（比如 ['ctrl', 'shift', 'esc']）或者一个电脑操作（[op]）、图标、在不在菜单里显示。
 /// 自带的也能删（"恢复默认"能找回来）
 class PcShortcut {
-  PcShortcut(this.name, this.keys, this.icon, {this.on = true, this.op});
+  PcShortcut(this.name, this.keys, this.icon, {this.on = true, this.op, this.delay});
 
   /// 电脑操作（不是按键）
-  PcShortcut.op(String op, {String? name, String? icon, this.on = true})
+  PcShortcut.op(String op, {String? name, String? icon, this.on = true, this.delay})
     : op = op,
       keys = const [],
       name = name ?? pcOpLabel(op),
@@ -41,12 +41,22 @@ class PcShortcut {
   /// 电脑操作的 id（见 [pcOps]；打开程序是 "app:程序名"）。null = 按键
   String? op;
 
+  /// 关机 / 重启：倒计时几秒（在这个快捷键的修改窗口里填；null = 5，0 = 马上关）
+  int? delay;
+
+  int get powerDelay => delay ?? 5;
+
   IconData get iconData => pcShortcutIcon(icon);
 
   /// 菜单右边的灰字：Ctrl+Shift+Esc；电脑操作写它属于哪一类（电源、打开程序……）
-  String get combo => op != null ? pcOpGroup(op!) : keys.map(keyLabel).join('+');
+  /// 关机 / 重启再写倒计时：电源 · 5 秒后
+  String get combo => op == null
+      ? keys.map(keyLabel).join('+')
+      : isPowerOp(op)
+      ? '${pcOpGroup(op!)} · ${powerDelay == 0 ? '马上' : '${powerCountdownText(powerDelay)}后'}'
+      : pcOpGroup(op!);
 
-  Map<String, dynamic> toJson() => {'n': name, 'k': keys, 'i': icon, 'on': on, 'o': ?op};
+  Map<String, dynamic> toJson() => {'n': name, 'k': keys, 'i': icon, 'on': on, 'o': ?op, 'd': ?delay};
 
   static PcShortcut? fromJson(Object? v) {
     if (v is! Map) return null;
@@ -64,11 +74,18 @@ class PcShortcut {
       pcShortcutIconIds.contains(v['i']) ? v['i'] as String : 'star',
       on: v['on'] as bool? ?? true,
       op: op,
+      delay: switch (v['d']) {
+        final int d when d >= 0 && isPowerOp(op) => d,
+        _ => null,
+      },
     );
   }
 
-  PcShortcut copy() => PcShortcut(name, [...keys], icon, on: on, op: op);
+  PcShortcut copy() => PcShortcut(name, [...keys], icon, on: on, op: op, delay: delay);
 }
+
+/// 关机、重启（有倒计时）
+bool isPowerOp(String? op) => op == 'shutdown' || op == 'restart';
 
 // ── 电脑操作（不是按键） ──────────────────────────────────────────────────────
 
@@ -642,6 +659,7 @@ class _PcShortcutDialogState extends State<PcShortcutDialog> {
   late int _opGroup = _op == null ? 0 : max(0, pcOpGroups.indexOf(pcOpGroup(_op!)));
   late bool _nameTouched = widget.initial != null; // 自己改过名字：选别的操作时不覆盖
   late bool _iconTouched = widget.initial != null;
+  late int _delay = widget.initial?.powerDelay ?? 5; // 关机 / 重启的倒计时秒数
   List<String>? _apps; // 电脑上配置的程序（读到之前是 null）
 
   List<String> get _keys => [...modifierKeys.where(_mods.contains), ?_main];
@@ -758,7 +776,15 @@ class _PcShortcutDialogState extends State<PcShortcutDialog> {
       }
       Navigator.pop(
         context,
-        _EditResult(PcShortcut.op(op, name: name.isEmpty ? null : name, icon: _icon, on: widget.initial?.on ?? true)),
+        _EditResult(
+          PcShortcut.op(
+            op,
+            name: name.isEmpty ? null : name,
+            icon: _icon,
+            on: widget.initial?.on ?? true,
+            delay: isPowerOp(op) ? _delay : null,
+          ),
+        ),
       );
       return;
     }
@@ -895,6 +921,32 @@ class _PcShortcutDialogState extends State<PcShortcutDialog> {
           padding: const EdgeInsets.only(top: 10),
           child: Text('还没选操作', style: TextStyle(color: Neu.red, fontSize: 13.5)),
         ),
+      // 关机 / 重启：倒计时秒数，直接填（0 = 马上关）
+      if (isPowerOp(_op)) ...[
+        const SizedBox(height: 14),
+        Container(
+          height: 52,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            color: sheetCardFill,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: sheetCardBorder),
+          ),
+          child: Row(
+            children: [
+              Text('倒计时', style: TextStyle(color: Neu.text, fontSize: 15)),
+              const Spacer(),
+              PowerDelayField(
+                key: const ValueKey('pcs-delay'),
+                seconds: _delay,
+                color: Neu.text,
+                fill: Neu.p.inset,
+                onChanged: (v) => _delay = v,
+              ),
+            ],
+          ),
+        ),
+      ],
     ];
   }
 

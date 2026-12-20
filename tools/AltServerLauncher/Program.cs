@@ -126,7 +126,7 @@ static class Program
     /// <summary>
     /// 看门狗：苹果设备服务（Apple Mobile Device Service）用一阵子会把 Wi-Fi 上的 iPhone 弄丢——
     /// 手机明明在 Wi-Fi 上报着名（_apple-mobdev2），它的设备列表却是空的，AltStore 就续签 / 更新不了。
-    /// 每 30 秒看一次：连着 1 分钟"手机在报名、列表却是空的"，就把整个启动器重启一遍——
+    /// 每 30 秒看一次：连着 1 分钟"配对过的设备在报名、列表里却没有它"（别的设备还在列表里也算），就把整个启动器重启一遍——
     /// 新版 Bonjour、设备服务、AltServer 全部重来（只重启设备服务和 AltServer 不够：本进程里的 Bonjour 会一直坏着）。
     /// 重启了也没找到（比如手机开了"私有 Wi-Fi 地址"）就越隔越久，从 10 分钟起，最多 4 小时。
     /// </summary>
@@ -136,10 +136,10 @@ static class Program
         var (lastHeal, gap, pending) = LoadHealState();
         if (pending)
         {
-            int after = UsbmuxDeviceCount();
-            Log("整个重启后设备服务看到 " + after + " 台设备");
-            gap = after > 0 ? TimeSpan.FromMinutes(10) : TimeSpan.FromTicks(Math.Min(gap.Ticks * 2, TimeSpan.FromHours(4).Ticks));
-            if (after <= 0) Log($"重启也没找到手机（看看手机 Wi-Fi 里的\"私有 Wi-Fi 地址\"是不是又开了），{gap.TotalMinutes:0} 分钟后再试");
+            var still = MissingPhones();
+            Log(still.Count == 0 ? "整个重启后设备服务找到了" : "整个重启后设备服务还是看不到 " + string.Join("、", still));
+            gap = still.Count == 0 ? TimeSpan.FromMinutes(10) : TimeSpan.FromTicks(Math.Min(gap.Ticks * 2, TimeSpan.FromHours(4).Ticks));
+            if (still.Count > 0) Log($"重启也没找到（看看那台设备 Wi-Fi 里的\"私有 Wi-Fi 地址\"是不是又开了），{gap.TotalMinutes:0} 分钟后再试");
             SaveHealState(lastHeal, gap, false);
         }
         int misses = 0;
@@ -147,14 +147,13 @@ static class Program
         {
             try
             {
-                int devices = UsbmuxDeviceCount();
-                bool advertised = devices == 0 && PhoneAdvertised();
-                misses = advertised ? misses + 1 : 0;
+                var missing = MissingPhones();
+                misses = missing.Count > 0 ? misses + 1 : 0;
                 if (misses >= 3 && DateTime.Now - lastHeal > gap)
                 {
                     misses = 0;
                     SaveHealState(DateTime.Now, gap, true);
-                    Log("手机在 Wi-Fi 上，苹果设备服务却看不到它：整个重启（Bonjour、设备服务、AltServer）");
+                    Log($"{string.Join("、", missing)} 在 Wi-Fi 上，苹果设备服务却看不到它：整个重启（Bonjour、设备服务、AltServer）");
                     // 新开一份自己：它会关掉这一份和 AltServer，再全部重新启动（管理员权限跟着继承）
                     var psi = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, WorkingDirectory = AppContext.BaseDirectory };
                     psi.Environment.Remove(PortVar);
@@ -167,8 +166,50 @@ static class Program
         }
     }
 
-    /// <summary>问苹果设备服务（127.0.0.1:27015）现在看得到几台设备；连不上返回 -1</summary>
-    static int UsbmuxDeviceCount()
+    /// <summary>
+    /// 配对过、正在 Wi-Fi 上报名、苹果设备服务的列表里却没有的设备（用 Wi-Fi 地址表示）。
+    /// 设备服务连不上时返回空（那是别的问题，重启 Bonjour 帮不上）。
+    /// </summary>
+    static List<string> MissingPhones()
+    {
+        if (UsbmuxDevices() is not { } listed) return new List<string>();
+        var paired = PairedMacs();
+        var have = new HashSet<string>(listed.Macs, StringComparer.OrdinalIgnoreCase);
+        foreach (var serial in listed.Serials)
+            if (paired.TryGetValue(serial, out var mac)) have.Add(mac);
+        var pairedMacs = new HashSet<string>(paired.Values, StringComparer.OrdinalIgnoreCase);
+        return AdvertisedMacs()
+            .Where(m => (pairedMacs.Count == 0 || pairedMacs.Contains(m)) && !have.Contains(m))
+            .Select(m => paired.FirstOrDefault(kv => string.Equals(kv.Value, m, StringComparison.OrdinalIgnoreCase)).Key is { } s ? $"{s}（{m}）" : m)
+            .ToList();
+    }
+
+    static readonly System.Text.RegularExpressions.Regex MacAt =
+        new(@"([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})@", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>这台电脑配对过的设备：序列号 → Wi-Fi 地址（来自 C:\ProgramData\Apple\Lockdown 里的配对记录）</summary>
+    static Dictionary<string, string> PairedMacs()
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Apple", "Lockdown");
+            foreach (var f in Directory.GetFiles(dir, "*.plist"))
+            {
+                try
+                {
+                    var m = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(f), @"<key>WiFiMACAddress</key>\s*<string>([^<]+)</string>");
+                    if (m.Success) map[Path.GetFileNameWithoutExtension(f)] = m.Groups[1].Value.Trim().ToLowerInvariant();
+                }
+                catch { }
+            }
+        }
+        catch { }
+        return map;
+    }
+
+    /// <summary>问苹果设备服务（127.0.0.1:27015）现在列出了哪些设备：Wi-Fi 连着的带 Wi-Fi 地址，所有的带序列号；连不上返回 null</summary>
+    static (List<string> Macs, List<string> Serials)? UsbmuxDevices()
     {
         try
         {
@@ -190,11 +231,12 @@ static class Program
             var reply = new byte[BitConverter.ToInt32(head, 0) - 16];
             ReadExactly(s, reply);
             var text = System.Text.Encoding.UTF8.GetString(reply);
-            int n = 0, i = 0;
-            while ((i = text.IndexOf("<key>DeviceID</key>", i, StringComparison.Ordinal)) >= 0) { n++; i++; }
-            return n;
+            var macs = MacAt.Matches(text).Select(m => m.Groups[1].Value.ToLowerInvariant()).ToList();
+            var serials = System.Text.RegularExpressions.Regex.Matches(text, @"<key>SerialNumber</key>\s*<string>([^<]+)</string>")
+                .Select(m => m.Groups[1].Value.Trim()).ToList();
+            return (macs, serials);
         }
-        catch { return -1; }
+        catch { return null; }
     }
 
     static void ReadExactly(Stream s, byte[] buf)
@@ -204,11 +246,12 @@ static class Program
     }
 
     /// <summary>
-    /// 局域网里有没有 iPhone 在报"可以无线同步"（_apple-mobdev2._tcp）。
+    /// 局域网里在报"可以无线同步"（_apple-mobdev2._tcp）的设备的 Wi-Fi 地址（报名的名字是"Wi-Fi 地址@…"）。
     /// 从每个局域网地址发一次 mDNS 查询（从临时端口发，对方直接回给我们，不占 5353）。
     /// </summary>
-    static bool PhoneAdvertised()
+    static HashSet<string> AdvertisedMacs()
     {
+        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var query = new byte[] { 0x12, 0x34, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0 }
             .Concat(EncodeName("_apple-mobdev2._tcp.local")).Concat(new byte[] { 0, 12, 0, 1 }).ToArray();
         foreach (var addr in LanAddresses())
@@ -227,15 +270,16 @@ static class Program
                     {
                         var from = new IPEndPoint(IPAddress.Any, 0);
                         var data = u.Receive(ref from);
-                        if (data.Length > 12 && System.Text.Encoding.ASCII.GetString(data).Contains("apple-mobdev2") && !from.Address.Equals(addr))
-                            return true;
+                        var text = System.Text.Encoding.ASCII.GetString(data);
+                        if (data.Length > 12 && text.Contains("apple-mobdev2") && !from.Address.Equals(addr))
+                            foreach (System.Text.RegularExpressions.Match m in MacAt.Matches(text)) found.Add(m.Groups[1].Value.ToLowerInvariant());
                     }
                     catch (SocketException) { }
                 }
             }
             catch { }
         }
-        return false;
+        return found;
     }
 
     static byte[] EncodeName(string name) =>

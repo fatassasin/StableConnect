@@ -13,6 +13,7 @@ import '../app_settings_sync.dart';
 import '../layout/home_layout.dart';
 import '../layout/layout_editor_screen.dart';
 import '../live/live_prefs.dart';
+import '../live/pc_shortcuts.dart' show PcShortcutStore;
 import '../live/power_countdown.dart';
 import '../photo_sync.dart';
 import '../live/live_settings_sheet.dart';
@@ -408,7 +409,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           await _run((a) => a.sleep());
         }
       case 'shutdown':
-        final seconds = (await LivePrefs.load()).powerDelay;
+        // 倒计时用快捷键里"关机"那个的秒数（在它的修改窗口里填）
+        final keys = await PcShortcutStore.load(api);
+        final seconds = keys.where((s) => s.op == 'shutdown').firstOrNull?.powerDelay ?? 5;
         if (!mounted) return;
         final err = await runPowerOff(context, api, restart: false, seconds: seconds);
         if (err != null && mounted) _toast(err, error: true);

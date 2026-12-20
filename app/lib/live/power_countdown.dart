@@ -123,12 +123,19 @@ class _PowerCountdownState extends State<PowerCountdown> {
   }
 }
 
-/// 快捷键菜单里关机 / 重启那一行右边的秒数框：直接填，改了就存
+/// 修改关机 / 重启快捷键时的倒计时秒数框：直接填，只收数字，不设上限
 class PowerDelayField extends StatefulWidget {
-  const PowerDelayField({super.key, required this.seconds, required this.onChanged});
+  const PowerDelayField({
+    super.key,
+    required this.seconds,
+    required this.onChanged,
+    this.color = Colors.white,
+    this.fill = const Color(0x22FFFFFF),
+  });
 
   final int seconds;
   final ValueChanged<int> onChanged;
+  final Color color, fill;
 
   @override
   State<PowerDelayField> createState() => _PowerDelayFieldState();
@@ -145,7 +152,7 @@ class _PowerDelayFieldState extends State<PowerDelayField> {
 
   @override
   Widget build(BuildContext context) {
-    const style = TextStyle(color: Colors.white, fontSize: 14);
+    final style = TextStyle(color: widget.color, fontSize: 14);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -158,12 +165,12 @@ class _PowerDelayFieldState extends State<PowerDelayField> {
             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
             textAlign: TextAlign.center,
             style: style,
-            cursorColor: Colors.white,
+            cursorColor: widget.color,
             decoration: InputDecoration(
               isDense: true,
               contentPadding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
               filled: true,
-              fillColor: const Color(0x22FFFFFF),
+              fillColor: widget.fill,
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
             ),
             onChanged: (t) {
@@ -173,7 +180,7 @@ class _PowerDelayFieldState extends State<PowerDelayField> {
           ),
         ),
         const SizedBox(width: 4),
-        const Text('秒', style: TextStyle(color: Colors.white54, fontSize: 13)),
+        Text('秒', style: TextStyle(color: widget.color.withValues(alpha: 0.55), fontSize: 13)),
       ],
     );
   }
