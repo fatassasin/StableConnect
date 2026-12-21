@@ -41,8 +41,12 @@ void main() {
       'i': '不认识',
     })!;
     expect((mine.name, mine.icon, mine.on), ('Ctrl + Shift + T', 'star', true));
-    expect(pcShortcutIconGroups.expand((g) => g.$2).length, 64);
-    expect(pcShortcutIconIds.length, 64); // 图标名不重复
+    final icons = pcShortcutIconGroups.expand((g) => g.$2).toList();
+    expect(pcShortcutIconIds.length, icons.length); // 图标名不重复
+    expect({for (final (_, icon) in icons) icon}.length, icons.length); // 图标也不重复
+    for (final (group, icons) in pcShortcutIconGroups) {
+      expect(icons.length % 4, 0, reason: group); // 一行 4 个，行行排满
+    }
     // 电脑操作的默认图标都在能选的图标里
     for (final o in pcOps) {
       expect(pcShortcutIconIds, contains(o.icon), reason: o.id);

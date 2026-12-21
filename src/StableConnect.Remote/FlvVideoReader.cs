@@ -23,6 +23,9 @@ public sealed class FlvVideoReader(Stream stream)
     byte[] data = new byte[1 << 16];
     readonly byte[] head = new byte[16];
 
+    /// <summary>刚读到的这一帧上 FFmpeg 写的时间（毫秒，从抓屏开始算）</summary>
+    public long FrameMs { get; private set; }
+
     /// <summary>读下一帧；数据流结束返回 null</summary>
     public byte[]? ReadFrame()
     {
@@ -40,6 +43,7 @@ public sealed class FlvVideoReader(Stream stream)
             if (!Fill(head, 11)) return null;
             int type = head[0];
             int size = BigEndian(head, 1, 3);
+            long ms = (uint)head[7] << 24 | (uint)BigEndian(head, 4, 3); // 低 24 位在前，最高 8 位单独放在后面
             if (data.Length < size) data = new byte[Math.Max(size, data.Length * 2)];
             if (!Fill(data, size) || !Skip(4)) return null;
             if (type != 9 || size < 5) continue; // 只要视频
@@ -79,6 +83,7 @@ public sealed class FlvVideoReader(Stream stream)
             if (packet != 1) continue;
             var frame = ToAnnexB(body, ref key, out bool hasSps);
             if (frame.Length == 0) continue;
+            FrameMs = ms;
             if (key && !hasSps && parameterSets != null) return [.. parameterSets, .. frame];
             return frame;
         }

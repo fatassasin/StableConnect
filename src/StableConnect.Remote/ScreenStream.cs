@@ -225,6 +225,8 @@ public static class ScreenStream
         FlexFecEncoder? fec;            // 纠错包（没选或手机不支持时是 null）
         FlexFecEncoder.RawSender? fecSender;
         readonly FecAuto? fecAuto;      // 纠错包"自动"档
+        readonly VideoClock videoClock = new(); // 每一帧的时间标记
+        readonly System.Diagnostics.Stopwatch connectedFor = System.Diagnostics.Stopwatch.StartNew();
         long framesSent, netInfoFrames, netInfoAt = Environment.TickCount64; // 实际发出的帧数（算每秒几帧报给手机）
         readonly Task<VirtualDisplay.Screen>? prepared; // 一收到请求就开始准备的虚拟屏幕（和建连接同时做）
         readonly bool audioTrack;  // 这次连接带声音（手机要了、请求里也有 Opus）
@@ -1092,14 +1094,14 @@ public static class ScreenStream
 
         void PumpFrames(Stream stdout, int fps)
         {
-            uint duration = (uint)(90000 / fps);
+            videoClock.Restart(fps);
             var reader = new FlvVideoReader(stdout);
             long frames = 0;
             try
             {
                 while (closed == 0 && reader.ReadFrame() is { } frame)
                 {
-                    pc.SendVideo(duration, frame);
+                    pc.SendVideoAt(videoClock.Stamp(reader.FrameMs, connectedFor.Elapsed), frame);
                     // 这一帧的纠错包紧跟着发（丢了包的话，手机收到它就能马上把那一帧补全）
                     if (fec != null)
                     {
@@ -1164,6 +1166,7 @@ public static class ScreenStream
                 if (keyframeRequests > 0) parts.Add($"手机要了 {keyframeRequests} 次完整画面");
                 if (paced) parts.Add($"匀速发出 {pacer.Packets} 个包（{pacer.Waited} 个排过队）");
                 parts.Add(twcc == null ? "手机不支持逐包到达时间" : $"手机报回逐包到达时间 {twcc.Reports} 次" + (twcc.Bad > 0 ? $"（{twcc.Bad} 份读不懂）" : "") + (twcc.Reports == 0 ? $"（收到控制消息 {twcc.Tapped} 组）" : ""));
+                if (Interlocked.Read(ref framesSent) > 0) parts.Add($"最后一帧的时间标记比真实时间{(videoClock.BehindMs >= 0 ? "慢" : "快")} {Math.Abs(videoClock.BehindMs)} 毫秒");
                 if (fecAuto != null && fec != null && fec.FecBytes == 0)
                     parts.Add($"纠错包自动档一直没用上（没怎么丢包），调了 {fecAuto.Changes} 次");
                 if (fec != null && fec.FecBytes > 0 && fec.SeenBytes > 0)

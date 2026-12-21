@@ -10,16 +10,24 @@ namespace StableConnect.Remote;
 /// 为什么不再"关掉其他显示器"：关掉后 Windows 有时会自己把显示器开回来，
 /// 显示器布局一变，抓屏就断了（手机上表现为时不时断线）。只挪窗口不动显示器，就没有这个问题。
 ///
-/// 看的期间每秒检查一次：新打开的窗口、自己跑回主屏的窗口，也挪过去（同一个窗口最多挪 3 次，免得和程序"打架"）。
+/// 看的期间每秒检查一次：新打开的窗口、自己跑回主屏的窗口，也挪过去（同一个窗口老往回跑的话越挪越慢，免得和程序"打架"）；
+/// 跑到屏幕外、比屏幕还大（标题栏点不到）的窗口摆回屏幕中间。
 /// 以管理员身份运行的程序（比如任务管理器）普通程序挪不动，会跳过。
 /// </summary>
 public static class WindowMover
 {
     sealed class Moved
     {
-        public required WINDOWPLACEMENT Original; // 挪之前的位置（还原用）
-        public int Count;                         // 挪过几次
+        public required Spot Original; // 挪之前的位置（还原用）
+        public int Count;              // 最近挪过几次
+        public DateTime Last;          // 上次挪的时间
     }
+
+    /// <summary>
+    /// 窗口原来在哪。Base 是屏幕坐标，按"虚拟屏幕没当主屏"时的桌面算：虚拟屏幕当主屏时整个桌面会平移几千像素，
+    /// 直接记当时的坐标，换主屏前后拿出来用就差了一整块屏
+    /// </summary>
+    sealed record Spot(WINDOWPLACEMENT Wp, RECT Base);
 
     static readonly object Lock = new();
     static readonly Dictionary<IntPtr, Moved> moved = new();
@@ -30,9 +38,19 @@ public static class WindowMover
     // 看完放回时有显示器不在（断电 / 拔掉了）：窗口原来在它上面的话放不回去，Windows 会把它们挤到别的屏上。
     // 记下原来的位置，那块显示器接回来后再放一次（一直等到它回来；"画面"页里的"显示器重新通电后窗口放回原处"关了就不等）
     static string[] monitorsAtStart = [];
-    static readonly Dictionary<IntPtr, WINDOWPLACEMENT> waiting = new();
+    static readonly Dictionary<IntPtr, Spot> waiting = new();
     static string[] waitingFor = [];
     static bool watching;
+
+    // 刚放回原处、还没核对过的窗口：放回之后主屏还要换回来、虚拟屏幕还要拿掉，Windows 和程序自己会再动窗口。
+    // 等桌面定下来再核对一遍；这中间又进了画面，"原来的位置"就用这里记的，不用现在这个半路上的位置
+    static readonly Dictionary<IntPtr, Spot> settling = new();
+    static CancellationTokenSource? settle;
+
+    // 虚拟屏幕上每个窗口上一秒在哪（在动就先不管），和已经摆过一次还是放不下的位置（程序不肯缩小，不反复摆）
+    static readonly Dictionary<IntPtr, RECT> lastSeen = new(), gaveUp = new();
+    static Action<string>? sessionLog;
+
     static string? device; // 正在看的是哪台设备（iPhone / iPad / 界面编辑器，开关按设备存）
 
     // 看画面时显示器断电 / 插拔：Windows 会重排桌面，虚拟屏幕上的窗口被挪、前后顺序也乱了。
@@ -52,13 +70,18 @@ public static class WindowMover
     {
         device = dev;
         CancelRestore();
+        Interlocked.Exchange(ref settle, null)?.Cancel();
         int n;
         lock (Lock)
         {
             // 刚开始看：记下电脑现在接着哪些显示器（上次还有窗口等着显示器回来的话，按那时候的算）
             if (loop == null && moved.Count == 0) monitorsAtStart = waiting.Count > 0 ? waitingFor : VirtualDisplay.RealMonitors();
             target = monitor;
+            sessionLog = log;
+            lastSeen.Clear();
+            gaveUp.Clear();
             n = SweepLocked();
+            settling.Clear();
             if (loop == null)
             {
                 var cts = new CancellationTokenSource();
@@ -76,6 +99,7 @@ public static class WindowMover
                                 if (!LayoutFrozenLocked())
                                 {
                                     SweepLocked();
+                                    BringBackLostLocked();
                                     RememberLayoutLocked();
                                 }
                             }
@@ -118,8 +142,7 @@ public static class WindowMover
                 var m = moved[h];
                 if (!IsWindow(h)) continue;
                 // 位置用原来的；最小化/最大化用现在的（看的时候最小化了的，放回去还是最小化）
-                var off = WorkspaceOffset(h);
-                if (Place(h, m.Original, m.Original.rcNormalPosition.Offset(off.X, off.Y))) n++;
+                if (PutBack(h, m.Original)) n++;
             }
             var missing = monitorsAtStart.Except(VirtualDisplay.RealMonitors(), StringComparer.OrdinalIgnoreCase).Any();
             if (missing && WindowOrder.MonitorBackEnabled(device))
@@ -133,6 +156,12 @@ public static class WindowMover
                     watching = true;
                     Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
                 }
+            }
+            else if (!missing)
+            {
+                settling.Clear();
+                foreach (var (h, m) in moved) settling[h] = m.Original;
+                StartSettleLocked(log);
             }
             moved.Clear();
             layout = [];
@@ -235,9 +264,7 @@ public static class WindowMover
                 if (waitingFor.Except(VirtualDisplay.RealMonitors(), StringComparer.OrdinalIgnoreCase).Any()) return;
                 foreach (var h in ZOrder().Where(waiting.ContainsKey).Reverse().ToList())
                 {
-                    var wp = waiting[h];
-                    var off = WorkspaceOffset(h);
-                    if (Place(h, wp, wp.rcNormalPosition.Offset(off.X, off.Y))) n++;
+                    if (PutBack(h, waiting[h])) n++;
                 }
                 waiting.Clear();
                 StopWatchingLocked();
@@ -267,17 +294,145 @@ public static class WindowMover
         {
             if (!IsCandidate(h)) continue;
             if (MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) == target) continue;
-            if (moved.TryGetValue(h, out var m) && m.Count >= 3) continue;
+            var now = DateTime.UtcNow;
+            if (moved.TryGetValue(h, out var m))
+            {
+                if (now - m.Last > TimeSpan.FromMinutes(5)) m.Count = 0;
+                // 头 3 次马上挪，之后每次多等一倍（10、20、40 秒……最多 2 分钟）；正在用的（前台）窗口最多等 3 秒
+                double wait = m.Count < 3 ? 0 : h == GetForegroundWindow() ? 3 : Math.Min(120, 10 * Math.Pow(2, Math.Min(m.Count - 3, 4)));
+                if (now - m.Last < TimeSpan.FromSeconds(wait)) continue;
+            }
             var wp = Placement(h);
             if (wp == null) continue;
-            // 上次看完还在等显示器回来的窗口：原来的位置用那时记下的（不是现在被挤过去的位置）
-            if (m == null) moved[h] = m = new Moved { Original = waiting.Remove(h, out var old) ? old : wp.Value };
+            // 上次看完还在等显示器回来、或者刚放回还没核对的窗口：原来的位置用那时记下的（不是现在被挤过去的位置）
+            bool again = m != null;
+            if (m == null) moved[h] = m = new Moved { Original = waiting.Remove(h, out var old) || settling.Remove(h, out old) ? old : SpotOf(h, wp.Value) };
             m.Count++;
-            if (MoveTo(h, wp.Value, dst)) n++;
+            m.Last = now;
+            if (!MoveTo(h, wp.Value, dst)) continue;
+            n++;
+            if (again) sessionLog?.Invoke($"窗口：{ProcessName(h)} 又跑到别的屏上了，挪回虚拟屏幕（第 {m.Count} 次）");
         }
         // 已经关掉的窗口不用记了
         foreach (var dead in moved.Keys.Where(k => !IsWindow(k)).ToList()) moved.Remove(dead);
         return n;
+    }
+
+    static Spot SpotOf(IntPtr h, WINDOWPLACEMENT wp)
+    {
+        var off = WorkspaceOffset(h);
+        var sh = DisplayTopology.Shift;
+        return new Spot(wp, wp.rcNormalPosition.Offset(off.X + sh.X, off.Y + sh.Y));
+    }
+
+    /// <summary>放回原来的位置；最小化/最大化用现在的（看的时候最小化了的，放回去还是最小化）</summary>
+    static bool PutBack(IntPtr h, Spot s)
+    {
+        var sh = DisplayTopology.Shift;
+        return Place(h, s.Wp, s.Base.Offset(-sh.X, -sh.Y));
+    }
+
+    /// <summary>放回之后：等主屏换回来、虚拟屏幕拿掉、桌面定下来，再核对两遍，歪了的重新放</summary>
+    static void StartSettleLocked(Action<string> log)
+    {
+        var cts = new CancellationTokenSource();
+        Interlocked.Exchange(ref settle, cts)?.Cancel();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                for (int i = 0; i < 80 && (DisplayTopology.IsSolo || VirtualDisplay.Find() != null); i++) await Task.Delay(500, cts.Token);
+                for (int round = 0; round < 2; round++)
+                {
+                    await Task.Delay(1500, cts.Token);
+                    var fixedNames = new List<string>();
+                    lock (Lock)
+                    {
+                        if (cts.IsCancellationRequested) return;
+                        foreach (var h in ZOrder().Where(settling.ContainsKey).Reverse().ToList())
+                        {
+                            if (IsWindowVisible(h) && !InPlace(h, settling[h]) && PutBack(h, settling[h])) fixedNames.Add(ProcessName(h));
+                        }
+                        if (round == 1) settling.Clear();
+                    }
+                    if (fixedNames.Count > 0) log($"窗口：桌面定下来后有 {fixedNames.Count} 个不在原处，重新放好（{string.Join("、", fixedNames)}）");
+                }
+            }
+            catch (OperationCanceledException) { }
+        });
+    }
+
+    static bool InPlace(IntPtr h, Spot s)
+    {
+        if (Placement(h) is not { } wp) return true;
+        var sh = DisplayTopology.Shift;
+        var want = s.Base.Offset(-sh.X, -sh.Y);
+        if (IsZoomed(h))
+            return MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) == MonitorFromRect(ref want, MONITOR_DEFAULTTONEAREST);
+        var off = WorkspaceOffset(h);
+        var now = wp.rcNormalPosition.Offset(off.X, off.Y);
+        return Math.Abs(now.Left - want.Left) <= 2 && Math.Abs(now.Top - want.Top) <= 2
+            && Math.Abs(now.Width - want.Width) <= 2 && Math.Abs(now.Height - want.Height) <= 2;
+    }
+
+    /// <summary>
+    /// 虚拟屏幕上标题栏在屏幕外、比屏幕还大、或者几乎整个在屏幕外的窗口，缩到放得下、摆到中间。
+    /// 换主屏、换缩放时程序会按自己的算法改大小和位置，有的就跑到点不着的地方了。
+    /// 最小化的改它"点开后在哪"；最大化的不管；正在动的（上一秒不在这里）、正按着鼠标的先不管
+    /// </summary>
+    static void BringBackLostLocked()
+    {
+        if (target == IntPtr.Zero || GetAsyncKeyState(VK_LBUTTON) < 0) return;
+        var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        if (!GetMonitorInfo(target, ref mi)) return;
+        foreach (var h in ZOrder())
+        {
+            if (!IsCandidate(h) || IsZoomed(h) || MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) != target) continue;
+            if (Placement(h) is not { } wp) continue;
+            var off = WorkspaceOffset(h);
+            RECT r = wp.rcNormalPosition.Offset(off.X, off.Y);
+            if (!IsIconic(h) && !GetWindowRect(h, out r)) continue;
+            bool still = lastSeen.TryGetValue(h, out var before) && before.Equals(r);
+            lastSeen[h] = r;
+            if (!still || (gaveUp.TryGetValue(h, out var g) && g.Equals(r))) continue;
+            bool framed = (GetWindowLongPtr(h, GWL_STYLE).ToInt64() & (WS_CAPTION | WS_THICKFRAME)) == (WS_CAPTION | WS_THICKFRAME);
+            if (FitInto(r, mi.rcMonitor, mi.rcWork, framed) is not { } fit) continue;
+            bool ok = Place(h, wp, fit);
+            var after = r;
+            if (IsIconic(h)) after = fit;
+            else GetWindowRect(h, out after);
+            lastSeen[h] = after;
+            if (FitInto(after, mi.rcMonitor, mi.rcWork, framed) != null) gaveUp[h] = after;
+            if (ok) sessionLog?.Invoke($"窗口：{ProcessName(h)} 在屏幕上点不着（{r.Left},{r.Top} {r.Width}×{r.Height}），摆到中间 {after.Width}×{after.Height}");
+        }
+        foreach (var dead in lastSeen.Keys.Where(k => !IsWindow(k)).ToList()) { lastSeen.Remove(dead); gaveUp.Remove(dead); }
+    }
+
+    /// <summary>
+    /// 窗口 r 在这块屏上能不能正常点到：能就返回 null，不能就返回缩到放得下、居中的位置。
+    /// framed = 有标题栏和可拖的边框；没有边框又铺满整块屏的是全屏（看视频、游戏），不动
+    /// </summary>
+    internal static RECT? FitInto(RECT r, RECT monitor, RECT work, bool framed)
+    {
+        if (r.Width <= 0 || r.Height <= 0 || work.Width <= 0 || work.Height <= 0) return null;
+        const int Edge = 16; // Windows 窗口四周有一圈看不见的边框，贴边时会伸出去十来个像素
+        bool covers = r.Left <= monitor.Left && r.Top <= monitor.Top && r.Right >= monitor.Right && r.Bottom >= monitor.Bottom;
+        if (covers && !framed) return null;
+        int seen = Math.Min(r.Right, work.Right) - Math.Max(r.Left, work.Left);
+        bool reachable = r.Top >= work.Top - Edge && r.Top <= work.Bottom - 40 && seen >= Math.Min(r.Width, 160);
+        bool tooBig = r.Width > work.Width + 2 * Edge || r.Height > work.Height + 2 * Edge;
+        if (reachable && !tooBig) return null;
+        int w = r.Width > work.Width ? work.Width * 92 / 100 : r.Width;
+        int h = r.Height > work.Height - 40 ? work.Height * 92 / 100 : r.Height;
+        int x = work.Left + (work.Width - w) / 2, y = work.Top + (work.Height - h) / 2;
+        return new RECT { Left = x, Top = y, Right = x + w, Bottom = y + h };
+    }
+
+    static string ProcessName(IntPtr h)
+    {
+        GetWindowThreadProcessId(h, out uint pid);
+        try { using var p = System.Diagnostics.Process.GetProcessById((int)pid); return p.ProcessName; }
+        catch { return "?"; }
     }
 
     static bool MoveTo(IntPtr h, WINDOWPLACEMENT wp, RECT dst)
@@ -414,7 +569,8 @@ public static class WindowMover
     const int SW_SHOWMINNOACTIVE = 7, SW_SHOWNA = 8;
     const uint GW_OWNER = 4, MONITOR_DEFAULTTOPRIMARY = 1, MONITOR_DEFAULTTONEAREST = 2;
     const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10;
-    const int GWL_EXSTYLE = -20, DWMWA_CLOAKED = 14;
+    const int GWL_EXSTYLE = -20, GWL_STYLE = -16, DWMWA_CLOAKED = 14, VK_LBUTTON = 1;
+    const long WS_CAPTION = 0xC00000, WS_THICKFRAME = 0x40000;
     const long WS_EX_TOOLWINDOW = 0x80, WS_EX_APPWINDOW = 0x40000, WS_EX_NOACTIVATE = 0x8000000;
 
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
@@ -431,6 +587,7 @@ public static class WindowMover
     [DllImport("user32.dll")] static extern bool SetWindowPlacement(IntPtr h, ref WINDOWPLACEMENT wp);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hgt, uint flags);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
     [DllImport("user32.dll")] static extern IntPtr MonitorFromRect(ref RECT r, uint flags);
     [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT p, uint flags);
