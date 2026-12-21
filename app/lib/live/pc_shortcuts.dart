@@ -619,15 +619,28 @@ class _EditResult {
   final bool delete;
 }
 
-/// 再按的键：分组
-final _keyGroups = <(String, List<String>)>[
+/// 再按的键：分组（整个键盘上的键都在；电脑端 InputInjector.KeyNames 要认得每一个，测试里会对一遍）
+final pcKeyGroups = <(String, List<String>)>[
   ('字母', 'abcdefghijklmnopqrstuvwxyz'.split('')),
-  ('数字', ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0']),
-  ('F1–F12', ['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8', 'f9', 'f10', 'f11', 'f12']),
-  ('方向', ['up', 'down', 'left', 'right']),
+  ('数字', '1234567890'.split('')),
+  ('符号', ['+', '-', '=', '[', ']', '\\', ';', "'", ',', '.', '/', '`']),
+  ('F 键', [for (var i = 1; i <= 24; i++) 'f$i']),
+  ('方向', 'up down left right home end pageup pagedown'.split(' ')),
   (
-    '其他',
-    ['esc', 'tab', 'enter', 'space', 'delete', 'backspace', 'home', 'end', 'pageup', 'pagedown', 'prtsc', 'insert'],
+    '功能',
+    'esc tab enter space backspace delete insert prtsc capslock scrolllock pause menu rctrl ralt rshift rwin'.split(
+      ' ',
+    ),
+  ),
+  (
+    '小键盘',
+    'num7 num8 num9 numdiv nummul numsub num4 num5 num6 numadd numenter numdot num1 num2 num3 num0 numlock'.split(' '),
+  ),
+  (
+    '多媒体',
+    'volmute voldown volup mediaprev mediaplay medianext mediastop browserback browserforward browserrefresh '
+            'browserhome browsersearch browserfav mail calc'
+        .split(' '),
   ),
 ];
 
@@ -666,7 +679,7 @@ class _PcShortcutDialogState extends State<PcShortcutDialog> {
 
   static int _groupOf(String? k) {
     if (k == null) return 0;
-    final i = _keyGroups.indexWhere((g) => g.$2.contains(k));
+    final i = pcKeyGroups.indexWhere((g) => g.$2.contains(k));
     return i < 0 ? 0 : i;
   }
 
@@ -837,22 +850,17 @@ class _PcShortcutDialogState extends State<PcShortcutDialog> {
       ],
     ),
     _section('再按的键'),
-    Row(
-      spacing: 6,
-      children: [
-        for (final (i, (title, _)) in _keyGroups.indexed)
-          Expanded(
-            child: _Pick(
-              key: ValueKey('pcs-group-$i'),
-              label: title,
-              selected: i == _group,
-              height: 34,
-              onTap: () => setState(() => _group = i),
-            ),
-          ),
-      ],
-    ),
-    const SizedBox(height: 8),
+    _grid(cols: 4, [
+      for (final (i, (title, _)) in pcKeyGroups.indexed)
+        _Pick(
+          key: ValueKey('pcs-group-$i'),
+          label: title,
+          selected: i == _group,
+          height: 34,
+          onTap: () => setState(() => _group = i),
+        ),
+    ]),
+    const SizedBox(height: 12),
     _grid([
       for (final k in groupKeys)
         _Pick(
@@ -953,7 +961,7 @@ class _PcShortcutDialogState extends State<PcShortcutDialog> {
   @override
   Widget build(BuildContext context) {
     final keys = _keys;
-    final (_, groupKeys) = _keyGroups[_group];
+    final (_, groupKeys) = pcKeyGroups[_group];
     return Dialog(
       backgroundColor: Neu.p.dialog,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),

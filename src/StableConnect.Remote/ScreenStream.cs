@@ -1144,6 +1144,8 @@ public static class ScreenStream
                 parts.Add(tx < 0 ? "麦克风没在发" : $"麦克风发出 {tx} 包");
                 string mode = Txt("mode");
                 if (mode != "") parts.Add($"声音模式 {mode}");
+                long kick = Num("kick");
+                if (kick > 0) parts.Add($"声音没起来、手机自己重启过 {kick} 次");
                 log("声音：手机那边 " + string.Join("，", parts));
             }
             catch { }

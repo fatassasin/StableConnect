@@ -6,7 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import '../api.dart';
 
 // 关机 / 重启只在手机上提示一次：点了就弹倒计时，电脑那边同时开始默默计时（不再弹 Windows 自己的提示），
-// 到点电脑直接关。倒计时窗里能取消、能马上关。秒数在快捷键菜单里关机 / 重启那一行直接填，不设上限。
+// 到点电脑直接关。倒计时窗里能取消、能马上关；退出 App 或清掉后台不影响（计时在电脑上）。
+// 秒数在"编辑快捷键"里关机 / 重启的修改窗口里填，不设上限。
 
 /// 关机 / 重启。[seconds] <= 0：不倒计时，马上关。返回出错提示（null = 好了，或者取消了）
 Future<String?> runPowerOff(BuildContext context, RemoteApi api, {required bool restart, required int seconds}) async {

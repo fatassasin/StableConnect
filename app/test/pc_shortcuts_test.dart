@@ -89,7 +89,7 @@ void main() {
     expect(find.byType(PcShortcutDialog), findsOneWidget);
 
     await t.tap(find.byKey(const ValueKey('pcs-mod-alt')));
-    await t.tap(find.byKey(const ValueKey('pcs-group-2'))); // F1–F12
+    await t.tap(find.byKey(const ValueKey('pcs-group-3'))); // F 键
     await t.pump();
     await t.tap(find.byKey(const ValueKey('pcs-key-f4')));
     await t.pump();

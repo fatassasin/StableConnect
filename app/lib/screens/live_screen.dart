@@ -289,6 +289,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     _sessionMode = mode;
     try {
       if (mode == 'call') {
+        await Sfx.quiet(); // 界面音效还在加载的话会把声音模式改回去，先等它停下
         await Helper.setAppleAudioConfiguration(
           AppleAudioConfiguration(
             appleAudioCategory: AppleAudioCategory.playAndRecord,
@@ -951,6 +952,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       }
     }
     if (_sessionMode != null) m['mode'] = _sessionMode!;
+    if (_audioKicks > 0) m['kick'] = _audioKicks;
     _send(m);
     _watchAudio(m['rx'] as num?, m['play'] as num?, m['tx'] as num?);
   }
@@ -966,7 +968,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
 
   /// iPhone / iPad：声音模块偶尔没起来（多见于 App 刚闪退 / 被划掉又马上回到实时画面）：
   /// 电脑的声音一直收到却一秒都没放出来，或者麦克风开着却一包都没发出去，之后整个连接都没声音。
-  /// 看到这样就把声音模块重启一下（麦克风静音来回切一下，插件就会把声音模块重建），每个连接最多两次
+  /// 看到这样就把声音模式重新设一遍，再重启声音模块（麦克风静音来回切一下，插件就会把声音模块重建），每个连接最多两次
   void _watchAudio(num? rx, num? play, num? tx) {
     final lastRx = _lastRx, lastPlay = _lastPlay, lastTx = _lastTx;
     _lastRx = rx;
@@ -993,6 +995,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     _audioKicking = true;
     final muted = _micStream == null;
     try {
+      _sessionMode = null; // 声音模式可能被别的插件改掉了：光重启模块没用，要连模式一起重设
+      await _audioSession();
       await Helper.setMicrophoneMuted(!muted);
       await Helper.setMicrophoneMuted(muted);
     } catch (_) {

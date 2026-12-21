@@ -378,9 +378,14 @@ public sealed class InputInjector : IDisposable
             var name = k.ToLowerInvariant();
             if (KeyNames.TryGetValue(name, out var vk)) vks.Add(vk);
             else if (name.Length == 1 && char.IsAsciiLetterOrDigit(name[0])) vks.Add(char.ToUpperInvariant(name[0]));
-            else if (name.Length >= 2 && name[0] == 'f' && int.TryParse(name[1..], out int fn) && fn is >= 1 and <= 12) vks.Add((ushort)(0x6F + fn));
+            else if (name.Length >= 2 && name[0] == 'f' && int.TryParse(name[1..], out int fn) && fn is >= 1 and <= 24) vks.Add((ushort)(0x6F + fn));
             // 符号键（快捷键里录的 Ctrl + / 、Ctrl + = 之类）：按现在的键盘布局找是哪个键
-            else if (name.Length == 1 && VkKeyScanW(name[0]) is var scan && scan != -1) vks.Add((ushort)(scan & 0xFF));
+            else if (name.Length == 1 && VkKeyScanW(name[0]) is var scan && scan != -1)
+            {
+                // 单独按 + 这种要按住 Shift 才打得出来的：补上 Shift。前面已经按着 Ctrl 之类就不补（Ctrl + + 放大就是 Ctrl 和 = 那个键）
+                if (vks.Count == 0 && (scan & 0x100) != 0) vks.Add(0x10);
+                vks.Add((ushort)(scan & 0xFF));
+            }
             else return "不认识的按键：" + name;
         }
         if (vks.Count == 0) return "没有要按的键";
@@ -396,10 +401,28 @@ public sealed class InputInjector : IDisposable
         ["left"] = 0x25, ["up"] = 0x26, ["right"] = 0x27, ["down"] = 0x28,
         ["delete"] = 0x2E, ["home"] = 0x24, ["end"] = 0x23, ["pageup"] = 0x21, ["pagedown"] = 0x22,
         ["win"] = 0x5B, ["ctrl"] = 0x11, ["shift"] = 0x10, ["alt"] = 0x12,
-        ["insert"] = 0x2D, ["prtsc"] = 0x2C,
+        ["insert"] = 0x2D, ["prtsc"] = 0x2C, ["capslock"] = 0x14, ["menu"] = 0x5D, ["pause"] = 0x13, ["scrolllock"] = 0x91,
+        ["rctrl"] = 0xA3, ["ralt"] = 0xA5, ["rshift"] = 0xA1, ["rwin"] = 0x5C,
+        // 小键盘（小键盘的回车和主键盘的是同一个键码，靠 ForceExtended 区分）
+        ["num0"] = 0x60, ["num1"] = 0x61, ["num2"] = 0x62, ["num3"] = 0x63, ["num4"] = 0x64,
+        ["num5"] = 0x65, ["num6"] = 0x66, ["num7"] = 0x67, ["num8"] = 0x68, ["num9"] = 0x69,
+        ["nummul"] = 0x6A, ["numadd"] = 0x6B, ["numsub"] = 0x6D, ["numdot"] = 0x6E, ["numdiv"] = 0x6F,
+        ["numenter"] = ForceExtended | 0x0D, ["numlock"] = 0x90,
+        // 多媒体键
+        ["volmute"] = 0xAD, ["voldown"] = 0xAE, ["volup"] = 0xAF,
+        ["medianext"] = 0xB0, ["mediaprev"] = 0xB1, ["mediastop"] = 0xB2, ["mediaplay"] = 0xB3,
+        ["browserback"] = 0xA6, ["browserforward"] = 0xA7, ["browserrefresh"] = 0xA8,
+        ["browsersearch"] = 0xAA, ["browserfav"] = 0xAB, ["browserhome"] = 0xAC, ["mail"] = 0xB4, ["calc"] = 0xB7,
     };
 
-    static readonly HashSet<ushort> Extended = [0x25, 0x26, 0x27, 0x28, 0x2E, 0x24, 0x23, 0x21, 0x22, 0x5B, 0x2D];
+    /// <summary>键码上加这一位 = 一定带"扩展键"标记发</summary>
+    const ushort ForceExtended = 0x100;
+
+    static readonly HashSet<ushort> Extended =
+    [
+        0x25, 0x26, 0x27, 0x28, 0x2E, 0x24, 0x23, 0x21, 0x22, 0x5B, 0x5C, 0x2D, 0x5D, 0x6F, 0x90, 0xA3, 0xA5,
+        0xA6, 0xA7, 0xA8, 0xAA, 0xAB, 0xAC, 0xAD, 0xAE, 0xAF, 0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB7,
+    ];
 
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern short VkKeyScanW(char ch);
 
@@ -408,9 +431,10 @@ public sealed class InputInjector : IDisposable
         type = INPUT_KEYBOARD,
         ki = new KEYBDINPUT
         {
-            wVk = vk,
-            wScan = (ushort)MapVirtualKeyW(vk, 0),
-            dwFlags = (up ? KEYEVENTF_KEYUP : 0) | (Extended.Contains(vk) ? KEYEVENTF_EXTENDEDKEY : 0),
+            wVk = (ushort)(vk & 0xFF),
+            wScan = (ushort)MapVirtualKeyW((uint)(vk & 0xFF), 0),
+            dwFlags = (up ? KEYEVENTF_KEYUP : 0) |
+                      ((vk & ForceExtended) != 0 || Extended.Contains(vk) ? KEYEVENTF_EXTENDEDKEY : 0),
         },
     };
 

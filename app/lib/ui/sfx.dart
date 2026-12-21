@@ -5,6 +5,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'step_loader.dart';
 import 'win_sound.dart';
 
 /// 界面音效和震动：按钮按下时轻轻一声（没有松开的回弹声）；滑条拖动时一格一响。
@@ -33,6 +34,7 @@ class Sfx {
   static AudioPool? _tap;
   static final List<AudioPool?> _tick = List.filled(5, null);
   static Future<void>? _loading;
+  static StepLoader? _loader;
 
   // 电脑上（界面编辑器）用 Windows 自带的放音，见 win_sound.dart
   static WinSound? _winTap, _winTapSoft;
@@ -79,11 +81,19 @@ class Sfx {
       }
     }
 
-    _tap = await pool(_tapFile, 3);
-    for (var i = 0; i < _tick.length; i++) {
-      _tick[i] = await pool('tick-fine-$i.wav', 2);
-    }
+    // 每装一个声音，放音效的插件都会把手机的声音模式改成"只放环境音"。实时画面开着时不能装：
+    // 录音和放电脑声音的模块要"边录边放"，被改掉就整个起不来（App 一打开就自动回到实时画面时正好撞上，
+    // 之后麦克风一包都发不出去、电脑的声音也放不出来）。没装完的等离开实时画面再接着装
+    _loader = StepLoader([
+      () async => _tap = await pool(_tapFile, 3),
+      for (var i = 0; i < _tick.length; i++) () async => _tick[i] = await pool('tick-fine-$i.wav', 2),
+    ], paused: () => live && Platform.isIOS);
+    await _loader!.run();
   }();
+
+  /// 进实时画面、设声音模式之前调（先把 [live] 设成 true）：等正在装的那一个声音装完，之后就不会再有人改声音模式。
+  /// 最多等 2 秒，装不完也不耽误看画面
+  static Future<void> quiet() async => _loader?.idle.timeout(const Duration(seconds: 2), onTimeout: () {});
 
   /// 实时画面开着时（iPhone / iPad）不放界面音效，只震动。
   /// 放音效的插件每放完一声就把手机的"声音通道"关掉，会把正在放的电脑声音和麦克风一起掐断
@@ -102,6 +112,7 @@ class Sfx {
         AudioContext(iOS: AudioContextIOS(category: AVAudioSessionCategory.ambient)),
       );
     } catch (_) {}
+    unawaited(_loader?.run()); // 进实时画面时没装完的声音：接着装
   }
 
   /// 按下（手指刚碰到）：轻轻一声
