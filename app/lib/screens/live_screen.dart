@@ -197,8 +197,9 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         return;
       }
       _inBackground = true;
-      // 设置里关了"后台播放声音"：电脑这段时间先不发声音
+      // 设置里关了"后台声音和麦克风"：电脑这段时间先不发声音
       _send({'t': 'pause', 'on': true, 'audio': _prefs.bgAudio});
+      _audioSession(); // 把手机音量键还给别的 App
       if (_prefs.bgKeep > 0) {
         _bgTimer = Timer(Duration(seconds: _prefs.bgKeep), () {
           if (_inBackground) _disconnect(leaving: true);
@@ -213,6 +214,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         _connect(); // 断了（到时间了、或者在后台被系统挂起太久）：重连
       } else if (wasBackground) {
         _send({'t': 'pause', 'on': false});
+        _resetAudioWatch(); // 声音模块要跟着换回来：没起来的话还能自己重启
+        _audioSession();
       }
     }
   }
@@ -273,6 +276,12 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   MediaStreamTrack? _remoteAudio; // 电脑的声音
   MediaStream? _micStream; // 手机麦克风（开着时）
   String? _sessionMode;
+  Future<void> _sessionJob = Future.value(); // 换声音模式一次一个来（刚切走马上又回来时不会交错）
+  bool _leftLive = false;
+
+  /// 切到后台时要不要让出"通话"模式：通话模式下手机音量键调的是通话音量，别的 App 的声音调不动。
+  /// 只有后台还要接着说话（设置里开着后台声音、麦克风也开着）时才不让
+  bool get _yieldSound => _inBackground && !(_prefs.bgAudio && _prefs.mic);
   bool _micStarting = false; // 正在等麦克风权限 / 打开
 
   /// iPhone / iPad 的声音模式：
@@ -281,14 +290,34 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   ///     手机上的 WebRTC 声音模块（AudioEngine）只有在这个模式下才启动得了——以前没开麦克风时用"只放"模式，
   ///     模块根本没起来，电脑的声音收不到、麦克风也发不出去（电脑那边一直是 0 包）。
   ///     喇叭、麦克风开关都不换模式（中途换会把声音模块弄断），喇叭关 = 电脑不发、手机这边静音；
+  ///   切到后台：麦克风先停，换成普通的"播放"（见 [_yieldSound]），App 照样靠它在后台活着；回来再换回"边录边放"；
   ///   离开实时画面：换回界面音效用的"环境音"（静音开关拨下时不响）
-  Future<void> _audioSession({bool leaving = false}) async {
-    if (widget.preview || !Platform.isIOS) return;
-    final mode = leaving ? 'ambient' : 'call';
+  Future<void> _audioSession({bool leaving = false}) {
+    if (widget.preview || !Platform.isIOS) return Future.value();
+    if (leaving) _leftLive = true;
+    return _sessionJob = _sessionJob.then((_) => _applySession().timeout(const Duration(seconds: 5), onTimeout: () {}));
+  }
+
+  Future<void> _applySession() async {
+    final mode = _leftLive
+        ? 'ambient'
+        : _yieldSound
+        ? 'background'
+        : 'call';
     if (mode == _sessionMode) return;
     _sessionMode = mode;
     try {
-      if (mode == 'call') {
+      if (mode == 'background') {
+        // 顺序不能反：声音模块还带着麦克风时换成"播放"，它会整个停掉
+        await _admMute(true);
+        await Helper.setAppleAudioConfiguration(
+          AppleAudioConfiguration(
+            appleAudioCategory: AppleAudioCategory.playback,
+            appleAudioCategoryOptions: {AppleAudioCategoryOption.mixWithOthers},
+            appleAudioMode: AppleAudioMode.default_,
+          ),
+        );
+      } else if (mode == 'call') {
         await Sfx.quiet(); // 界面音效还在加载的话会把声音模式改回去，先等它停下
         await Helper.setAppleAudioConfiguration(
           AppleAudioConfiguration(
