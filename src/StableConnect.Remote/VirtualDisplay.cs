@@ -38,6 +38,7 @@ public static class VirtualDisplay
     static CancellationTokenSource? offTimer;
     static CancellationTokenSource? driverOffTimer;
     static int strayGen;
+    static volatile bool stuck; // 分辨率一直换不动（见 SwitchModeAsync）
 
     /// 看完后虚拟屏幕马上从桌面拿掉，驱动再留这么久：这段时间里再看，直接接回桌面（一瞬间），
     /// 不用等管理员小帮手开驱动（要 3–5 秒，偶尔更久）
@@ -114,9 +115,7 @@ public static class VirtualDisplay
             }
             if (screen.Width != width || screen.Height != height)
             {
-                int r = SetMode(screen.DeviceName, width, height);
-                if (r != 0) throw new InvalidOperationException($"切换分辨率失败（{r}）");
-                screen = await WaitForScreenAsync(TimeSpan.FromSeconds(5), s => s.Width == width && s.Height == height);
+                screen = await SwitchModeAsync(screen, width, height, log);
                 // 系统报告已切换后，桌面还要一小会儿才真正按新尺寸画好（以前等 0.8 秒，转方向时嫌慢；
                 // 万一第一帧没排好，后面的帧马上就是好的）
                 await Task.Delay(300);
@@ -125,6 +124,68 @@ public static class VirtualDisplay
             return screen;
         }
         finally { Gate.Release(); }
+    }
+
+    /// <summary>
+    /// 把已经接在桌面上的虚拟屏幕换成 width×height。驱动刚关就重开时，Windows 有时一阵子（几十秒）怎么也不让换（-1），
+    /// 马上重启驱动也没用，但屏幕本身是好的：试几次还不行就先用现在的尺寸，由看画面那边接着换（TryResizeAsync）
+    /// </summary>
+    static async Task<Screen> SwitchModeAsync(Screen screen, int width, int height, Action<string> log)
+    {
+        string why = "";
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            if (attempt > 0) await Task.Delay(400 * attempt);
+            var (ok, reason) = await SwitchOnceAsync(screen.DeviceName, width, height);
+            if (ok != null)
+            {
+                stuck = false;
+                return ok;
+            }
+            why = reason;
+        }
+        stuck = true;
+        var now = Find() ?? screen;
+        log($"虚拟屏幕：换不成 {width}×{height}（{why}），先用 {now.Width}×{now.Height}，过几秒再换；" +
+            $"驱动{(HasMode(now.DeviceName, width, height) ? "有" : "没有")}这个尺寸，电脑的显示器 {RealMonitors().Length} 块");
+        return now;
+    }
+
+    static async Task<(Screen? Screen, string Why)> SwitchOnceAsync(string device, int width, int height)
+    {
+        int r = SetMode(device, width, height);
+        int r2 = 0;
+        if (r != 0 && (r2 = DisplayTopology.Resize(device, width, height)) != 0) return (null, $"{r} / {r2}");
+        try { return (await WaitForScreenAsync(TimeSpan.FromSeconds(3), s => s.Width == width && s.Height == height), ""); }
+        catch (TimeoutException) { return (null, $"{r} / {r2}，换了没生效"); }
+    }
+
+    /// <summary>虚拟屏幕还不是要的尺寸：再换一次。true = 换成了</summary>
+    public static async Task<bool> TryResizeAsync(int width, int height)
+    {
+        await Gate.WaitAsync();
+        try
+        {
+            if (Find() is not { } s) return false;
+            if (s.Width != width || s.Height != height)
+            {
+                if ((await SwitchOnceAsync(s.DeviceName, width, height)).Screen == null) return false;
+            }
+            stuck = false;
+            return true;
+        }
+        finally { Gate.Release(); }
+    }
+
+    static bool HasMode(string device, int w, int h)
+    {
+        var dm = NewDevMode();
+        for (int i = 0; EnumDisplaySettingsW(device, i, ref dm); i++)
+        {
+            if (dm.dmPelsWidth == w && dm.dmPelsHeight == h) return true;
+            dm = NewDevMode();
+        }
+        return false;
     }
 
     /// <summary>过一会儿再关（中途重连 / 切画质时不用反复开关）</summary>
@@ -146,10 +207,18 @@ public static class VirtualDisplay
                     await Task.Delay(2000);
                     if (cts.IsCancellationRequested) return; // 这 2 秒里又有人要看了
                 }
+                if (OnlyScreen() && !stuck) // 卡住了就照旧关掉驱动，下次重新开
+                {
+                    // 拿不掉（Windows 不让桌面一块屏都不剩）。以前改成关驱动，马上又进画面时驱动刚关就重开，
+                    // 屏幕会卡住换不了分辨率。留着不碍事，显示器回来时 WatchStray 会拿掉
+                    log("虚拟屏幕：没人看了，但电脑的显示器都没通电，先留着，等显示器回来再拿掉");
+                    return;
+                }
                 log("虚拟屏幕：没人看了，关闭");
                 // 先马上从桌面上拿掉（瞬间）；驱动留一会儿，期间再看不用重新开
                 if (Detach(log)) ScheduleDriverOff(log);
                 else await RunHelperAsync("off");
+                stuck = false;
             }
             catch (Exception e) { log("虚拟屏幕：关闭失败 " + e.Message); }
             finally
@@ -181,9 +250,10 @@ public static class VirtualDisplay
                 if (!await Gate.WaitAsync(0)) return; // 正在开 / 关虚拟屏幕
                 try
                 {
-                    if (inUse() || Volatile.Read(ref offTimer) != null || Find() == null) return;
+                    if (inUse() || Volatile.Read(ref offTimer) != null || Find() == null || OnlyScreen()) return;
                     log("虚拟屏幕：没人在看却又回到了桌面上（显示器断电再接回来时 Windows 放回去的），拿掉");
                     if (Detach(log)) ScheduleDriverOff(log);
+                    else await RunHelperAsync("off"); // 它成了主屏，拿不掉：关驱动，真显示器自己会变回主屏
                 }
                 catch (Exception e) { log("虚拟屏幕：拿掉失败 " + e.Message); }
                 finally { Gate.Release(); }
@@ -239,16 +309,7 @@ public static class VirtualDisplay
     {
         try
         {
-            string? virt = null;
-            bool virtPrimary = false, otherAttached = false;
-            for (int i = 0; i < 128; i++)
-            {
-                var dd = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
-                if (!EnumDisplayDevicesW(null, i, ref dd, 0)) break;
-                if ((dd.StateFlags & 1) == 0) continue; // 没接到桌面
-                if (dd.DeviceString == AdapterName) { virt = dd.DeviceName; virtPrimary = (dd.StateFlags & 4) != 0; }
-                else if ((dd.StateFlags & 8) == 0) otherAttached = true; // 8 = 镜像用的假设备，不算
-            }
+            var (virt, virtPrimary, otherAttached) = Attached();
             if (virt == null || virtPrimary || !otherAttached) return false;
             var dm = NewDevMode();
             dm.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT; // 宽高都是 0 = 从桌面拿掉
@@ -259,6 +320,25 @@ public static class VirtualDisplay
         }
         catch (Exception e) { log("虚拟屏幕：从桌面拿掉失败 " + e.Message); return false; }
     }
+
+    /// <summary>接在桌面上的虚拟屏幕（没有是 null）、它是不是主屏、还有没有别的显示器</summary>
+    static (string? Virt, bool Primary, bool Others) Attached()
+    {
+        string? virt = null;
+        bool primary = false, others = false;
+        for (int i = 0; i < 128; i++)
+        {
+            var dd = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
+            if (!EnumDisplayDevicesW(null, i, ref dd, 0)) break;
+            if ((dd.StateFlags & 1) == 0) continue; // 没接到桌面
+            if (dd.DeviceString == AdapterName) { virt = dd.DeviceName; primary = (dd.StateFlags & 4) != 0; }
+            else if ((dd.StateFlags & 8) == 0) others = true; // 8 = 镜像用的假设备，不算
+        }
+        return (virt, primary, others);
+    }
+
+    /// <summary>桌面上只剩虚拟屏幕（电脑的显示器都断电 / 拔掉了）</summary>
+    static bool OnlyScreen() => Attached() is { Virt: not null, Others: false };
 
     static void CancelOff()
     {

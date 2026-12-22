@@ -867,6 +867,7 @@ public static class ScreenStream
                 cursorApplied = target.Cursor;
                 if (!paused) StartFfmpeg(screen); // 手机在后台：等它回来再开始抓
                 SendScreenInfo();
+                if (options.Virtual && (screen.Width, screen.Height) != (target.W, target.H)) KeepResizing();
             }
             catch (Exception e)
             {
@@ -875,6 +876,33 @@ public static class ScreenStream
                 if (first) Close("准备屏幕失败");
             }
             finally { captureGate.Release(); }
+        }
+
+        int resizing; // 正在后台接着换虚拟屏幕的尺寸
+
+        /// <summary>虚拟屏幕暂时换不成手机要的尺寸：画面先照样传，后台每隔几秒再换，换成了重新准备一遍</summary>
+        void KeepResizing()
+        {
+            if (Interlocked.Exchange(ref resizing, 1) != 0) return;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    for (int i = 1; closed == 0; i++)
+                    {
+                        await Task.Delay(i <= 20 ? 3000 : 10000);
+                        if (closed != 0) return;
+                        (int W, int H, int Scale, bool Solo, bool Cursor) target;
+                        lock (this) target = wanted;
+                        if (!await VirtualDisplay.TryResizeAsync(target.W, target.H)) continue;
+                        log($"虚拟屏幕：第 {i} 次重试换成了 {target.W}×{target.H}");
+                        break;
+                    }
+                }
+                catch (Exception e) { log("虚拟屏幕：接着换尺寸出错 " + e.Message); return; }
+                finally { Interlocked.Exchange(ref resizing, 0); }
+                await RestartCaptureAsync(first: false);
+            });
         }
 
         void SendScreenInfo()

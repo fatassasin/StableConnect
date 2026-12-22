@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../api.dart';
+import '../live/handle_spot.dart';
 import '../live/input_layers.dart';
 import '../live/keyboard_lift.dart';
 import '../live/live_prefs.dart';
@@ -17,6 +18,7 @@ import '../live/live_settings_sheet.dart';
 import '../live/net_status.dart';
 import '../live/pc_shortcuts.dart';
 import '../live/pc_volume.dart';
+import '../live/sound_mode.dart';
 import '../live/toolbar_items.dart';
 import '../ui/reach_menu.dart';
 import '../ui/sfx.dart';
@@ -199,7 +201,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       _inBackground = true;
       // 设置里关了"后台声音和麦克风"：电脑这段时间先不发声音
       _send({'t': 'pause', 'on': true, 'audio': _prefs.bgAudio});
-      _audioSession(); // 把手机音量键还给别的 App
+      _audioSession();
       if (_prefs.bgKeep > 0) {
         _bgTimer = Timer(Duration(seconds: _prefs.bgKeep), () {
           if (_inBackground) _disconnect(leaving: true);
@@ -275,23 +277,31 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   RTCRtpTransceiver? _audioTx; // 双向的声音通道：收电脑的声音、发手机的麦克风
   MediaStreamTrack? _remoteAudio; // 电脑的声音
   MediaStream? _micStream; // 手机麦克风（开着时）
-  String? _sessionMode;
+  SoundMode? _sessionMode;
+  bool _canQuiet = true; // 声音模块能不能不做"通话"处理；设不了就退回通话模式
+  bool _callProcessingOff = false;
+  bool _micPaused = false; // 在后台：麦克风开关还开着，但先不录音
   Future<void> _sessionJob = Future.value(); // 换声音模式一次一个来（刚切走马上又回来时不会交错）
   bool _leftLive = false;
 
-  /// 切到后台时要不要让出"通话"模式：通话模式下手机音量键调的是通话音量，别的 App 的声音调不动。
-  /// 只有后台还要接着说话（设置里开着后台声音、麦克风也开着）时才不让
-  bool get _yieldSound => _inBackground && !(_prefs.bgAudio && _prefs.mic);
+  SoundMode get _wantedMode => soundMode(
+    leaving: _leftLive,
+    speaker: _prefs.pcAudio,
+    mic: _prefs.mic,
+    inBackground: _inBackground,
+    backgroundSound: _prefs.bgAudio,
+    canQuiet: _canQuiet,
+  );
   bool _micStarting = false; // 正在等麦克风权限 / 打开
 
-  /// iPhone / iPad 的声音模式：
-  ///   在实时画面里：一直是"边录边放"（扬声器外放，不走听筒；静音开关拨下也响），
-  ///     和别的 App 的声音混着放（以前进实时画面会把后台在放的歌暂停掉）。
-  ///     手机上的 WebRTC 声音模块（AudioEngine）只有在这个模式下才启动得了——以前没开麦克风时用"只放"模式，
-  ///     模块根本没起来，电脑的声音收不到、麦克风也发不出去（电脑那边一直是 0 包）。
-  ///     喇叭、麦克风开关都不换模式（中途换会把声音模块弄断），喇叭关 = 电脑不发、手机这边静音；
-  ///   切到后台：麦克风先停，换成普通的"播放"（见 [_yieldSound]），App 照样靠它在后台活着；回来再换回"边录边放"；
-  ///   离开实时画面：换回界面音效用的"环境音"（静音开关拨下时不响）
+  /// iPhone / iPad 的声音模式（选哪个见 [soundMode]）：
+  ///   喇叭开着：系统的"通话"模式，边录边放（扬声器外放，不走听筒；静音开关拨下也响），和别的 App 的声音混着放。
+  ///     切到后台时麦克风先停，换成普通的"播放"——通话模式下手机音量键调的是通话音量，别的 App 的声音调不动；
+  ///   喇叭关着：也是边录边放，但不做"通话"处理，别的 App 的音乐不会变响变薄。切到后台只停麦克风，声音模式不变。
+  ///     停麦克风要重启声音模块，而和别的 App 混着放的 App 在后台不一定重启得了，没声音可"播"就会被系统挂起、断开连接，
+  ///     所以这个模式下一直另外放着一段没有声音的声音（见 [NativeAudio.keepAlive]），要在前台就先放起来；
+  ///   离开实时画面：换回界面音效用的"环境音"（静音开关拨下时不响）。
+  /// 边录边放是 WebRTC 声音模块（AudioEngine）带麦克风启动的前提，"只放"模式下它起不来
   Future<void> _audioSession({bool leaving = false}) {
     if (widget.preview || !Platform.isIOS) return Future.value();
     if (leaving) _leftLive = true;
@@ -299,15 +309,30 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _applySession() async {
-    final mode = _leftLive
-        ? 'ambient'
-        : _yieldSound
-        ? 'background'
-        : 'call';
-    if (mode == _sessionMode) return;
-    _sessionMode = mode;
-    try {
-      if (mode == 'background') {
+    var mode = _wantedMode;
+    if (mode != _sessionMode) {
+      if (mode == SoundMode.quiet && !await _callProcessing(false)) {
+        _canQuiet = false;
+        mode = _wantedMode;
+      }
+      if (mode != _sessionMode) {
+        _sessionMode = mode;
+        try {
+          await _enterMode(mode);
+        } catch (_) {
+          // 设不了就用系统默认的，不影响画面
+        }
+      }
+    }
+    await _pauseMic(
+      pauseMic(mode: mode, mic: _prefs.mic, inBackground: _inBackground, backgroundSound: _prefs.bgAudio),
+    );
+  }
+
+  Future<void> _enterMode(SoundMode mode) async {
+    if (mode != SoundMode.quiet) await NativeAudio.keepAlive(false);
+    switch (mode) {
+      case SoundMode.background:
         // 顺序不能反：声音模块还带着麦克风时换成"播放"，它会整个停掉
         await _admMute(true);
         await Helper.setAppleAudioConfiguration(
@@ -317,7 +342,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
             appleAudioMode: AppleAudioMode.default_,
           ),
         );
-      } else if (mode == 'call') {
+      case SoundMode.call || SoundMode.quiet:
+        final call = mode == SoundMode.call;
         await Sfx.quiet(); // 界面音效还在加载的话会把声音模式改回去，先等它停下
         await Helper.setAppleAudioConfiguration(
           AppleAudioConfiguration(
@@ -326,12 +352,15 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
               // 和手机上别的 App 的声音一起放（听歌、播客不会被暂停）
               AppleAudioCategoryOption.mixWithOthers,
               AppleAudioCategoryOption.defaultToSpeaker,
-              AppleAudioCategoryOption.allowBluetooth,
+              // 用蓝牙耳机的麦克风会让耳机里的音乐也变成通话音质：喇叭关着时用手机自己的麦克风
+              if (call) AppleAudioCategoryOption.allowBluetooth,
               AppleAudioCategoryOption.allowBluetoothA2DP,
             },
-            appleAudioMode: AppleAudioMode.videoChat,
+            appleAudioMode: call ? AppleAudioMode.videoChat : AppleAudioMode.default_,
           ),
         );
+        if (call && _callProcessingOff) await _callProcessing(true);
+        if (!call) await NativeAudio.keepAlive(true);
         // 不调插件的"外放、蓝牙耳机优先"（setSpeakerphoneOnButPreferBluetooth）：它会把声音模式重设一遍、
         // 去掉"和别的 App 混着放"，再马上启用声音通道——后台在放的 YouTube、音乐就被暂停了。
         // 上面的 defaultToSpeaker 已经是外放（连着蓝牙耳机时走耳机），声音通道等 WebRTC 声音模块启动时按上面的设置自己打开。
@@ -341,15 +370,34 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         try {
           await Helper.setMicrophoneMuteMode(MicrophoneMuteMode.restartEngine);
           await Helper.setMicrophoneMuted(!_prefs.mic);
+          _micPaused = false;
         } catch (_) {
           // 这台设备设不了：照旧（顶多"滴"一声），声音模式已经设好了
         }
-      } else {
+      case SoundMode.ambient:
         await Sfx.restoreSession();
-      }
-    } catch (_) {
-      // 设不了就用系统默认的，不影响画面
     }
+  }
+
+  /// 开 / 关系统的"通话"声音处理；改成了返回 true
+  Future<bool> _callProcessing(bool on) async {
+    try {
+      await WebRTC.initialize(); // 声音模块是插件初始化时建的，没建好之前改不了
+    } catch (_) {
+      return false;
+    }
+    final ok = await NativeAudio.allowVoiceProcessing(on);
+    if (ok) _callProcessingOff = !on;
+    return ok;
+  }
+
+  /// 切到后台先不录音 / 回来接着录
+  Future<void> _pauseMic(bool on) async {
+    if (on == _micPaused) return;
+    _micPaused = on;
+    // 在后台没重启成的话，声音模块停了、却还记着麦克风开着：回来时先关一次再开，它才会真的重启
+    await _admMute(true);
+    if (!on && _prefs.mic) await _admMute(false);
   }
 
   /// iPhone / iPad：声音模块那一层的麦克风开关（静音 = 声音模块不带麦克风重启，不录音、不"滴"）
@@ -381,10 +429,40 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   /// 喇叭、麦克风的开关变了（工具栏上点的，或者设置里点的）：照着开关办
   void _applySound() {
     _remoteAudio?.enabled = _prefs.pcAudio; // 手机这边马上静音 / 出声，不等电脑
+    _soundAgain = true;
+    if (!_soundBusy) unawaited(_syncSound());
+  }
+
+  bool _soundBusy = false, _soundAgain = false;
+
+  /// 一次一个来：连着点几下，最后按最新的开关办
+  Future<void> _syncSound() async {
+    _soundBusy = true;
+    try {
+      while (_soundAgain && mounted) {
+        _soundAgain = false;
+        await _syncSoundOnce();
+      }
+    } finally {
+      _soundBusy = false;
+    }
+  }
+
+  Future<void> _syncSoundOnce() async {
+    final pc = _pc;
+    if (Platform.isIOS && pc != null && _sessionMode != null && _wantedMode != _sessionMode) {
+      _sendSound(); // 电脑那边不用等手机换完
+      // 声音处理的方式在麦克风打开时才定下来：先关掉，换好模式再打开
+      await _stopMic(tell: false);
+      if (pc != _pc) return;
+      await _audioSession();
+      if (pc != _pc) return;
+      _lastRx = _lastPlay = _lastTx = null;
+    }
     if (_prefs.mic && _micStream == null) {
-      _startMic();
+      await _startMic();
     } else if (!_prefs.mic && _micStream != null) {
-      _stopMic();
+      await _stopMic();
     } else {
       _sendSound();
     }
@@ -462,6 +540,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     try {
       // 声音模块启动前先设好"边录边放"（每次连接都重新设：上一个连接关掉时插件可能把声音通道关了）
       _sessionMode = null;
+      _canQuiet = true;
       await _audioSession();
       final pc = await createPeerConnection({'sdpSemantics': 'unified-plan', 'iceServers': []});
       _pc = pc;
@@ -498,6 +577,9 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
               _connected = false;
               _error = '连接断开了';
               _showBar = true;
+              if (_inBackground && state == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
+                unawaited(NativeAudio.keepAlive(false)); // 连不回来了：别在后台空耗电，回来时会重连
+              }
             default:
               break;
           }
@@ -602,6 +684,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       unawaited(widget.api.streamStop(now: true).catchError((_) {}));
     }
     if (leaving) _stopAlive();
+    if (leaving) unawaited(NativeAudio.keepAlive(false)); // 已经断开了，不用再撑着后台
     await _stopMic(tell: false);
     _pc = null;
     _channel = null;
@@ -980,7 +1063,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         if (v['packetsSent'] is num) m['tx'] = v['packetsSent'] as num;
       }
     }
-    if (_sessionMode != null) m['mode'] = _sessionMode!;
+    if (_sessionMode != null) m['mode'] = _sessionMode!.name;
     if (_audioKicks > 0) m['kick'] = _audioKicks;
     _send(m);
     _watchAudio(m['rx'] as num?, m['play'] as num?, m['tx'] as num?);
@@ -1470,69 +1553,70 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     final size = max(32.0, 48.0 * scale);
     final hidden = _handleHidden && _prefs.handleAutoHide && _notice == null; // 有提示没看时不淡出
     return Positioned.fill(
-      child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(6),
-          child: LayoutBuilder(
-            builder: (context, box) {
-              final w = max(0.0, box.maxWidth - size), h = max(0.0, box.maxHeight - size);
-              return Stack(
-                children: [
-                  Positioned(
-                    left: _prefs.handleX * w,
-                    top: _prefs.handleY * h,
-                    // 淡出后点不到：那里的点击照常给电脑，同时三个点重新露出来
-                    child: IgnorePointer(
-                      ignoring: hidden,
-                      child: AnimatedOpacity(
-                        key: const ValueKey('bar-handle-fade'),
-                        opacity: hidden ? 0 : 1,
-                        duration: Duration(milliseconds: hidden ? 600 : 150),
-                        child: GestureDetector(
-                          key: const ValueKey('bar-handle'),
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => setState(() => _showBar = true),
-                          onPanUpdate: (d) => setState(() {
-                            if (w > 0) _prefs.handleX = (_prefs.handleX + d.delta.dx / w).clamp(0.0, 1.0);
-                            if (h > 0) _prefs.handleY = (_prefs.handleY + d.delta.dy / h).clamp(0.0, 1.0);
-                          }),
-                          onPanEnd: (_) => _prefs.save(api: widget.api),
-                          child: Tooltip(
-                            message: '显示工具栏（按住可拖动）',
-                            child: SizedBox.square(
-                              dimension: size,
-                              child: Stack(
-                                alignment: Alignment.center,
-                                children: [
-                                  _AdaptiveDots(scale: scale),
-                                  // 有出错提示没看：右上角一个小红点（点开工具栏就看到）
-                                  if (_notice != null)
-                                    Positioned(
-                                      top: size / 2 - 10 * scale,
-                                      right: size / 2 - 15 * scale,
-                                      child: Container(
-                                        key: const ValueKey('bar-handle-alert'),
-                                        width: 6 * scale + 2,
-                                        height: 6 * scale + 2,
-                                        decoration: const BoxDecoration(
-                                          color: Color(0xFFFF5A4A),
-                                          shape: BoxShape.circle,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          // 整块屏幕都能放（不缩在安全区里），handleSpot 只避开刘海、圆角和底部横条
+          final dots = _AdaptiveDots.sizeAt(scale);
+          final w = max(1.0, box.maxWidth - dots.width), h = max(1.0, box.maxHeight - dots.height);
+          final spot = handleSpot(
+            screen: box.biggest,
+            safe: MediaQuery.viewPaddingOf(context),
+            dots: dots,
+            fx: _prefs.handleX,
+            fy: _prefs.handleY,
+          );
+          return Stack(
+            children: [
+              Positioned(
+                left: spot.dx - size / 2,
+                top: spot.dy - size / 2,
+                // 淡出后点不到：那里的点击照常给电脑，同时三个点重新露出来
+                child: IgnorePointer(
+                  ignoring: hidden,
+                  child: AnimatedOpacity(
+                    key: const ValueKey('bar-handle-fade'),
+                    opacity: hidden ? 0 : 1,
+                    duration: Duration(milliseconds: hidden ? 600 : 150),
+                    child: GestureDetector(
+                      key: const ValueKey('bar-handle'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => setState(() => _showBar = true),
+                      onPanUpdate: (d) => setState(() {
+                        _prefs.handleX = (_prefs.handleX + d.delta.dx / w).clamp(0.0, 1.0);
+                        _prefs.handleY = (_prefs.handleY + d.delta.dy / h).clamp(0.0, 1.0);
+                      }),
+                      onPanEnd: (_) => _prefs.save(api: widget.api),
+                      child: Tooltip(
+                        message: '显示工具栏（按住可拖动）',
+                        child: SizedBox.square(
+                          dimension: size,
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              _AdaptiveDots(scale: scale),
+                              // 有出错提示没看：右上角一个小红点（点开工具栏就看到）
+                              if (_notice != null)
+                                Positioned(
+                                  top: size / 2 - 10 * scale,
+                                  right: size / 2 - 15 * scale,
+                                  child: Container(
+                                    key: const ValueKey('bar-handle-alert'),
+                                    width: 6 * scale + 2,
+                                    height: 6 * scale + 2,
+                                    decoration: const BoxDecoration(color: Color(0xFFFF5A4A), shape: BoxShape.circle),
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
                       ),
                     ),
                   ),
-                ],
-              );
-            },
-          ),
-        ),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -1964,6 +2048,8 @@ class _AdaptiveDots extends StatelessWidget {
   const _AdaptiveDots({this.scale = 1});
 
   final double scale;
+
+  static Size sizeAt(double scale) => Size(31 * scale, 7 * scale);
 
   // 亮度 L（0–255）→ 204 − 0.6·L：白底约 51（深灰），黑底约 204（浅灰）
   static const _filter = ColorFilter.matrix(<double>[

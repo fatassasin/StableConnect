@@ -165,6 +165,30 @@ public static class DisplayTopology
     }
 
     /// <summary>
+    /// 换 deviceName 的分辨率，别的屏不动，不写进系统设置。普通的换法（ChangeDisplaySettingsEx）失败时用，
+    /// 错误码也比它的 -1 说得清楚。返回 0 = 成功
+    /// </summary>
+    public static int Resize(string deviceName, int w, int h)
+    {
+        lock (Lock)
+        {
+            if (!Query(out var paths, out int numPaths, out var modes, out int numModes)) return -1;
+            for (int i = 0; i < numPaths; i++)
+            {
+                if (!string.Equals(SourceName(paths, i), deviceName, StringComparison.OrdinalIgnoreCase)) continue;
+                uint src = BitConverter.ToUInt32(paths, i * PathSize + 12);
+                if (src >= numModes) return -2;
+                BitConverter.GetBytes(w).CopyTo(modes, (int)src * ModeSize + 16);
+                BitConverter.GetBytes(h).CopyTo(modes, (int)src * ModeSize + 20);
+                BitConverter.GetBytes(uint.MaxValue).CopyTo(paths, i * PathSize + 32); // 屏幕那边的模式让 Windows 重新挑
+                return SetDisplayConfig((uint)numPaths, paths, (uint)numModes, modes,
+                                        SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES);
+            }
+            return -3;
+        }
+    }
+
+    /// <summary>
     /// 显示器断电 / 拔掉 / 接回来：Windows 会按系统设置里存的布局把桌面重排一遍，坐标又和系统存的布局对上了，
     /// 之前攒下的"挪了多少"作废（不清掉的话点击会偏出去一整块屏）。重新设主屏时从 0 算。
     /// 进画面前记下的原来布局照旧留着，看完还按它恢复

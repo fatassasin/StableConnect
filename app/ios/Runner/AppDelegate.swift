@@ -1,9 +1,11 @@
+import AVFoundation
 import Flutter
 import UIKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var shareChannel: FlutterMethodChannel?
+  private var audioChannel: FlutterMethodChannel?
 
   /// "用其他 App 打开"的弹窗：要一直留着引用，不然弹窗会被提前回收
   private var openInController: UIDocumentInteractionController?
@@ -69,6 +71,24 @@ import UIKit
       }
     }
     shareChannel = channel
+
+    let audio = FlutterMethodChannel(name: "stableconnect/audio", binaryMessenger: registrar.messenger())
+    audio.setMethodCallHandler { call, result in
+      let on = call.arguments as? Bool ?? false
+      switch call.method {
+      case "allowVoiceProcessing":
+        // 会重启声音模块，不能占着主线程（插件自己的声音接口也是这样调的）
+        DispatchQueue.global(qos: .userInitiated).async {
+          let ok = VoiceProcessing.allow(on)
+          DispatchQueue.main.async { result(ok) }
+        }
+      case "keepAlive":
+        result(SilentPlayer.shared.set(on))
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    audioChannel = audio
   }
 
   private func openInstaller(_ url: URL, from rect: CGRect) -> Bool {
@@ -83,6 +103,89 @@ import UIKit
     // 手机上没有能打开 .ipa 的 App 时返回 false，什么也不弹
     let anchor = rect.isEmpty ? CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1) : rect
     return controller.presentOpenInMenu(from: anchor, in: view, animated: true)
+  }
+}
+
+/// 循环放一段没有声音的声音：App 在后台不录音时，有声音在"播"才不会被系统挂起
+final class SilentPlayer {
+  static let shared = SilentPlayer()
+
+  private var player: AVAudioPlayer?
+  private var wanted = false
+
+  private init() {
+    let center = NotificationCenter.default
+    // 被电话、别的 App 打断后系统不会自己接着放
+    center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+      let type = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+      if type == AVAudioSession.InterruptionType.ended.rawValue { self?.resume() }
+    }
+    center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+      self?.resume()
+    }
+  }
+
+  func set(_ on: Bool) -> Bool {
+    wanted = on
+    guard on else {
+      player?.stop()
+      player = nil
+      return true
+    }
+    if player == nil {
+      player = try? AVAudioPlayer(data: SilentPlayer.silence)
+      player?.numberOfLoops = -1
+    }
+    return player?.play() ?? false
+  }
+
+  private func resume() {
+    if wanted, let player = player, !player.isPlaying { player.play() }
+  }
+
+  /// 1 秒的 WAV：8000 Hz、单声道、16 位，全是 0
+  private static let silence: Data = {
+    let rate: UInt32 = 8000
+    let bytes = rate * 2
+    var data = Data()
+    func add<T: FixedWidthInteger>(_ value: T) {
+      withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
+    }
+    data.append(contentsOf: Array("RIFF".utf8))
+    add(36 + bytes)
+    data.append(contentsOf: Array("WAVEfmt ".utf8))
+    add(UInt32(16))
+    add(UInt16(1))
+    add(UInt16(1))
+    add(rate)
+    add(bytes)
+    add(UInt16(2))
+    add(UInt16(16))
+    data.append(contentsOf: Array("data".utf8))
+    add(bytes)
+    data.append(Data(count: Int(bytes)))
+    return data
+  }()
+}
+
+/// 开关系统的"通话"声音处理。flutter_webrtc 没有提供改的接口，只能找到它建的声音模块直接改；
+/// 每一步都先看有没有，插件以后改了名字就返回 false（App 退回通话模式）
+enum VoiceProcessing {
+  static func allow(_ on: Bool) -> Bool {
+    guard let type = NSClassFromString("FlutterWebRTCPlugin"),
+          let plugin = object(type as AnyObject, "sharedSingleton"),
+          let factory = object(plugin, "peerConnectionFactory"),
+          let module = object(factory, "audioDeviceModule") as? NSObject else { return false }
+    let set = NSSelectorFromString("setPlatformVoiceProcessingAllowed:")
+    guard module.responds(to: set), let imp = module.method(for: set) else { return false }
+    typealias Setter = @convention(c) (AnyObject, Selector, ObjCBool) -> Int
+    return unsafeBitCast(imp, to: Setter.self)(module, set, ObjCBool(on)) == 0
+  }
+
+  private static func object(_ target: AnyObject, _ name: String) -> AnyObject? {
+    let get = NSSelectorFromString(name)
+    guard target.responds(to: get) else { return nil }
+    return target.perform(get)?.takeUnretainedValue()
   }
 }
 

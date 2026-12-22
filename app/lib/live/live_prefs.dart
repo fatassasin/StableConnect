@@ -298,7 +298,7 @@ class LivePrefs {
   /// 模拟指针的大小倍数
   double pointerSize;
 
-  /// 工具栏收起后"三个点"按钮的位置（0–1：左→右、上→下，在安全区里算），默认右上角
+  /// 工具栏收起后"三个点"按钮的位置（0–1：左→右、上→下，按整块屏幕算，见 handleSpot），默认右上角
   double handleX, handleY;
 
   /// "三个点"的大小倍数

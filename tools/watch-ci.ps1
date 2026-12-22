@@ -73,18 +73,37 @@ Write-Host ""
 # ── 第一段：GitHub 上打包 ──
 $conclusion = ""
 $buildStart = $null
+$retries = 0
+$maxRetries = 12
+$retriedAttempt = 0
 while ($true) {
-    $run = GhRetry @("run", "view", $RunId, "--json", "status,conclusion,jobs") | ConvertFrom-Json
+    $run = GhRetry @("run", "view", $RunId, "--json", "status,conclusion,attempt,jobs") | ConvertFrom-Json
+    # 重打过的话，从这一次排队开始算
+    $jobStart = @($run.jobs | Where-Object { $_.startedAt } | Select-Object -First 1).startedAt
+    if ($jobStart) { $started = ([DateTime]$jobStart).ToUniversalTime() }
     $steps = @($run.jobs | ForEach-Object { $_.steps } | Where-Object { $_.name -notlike "Post *" -and $_.name -ne "Complete job" })
     $doneSteps = @($steps | Where-Object { $_.status -eq "completed" }).Count
     $current = ($steps | Where-Object { $_.status -eq "in_progress" } | Select-Object -First 1).name
     if (-not $current) { $current = if ($run.status -eq "completed") { "完成" } elseif ($doneSteps -gt 0) { "收尾中" } else { "排队中" } }
-    if ($run.status -eq "completed") { $conclusion = $run.conclusion; break }
+    if ($run.status -eq "completed") {
+        # 一步都没开始就结束 = GitHub 15 分钟内没分到 Mac，不是代码的问题：自动重新排队
+        if ($run.conclusion -eq "failure" -and $steps.Count -eq 0 -and $retries -lt $maxRetries) {
+            if ($run.attempt -ne $retriedAttempt) {
+                Line "  没分到 Mac，自动重新排队（第 $($retries + 1) 次）"
+                try { & gh.exe run rerun $RunId 2>$null | Out-Null } catch { }
+                if ($LASTEXITCODE -eq 0) { $retriedAttempt = $run.attempt; $retries++ }
+            }
+            Start-Sleep -Seconds 10
+            continue
+        }
+        $conclusion = $run.conclusion
+        break
+    }
 
     # 还在排队（GitHub 还没分到 Mac 电脑，一步都没开始）：不算进度，单独显示等了多久
     if ($run.status -in @("queued", "waiting", "pending", "requested") -or ($doneSteps -eq 0 -and -not ($steps | Where-Object { $_.status -eq "in_progress" }))) {
         $queued = [DateTime]::UtcNow - $started
-        Bar 0 ("排队中，等 GitHub 分一台 Mac 电脑  已等 " + (Fmt $queued)) "Yellow"
+        Bar 0 ("排队中，等 GitHub 分一台 Mac 电脑  已等 " + (Fmt $queued) + $(if ($run.attempt -gt 1) { "（第 $($run.attempt) 次排队）" })) "Yellow"
         $buildStart = $null
         Start-Sleep -Seconds 5
         continue
