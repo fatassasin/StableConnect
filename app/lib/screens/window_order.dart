@@ -21,7 +21,7 @@ class WindowOrderSection extends StatefulWidget {
 }
 
 class _Entry {
-  _Entry(this.app, this.name, {this.title = '', this.open = false, this.tabs = const []});
+  _Entry(this.app, this.name, {this.title = '', this.open = false, this.tabs = const [], this.free = false});
 
   final String app;
   String name, title;
@@ -34,6 +34,9 @@ class _Entry {
 
   /// 现在电脑上开着
   bool open;
+
+  /// "不改变"：勾了的几个，彼此谁在前谁在后不动（按上次用的来），没勾的照列表排
+  bool free;
 }
 
 class _WindowOrderSectionState extends State<WindowOrderSection> {
@@ -62,6 +65,7 @@ class _WindowOrderSectionState extends State<WindowOrderSection> {
     try {
       final m = await api.prefs(_prefsName);
       final names = (m?['names'] as Map?)?.cast<String, dynamic>() ?? const {};
+      final free = {...(m?['free'] as List? ?? const [])};
       final tabs = (m?['tabs'] as Map?)?.cast<String, dynamic>() ?? const {};
       final order = [for (final a in (m?['order'] as List? ?? const [])) ?(a is String ? a : null)];
       if (!mounted) return;
@@ -75,6 +79,7 @@ class _WindowOrderSectionState extends State<WindowOrderSection> {
               names[a] as String? ?? a,
               title: a.contains('#') ? a.substring(a.indexOf('#') + 1) : '',
               tabs: [for (final t in (tabs[a] as List? ?? const [])) ?(t is String ? t : null)],
+              free: free.contains(a),
             ),
         ];
         _loaded = true;
@@ -149,7 +154,7 @@ class _WindowOrderSectionState extends State<WindowOrderSection> {
         if (split.isNotEmpty) {
           for (final w in split.toList()) {
             used.add(w);
-            next.add(_Entry(_uniqueKey(w.app, next), w.name, title: w.title, tabs: w.tabs, open: true));
+            next.add(_Entry(_uniqueKey(w.app, next), w.name, title: w.title, tabs: w.tabs, open: true, free: e.free));
           }
           continue;
         }
@@ -198,6 +203,10 @@ class _WindowOrderSectionState extends State<WindowOrderSection> {
             'restore': _restore,
             'monitorBack': _monitorBack,
             'order': [for (final e in _entries) e.app],
+            'free': [
+              for (final e in _entries)
+                if (e.free) e.app,
+            ],
             'names': {for (final e in _entries) e.app: e.name},
             'tabs': {
               for (final e in _entries)
@@ -231,7 +240,7 @@ class _WindowOrderSectionState extends State<WindowOrderSection> {
         const SizedBox(height: 8),
         Text(
           '越上面越在最前。进入实时画面时，电脑按这个顺序把这些程序的窗口叠好（不挪位置）；没在列表里的程序不动。'
-          '按住右边拖动换顺序。',
+          '按住右边拖动换顺序。\n勾了"不改变"的几个，彼此谁在前面按上次用的来；没勾的照列表排。',
           style: TextStyle(fontSize: 11.5, color: Neu.p.rowSub, height: 1.5),
         ),
         const SizedBox(height: 12),
@@ -348,6 +357,36 @@ class _WindowOrderSectionState extends State<WindowOrderSection> {
                   style: TextStyle(fontSize: 11, color: Neu.faint),
                 ),
               ],
+            ),
+          ),
+          Semantics(
+            checked: e.free,
+            label: '不改变',
+            excludeSemantics: true,
+            child: GestureDetector(
+              key: ValueKey('free-${e.app}'),
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                Sfx.press();
+                e.free = !e.free;
+                _save();
+              },
+              child: SizedBox(
+                width: 46,
+                height: 56,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      e.free ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
+                      size: 20,
+                      color: e.free ? Neu.strong : Neu.sub,
+                    ),
+                    const SizedBox(height: 2),
+                    Text('不改变', style: TextStyle(fontSize: 10, color: e.free ? Neu.strong : Neu.sub)),
+                  ],
+                ),
+              ),
             ),
           ),
           IconButton(

@@ -111,8 +111,8 @@ class LivePrefs {
     this.stripPos = 0.5,
     this.stripSize = 1.0,
     this.pointerSize = 1.0,
-    this.handleX = 1.0,
-    this.handleY = 0.0,
+    this.handleX = handleHomeX,
+    this.handleY = handleHomeY,
     this.handleSize = 1.0,
     this.barSize = 1.0,
     this.handleAutoHide = false,
@@ -300,6 +300,16 @@ class LivePrefs {
 
   /// 工具栏收起后"三个点"按钮的位置（0–1：左→右、上→下，按整块屏幕算，见 handleSpot），默认右上角
   double handleX, handleY;
+
+  /// 默认（重置后）的位置：右上角往下一点。贴着最上沿的话，一拖就拉出苹果的控制中心，拖不动它
+  static const handleHomeX = 1.0, handleHomeY = 0.1;
+
+  bool get handleAtHome => handleX == handleHomeX && handleY == handleHomeY;
+
+  void resetHandle() {
+    handleX = handleHomeX;
+    handleY = handleHomeY;
+  }
 
   /// "三个点"的大小倍数
   double handleSize;
@@ -489,8 +499,8 @@ class LivePrefs {
         stripPos: range(m['spos'], 0, 1, 0.5),
         stripSize: range(m['ssize'], stripSizeMin, stripSizeMax, 1.0),
         pointerSize: range(m['ptsz'], pointerSizeMin, pointerSizeMax, 1.0),
-        handleX: range(m['hx'], 0, 1, 1.0),
-        handleY: range(m['hy'], 0, 1, 0.0),
+        handleX: range(m['hx'], 0, 1, handleHomeX),
+        handleY: range(m['hy'], 0, 1, handleHomeY),
         handleSize: range(m['hsz'], handleSizeMin, handleSizeMax, 1.0),
         barSize: range(m['bsz'], barSizeMin, barSizeMax, 1.0),
         handleAutoHide: m['hhide'] as bool? ?? false,

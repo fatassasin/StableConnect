@@ -13,6 +13,8 @@ namespace StableConnect.Remote;
 /// "程序名#当时的网页标题"，用窗口里有哪些标签页来认（切了标签页、换了网页也认得出来，只要还有一个标签页对得上）。
 /// 每次进入实时画面时，按这个顺序把这些窗口叠好（只改前后，不挪位置、不抢焦点、不切标签页）；
 /// 列表里没有的不动。
+/// "free" 是勾了"不改变"的几条：它们占着列表里自己的那几个位置，但谁在前谁在后不动，按上次用的来
+/// （比如 ST 和 Claude 都勾上、YouTube 排最后：YouTube 总在最底下，ST 和 Claude 谁在上面看上次用的是谁）。
 /// </summary>
 public static class WindowOrder
 {
@@ -63,6 +65,10 @@ public static class WindowOrder
     static Snapshot? remembered;
     static object? snapOwner;              // 哪一次实时画面在用这份记录（换了新连接，旧的就不放回了）
     static CancellationTokenSource? snapTimer;
+
+    // 上次退出实时画面时的前后顺序（Live）和放回后的顺序（After）。"不改变"的窗口按"上次用的"来：
+    // 退出后电脑上没再动过它们（还是 After 的样子），就接着用 Live；动过就按电脑上现在的
+    static (List<IntPtr> Live, List<IntPtr> After)? lastSession;
 
     /// <summary>进入实时画面、动窗口之前记下现在的前后顺序。几秒内重连（上次的还没放回）就接着用上次进画面前的</summary>
     public static void Remember(object owner, string? dev, Action<string> log)
@@ -115,6 +121,7 @@ public static class WindowOrder
         try
         {
             var alive = s.Order.Where(h => IsWindow(h) && WindowMover.IsCandidate(h)).ToList();
+            var live = WindowMover.ZOrder().Where(WindowMover.IsCandidate).ToList();
             // 原来的前台窗口先设成前台：Windows 不让后台程序把窗口压到前台窗口上面，
             // 先换好前台，剩下的从最下面开始一个个放到最上（都在它下面），最后再把它提到最上
             var fg = s.Foreground;
@@ -127,6 +134,8 @@ public static class WindowOrder
                 if (SetWindowPos(alive[i], IntPtr.Zero /* HWND_TOP */, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER)) n++;
             }
             if (fgOk) SetWindowPos(fg, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER);
+            var after = WindowMover.ZOrder().Where(WindowMover.IsCandidate).ToList();
+            lock (snapLock) lastSession = (live, after);
             int gone = s.Order.Count - alive.Count;
             log($"窗口：前后顺序放回进画面前的样子（{n + (fgOk ? 1 : 0)} 个" + (gone > 0 ? $"，关掉了的 {gone} 个不管" : "") +
                 (fgOk ? "，原来正在用的窗口放回前台" : "") + "）");
@@ -156,7 +165,9 @@ public static class WindowOrder
     /// <summary>按保存的顺序叠好窗口（进入实时画面时调用）</summary>
     public static void Apply(string? dev, Action<string> log)
     {
-        var (order, savedTabs) = Saved(dev);
+        (List<IntPtr> Live, List<IntPtr> After)? last;
+        lock (snapLock) { last = lastSession; lastSession = null; }
+        var (order, savedTabs, free) = Saved(dev);
         if (order.Count == 0) return;
         var rank = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < order.Count; i++) rank.TryAdd(order[i], i);
@@ -200,6 +211,7 @@ public static class WindowOrder
             else if (rank.TryGetValue(app, out r)) hits.Add((h, r, wz)); // 整个程序一条（同一个程序的几个窗口保持原来的前后）
         }
         if (hits.Count == 0) return;
+        hits = KeepFree(hits, r => free.Contains(order[r]), last?.Live, last?.After);
         // 从最后面那个开始一个个放到最前：最后放的（列表第一个的最前那个窗口）就在最上面
         int n = 0;
         foreach (var (h, _, _) in hits.OrderByDescending(x => x.Rank).ThenByDescending(x => x.Z))
@@ -214,6 +226,24 @@ public static class WindowOrder
         var mine = hits.Select(x => x.H).ToHashSet();
         var now = WindowMover.ZOrder().Where(mine.Contains).Select(Label).ToList();
         log("窗口：现在从上到下 " + string.Join("、", now));
+    }
+
+    /// <summary>
+    /// 勾了"不改变"的窗口：它们一共占着哪几个位置不变，位置按"上次用的"先后重新分。
+    /// 现在的先后和上次退出放回后的（after）一样 = 电脑上没动过，按退出时画面里的（live）；不一样就按现在的
+    /// </summary>
+    internal static List<(IntPtr H, int Rank, int Z)> KeepFree(
+        List<(IntPtr H, int Rank, int Z)> hits, Func<int, bool> isFree, List<IntPtr>? live, List<IntPtr>? after)
+    {
+        var mine = hits.Where(x => isFree(x.Rank)).OrderBy(x => x.Z).ToList();
+        if (mine.Count < 2) return hits;
+        var now = mine.Select(x => x.H).ToList();
+        if (live != null && after != null && now.All(live.Contains) && now.SequenceEqual(after.Where(now.Contains)))
+            now = live.Where(now.Contains).ToList();
+        var ranks = mine.Select(x => x.Rank).Order().ToList();
+        // Z 也重排：同一个程序的几个窗口名次一样，靠 Z 分先后
+        var zs = mine.Select(x => x.Z).ToList();
+        return [.. hits.Where(x => !isFree(x.Rank)), .. now.Select((h, i) => (h, ranks[i], zs[i]))];
     }
 
     /// <summary>运行记录里怎么称呼一个窗口：浏览器写网页标题，别的写程序名</summary>
@@ -299,23 +329,27 @@ public static class WindowOrder
         lock (found) return [.. found];
     }
 
-    static (List<string> Order, Dictionary<string, string[]> Tabs) Saved(string? dev)
+    static (List<string> Order, Dictionary<string, string[]> Tabs, HashSet<string> Free) Saved(string? dev)
     {
+        var free = new HashSet<string>(StringComparer.Ordinal);
         var tabs = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
         try
         {
             var path = PrefsPath(dev);
-            if (!File.Exists(path)) return ([], tabs);
+            if (!File.Exists(path)) return ([], tabs, free);
             using var doc = JsonDocument.Parse(File.ReadAllText(path));
-            if (!doc.RootElement.TryGetProperty("order", out var o) || o.ValueKind != JsonValueKind.Array) return ([], tabs);
+            if (!doc.RootElement.TryGetProperty("order", out var o) || o.ValueKind != JsonValueKind.Array) return ([], tabs, free);
             var order = o.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToList();
             if (doc.RootElement.TryGetProperty("tabs", out var t) && t.ValueKind == JsonValueKind.Object)
                 foreach (var p in t.EnumerateObject())
                     if (p.Value.ValueKind == JsonValueKind.Array)
                         tabs[p.Name] = p.Value.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.String).Select(e => e.GetString()!).ToArray();
-            return (order, tabs);
+            if (doc.RootElement.TryGetProperty("free", out var f) && f.ValueKind == JsonValueKind.Array)
+                foreach (var e in f.EnumerateArray())
+                    if (e.ValueKind == JsonValueKind.String) free.Add(e.GetString()!);
+            return (order, tabs, free);
         }
-        catch { return ([], tabs); }
+        catch { return ([], tabs, free); }
     }
 
     static readonly Dictionary<uint, (string?, string)> appCache = new();

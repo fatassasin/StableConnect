@@ -447,6 +447,38 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets('重置三个点的位置：回到右上角，在状态栏下面', (t) async {
+    t.view.physicalSize = const Size(1179, 2556);
+    t.view.devicePixelRatio = 3;
+    t.view.viewPadding = const FakeViewPadding(top: 177, bottom: 102);
+    addTearDown(t.view.reset);
+    final api = RemoteApi(host: '127.0.0.1', port: 1, token: 'x');
+    await t.runAsync(() async {
+      await t.pumpWidget(MaterialApp(home: LiveScreen(api: api, preview: true)));
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    });
+    await t.pump();
+    final state = t.state(find.byType(LiveScreen)) as dynamic;
+    state.prefsForTest.handleX = 0.2;
+    state.prefsForTest.handleY = 0.0;
+    await t.tap(find.byKey(const ValueKey('bar-settings')));
+    await t.pumpAndSettle();
+    final reset = find.byKey(const ValueKey('handle-reset'));
+    await t.scrollUntilVisible(reset, 300, scrollable: find.byType(Scrollable).first);
+    await t.pumpAndSettle();
+    await t.tap(reset);
+    await t.pumpAndSettle();
+    expect(find.text('已在右上角'), findsOneWidget);
+    Navigator.of(t.element(reset)).pop();
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('收起工具栏'));
+    await t.pump();
+    final at = t.getCenter(find.byKey(const ValueKey('bar-handle')));
+    expect(at.dx, greaterThan(393 - 40));
+    expect(at.dy, inInclusiveRange(70, 120));
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('顶部工具栏可以缩小：仍然贴着顶部、排满一整行，高度跟着变小；三个点能缩到 0.3 倍', (t) async {
     t.view.physicalSize = const Size(2048, 2732); // iPad
     t.view.devicePixelRatio = 2;

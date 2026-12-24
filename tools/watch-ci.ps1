@@ -60,8 +60,8 @@ $started = ([DateTime]$info.createdAt).ToUniversalTime()
 # 上一次成功打包用了多久，当作这次的预计时间
 $expected = [TimeSpan]::FromMinutes(6.5)
 try {
-    $prev = GhRetry @("run", "list", "--workflow", "ios.yml", "--status", "success", "--limit", "1", "--json", "createdAt,updatedAt") | ConvertFrom-Json
-    if ($prev) { $expected = ([DateTime]$prev[0].updatedAt) - ([DateTime]$prev[0].createdAt) }
+    $prev = GhRetry @("run", "list", "--workflow", "ios.yml", "--status", "success", "--limit", "1", "--json", "startedAt,updatedAt") | ConvertFrom-Json
+    if ($prev) { $expected = ([DateTime]$prev[0].updatedAt) - ([DateTime]$prev[0].startedAt) }
 } catch { }
 
 Write-Host ""

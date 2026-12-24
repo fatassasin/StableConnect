@@ -483,6 +483,15 @@ Future<void> showLiveSettings(
                               ),
                           ]),
                         ),
+                      NeuRow(
+                        key: const ValueKey('handle-reset'),
+                        title: '重置三个点的位置',
+                        trailing: Text(
+                          prefs.handleAtHome ? '已在右上角' : '放回右上角',
+                          style: TextStyle(fontSize: 13, color: prefs.handleAtHome ? Neu.faint : Neu.strong),
+                        ),
+                        onTap: prefs.handleAtHome ? null : () => change(prefs.resetHandle),
+                      ),
                     ],
                   ),
                   _label('键盘'),
