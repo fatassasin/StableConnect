@@ -30,6 +30,22 @@ class TransferProgress {
   double? get fraction => total > 0 ? done / total : null;
 }
 
+/// 炭灰色进度条，共享菜单里的发送界面（ShareViewController.swift）也是这几个颜色。value = null：还不知道多少，来回滑
+class TransferBar extends StatelessWidget {
+  const TransferBar(this.value, {super.key});
+  final double? value;
+
+  @override
+  Widget build(BuildContext context) => LinearProgressIndicator(
+    key: const ValueKey('transfer-progress'),
+    value: value,
+    minHeight: 6,
+    borderRadius: BorderRadius.circular(3),
+    color: Neu.light ? const Color(0xFF3A3A3F) : const Color(0xFF6E6F77),
+    backgroundColor: Neu.light ? const Color(0xFFD2D2D6) : const Color(0xFF101114),
+  );
+}
+
 /// 传输过程中显示的对话框：进度条 + 取消。cancel 被完成 = 用户点了取消
 Future<T> runWithProgress<T>(
   BuildContext context, {
@@ -56,7 +72,7 @@ Future<T> runWithProgress<T>(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                LinearProgressIndicator(key: const ValueKey('transfer-progress'), value: p?.fraction),
+                TransferBar(p?.fraction),
                 const SizedBox(height: 12),
                 Text(
                   p == null

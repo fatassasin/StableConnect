@@ -47,6 +47,12 @@ final class ShareViewController: UIViewController {
         statusLabel.font = .preferredFont(forTextStyle: .subheadline)
         statusLabel.textColor = .secondaryLabel
         statusLabel.numberOfLines = 0
+        // 炭灰色，和 Reach 里的进度条一样（photos_screen.dart 的 TransferBar）；系统默认是蓝的
+        progressView.progressTintColor = Self.gray(light: 0x3A3A3F, dark: 0x6E6F77)
+        progressView.trackTintColor = Self.gray(light: 0xD2D2D6, dark: 0x101114)
+        progressView.layer.cornerRadius = 3
+        progressView.clipsToBounds = true
+        button.tintColor = .label
         button.setTitle("取消", for: .normal)
         button.addTarget(self, action: #selector(buttonTapped), for: .touchUpInside)
 
@@ -60,11 +66,20 @@ final class ShareViewController: UIViewController {
             card.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             card.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             card.widthAnchor.constraint(equalToConstant: 300),
+            progressView.heightAnchor.constraint(equalToConstant: 6),
             stack.topAnchor.constraint(equalTo: card.topAnchor, constant: 20),
             stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
             stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 20),
             stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -20),
         ])
+    }
+
+    private static func gray(light: Int, dark: Int) -> UIColor {
+        UIColor { traits in
+            let rgb = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat((rgb >> 16) & 0xFF) / 255, green: CGFloat((rgb >> 8) & 0xFF) / 255,
+                           blue: CGFloat(rgb & 0xFF) / 255, alpha: 1)
+        }
     }
 
     private func show(_ text: String, progress: Double? = nil) {

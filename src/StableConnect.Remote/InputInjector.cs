@@ -35,6 +35,9 @@ public sealed class InputInjector : IDisposable
     Timer? cursorCheck;               // 手指都抬起后看一眼光标停在哪
     int lastUpX, lastUpY;             // 最后抬起的手指在哪（桌面坐标）
     int cursorLogs;                   // 最多记几条，免得刷屏
+    CursorShield? shield;             // 触摸时垫在光标下面
+    (int X, int Y)? beforePark;       // 触摸时把光标挪开之前它在哪
+    (int X, int Y) parked;
 
     sealed class Contact { public uint Slot; public int X, Y; public bool Primary; public bool Updated; }
 
@@ -54,6 +57,7 @@ public sealed class InputInjector : IDisposable
         lock (gate)
         {
             ReleaseAllTouches();
+            Unpark(back: false);
             target = screen;
         }
         LogTarget();
@@ -99,6 +103,7 @@ public sealed class InputInjector : IDisposable
                 var kind = m.GetProperty("t").GetString() ?? "";
                 if (kind is "move" or "moveTo" or "btn" or "wheel" or "touch" or "text" or "key")
                     received[kind] = received.GetValueOrDefault(kind) + 1;
+                if (kind is "move" or "moveTo" or "btn" or "wheel") Unpark(back: kind != "moveTo");
                 switch (kind)
                 {
                     case "move": MoveBy(Num(m, "dx"), Num(m, "dy")); break;
@@ -197,7 +202,12 @@ public sealed class InputInjector : IDisposable
             if (touchDevice == IntPtr.Zero) { log("触摸：系统不支持合成触摸 " + Marshal.GetLastWin32Error()); return; }
             touchKeepAlive = new Timer(_ => KeepAlive(), null, 100, 100);
         }
-        if (contacts.Count == 0) CheckShift(); // 每次新的一下（没有手指按着时）看一下桌面有没有挪过
+        if (contacts.Count == 0)
+        {
+            CheckShift(); // 每次新的一下（没有手指按着时）看一下桌面有没有挪过
+            if (points.GetArrayLength() > 0 && points[0] is var first && first.GetProperty("s").GetString() == "down")
+                Park(at.X + Num(first, "x") * at.Width, at.Y + Num(first, "y") * at.Height);
+        }
 
         var frame = new List<(Contact C, uint Flags)>();
         var seen = new HashSet<long>();
@@ -258,20 +268,42 @@ public sealed class InputInjector : IDisposable
         }
     }
 
-    // 触摸时光标是藏着的，但它的位置还在。要是它停在被看那块屏幕的最上沿，网页 / 全屏程序会以为鼠标
-    // 移到了顶上，一直把顶部的栏放下来。手指都抬起后看一眼：停在最上沿就挪到最后点的地方（真触摸屏也是这样）。
+    // 触摸时光标是藏着的，但它的位置还在，会惹两种麻烦：
+    //   停在屏幕最上沿：网页 / 全屏程序以为鼠标移到了顶上，一直把顶部的栏放下来；
+    //   停在网页上：Windows 补发的"鼠标动了"会让 Chrome 收起触摸菜单（见 CursorShield）。
+    // 所以每次按下手指前在光标下面垫个小窗；光标离手指近（菜单会弹在它下面）或者在最上沿时，先挪到屏幕的另一半。
+    // 之后用鼠标、滚轮时再放回原来的地方。
+
+    void Park(double touchX, double touchY)
+    {
+        if (!GetCursorPos(out var p) || !Inside(p.X, p.Y)) { shield?.Hide(); return; }
+        shield ??= new CursorShield();
+        if (Math.Abs(p.Y - touchY) >= target.Height * 0.2 && p.Y > target.Y + 1) { shield.Cover(p.X, p.Y); return; }
+        if (beforePark == null || !AtParked(p)) beforePark = (p.X, p.Y);
+        bool lower = touchY >= target.Y + target.Height / 2.0, right = touchX >= target.X + target.Width / 2.0;
+        int x = target.X + (int)(target.Width * (right ? 0.06 : 0.94)), y = target.Y + (int)(target.Height * (lower ? 0.2 : 0.8));
+        shield.MoveCursor(x, y, () => SetCursorPos(x, y)); // 不用 MoveTo：那是排队的，撤旧的小窗时光标可能还没走
+        parked = (x, y);
+    }
+
+    bool AtParked(POINT p) => Math.Abs(p.X - parked.X) <= 1 && Math.Abs(p.Y - parked.Y) <= 1;
+
+    /// <summary>要用鼠标了：撤掉垫的小窗；back = 光标还在挪开的地方就放回原处（滚轮滚的是光标下面的窗口）</summary>
+    void Unpark(bool back)
+    {
+        shield?.Hide();
+        if (beforePark is not { } was) return;
+        beforePark = null;
+        if (back && GetCursorPos(out var p) && AtParked(p) && was.Y > target.Y + 1) MoveTo(was.X, was.Y);
+    }
+
     void CheckCursor()
     {
         lock (gate)
         {
             if (contacts.Count > 0 || !GetCursorPos(out var p)) return;
-            bool top = Inside(p.X, p.Y) && p.Y <= target.Y + 1;
-            if ((cursorLogs == 0 || top) && cursorLogs < 5)
-            {
-                cursorLogs++;
-                log($"触摸：手指抬起后光标在 ({p.X},{p.Y})，点的地方 ({lastUpX},{lastUpY}){(top ? "；光标停在屏幕最上沿，挪到点的地方" : "")}");
-            }
-            if (top) MoveTo(lastUpX, lastUpY);
+            if (cursorLogs++ > 0) return;
+            log($"触摸：手指抬起后光标在 ({p.X},{p.Y})，点的地方 ({lastUpX},{lastUpY})");
         }
     }
 
@@ -451,6 +483,9 @@ public sealed class InputInjector : IDisposable
             touchKeepAlive = null;
             cursorCheck?.Dispose();
             cursorCheck = null;
+            Unpark(back: true);
+            shield?.Dispose();
+            shield = null;
             ReleaseAllTouches();
             if (touchDevice != IntPtr.Zero) { DestroySyntheticPointerDevice(touchDevice); touchDevice = IntPtr.Zero; }
         }
@@ -509,6 +544,7 @@ public sealed class InputInjector : IDisposable
 
     [DllImport("user32", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
     [DllImport("user32")] static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32")] static extern int GetSystemMetrics(int index);
     [DllImport("user32")] static extern uint MapVirtualKeyW(uint code, uint type);
     [DllImport("user32", SetLastError = true)] static extern IntPtr CreateSyntheticPointerDevice(uint type, uint maxCount, uint feedback);
