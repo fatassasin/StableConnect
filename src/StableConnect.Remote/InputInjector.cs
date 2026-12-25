@@ -32,12 +32,19 @@ public sealed class InputInjector : IDisposable
     readonly Dictionary<long, Contact> contacts = new();
     long lastTouchTick;
     Timer? touchKeepAlive;
-    Timer? cursorCheck;               // 手指都抬起后看一眼光标停在哪
     int lastUpX, lastUpY;             // 最后抬起的手指在哪（桌面坐标）
-    int cursorLogs;                   // 最多记几条，免得刷屏
-    CursorShield? shield;             // 触摸时垫在光标下面
-    (int X, int Y)? beforePark;       // 触摸时把光标挪开之前它在哪
-    (int X, int Y) parked;
+    Timer? watch;                     // 手指都抬起后看一会儿（见 Watch）
+    long watchStart;                  // 0 = 没在看
+    bool edgeChecked;                 // 这次抬起后看过光标是不是停在最上沿了
+    uint menuThread;                  // 点的那个浏览器窗口的线程（0 = 点的不是浏览器）
+    HashSet<IntPtr> menusBefore = []; // 抬起时就有的小窗，不算
+    readonly HashSet<IntPtr> oddWindows = []; // 像小菜单又对不上的置顶小窗，每个只记一次
+    IntPtr touchMenu;                 // 正开着的"复制、粘贴"小菜单
+    long menuShown;                   // 它什么时候弹出来的
+    bool menuTapped;                  // 这一下点在小菜单上
+    uint clipboardBefore;             // 点之前剪贴板的序号（只看变没变，不看内容）
+    CursorShield? shield;             // 小菜单开着时垫在光标下面
+    int edgeLogs, menuLogs;           // 最多记几条，免得刷屏
 
     sealed class Contact { public uint Slot; public int X, Y; public bool Primary; public bool Updated; }
 
@@ -57,7 +64,7 @@ public sealed class InputInjector : IDisposable
         lock (gate)
         {
             ReleaseAllTouches();
-            Unpark(back: false);
+            EndWatch();
             target = screen;
         }
         LogTarget();
@@ -103,7 +110,7 @@ public sealed class InputInjector : IDisposable
                 var kind = m.GetProperty("t").GetString() ?? "";
                 if (kind is "move" or "moveTo" or "btn" or "wheel" or "touch" or "text" or "key")
                     received[kind] = received.GetValueOrDefault(kind) + 1;
-                if (kind is "move" or "moveTo" or "btn" or "wheel") Unpark(back: kind != "moveTo");
+                if (kind is "move" or "moveTo" or "btn" or "wheel") EndWatch();
                 switch (kind)
                 {
                     case "move": MoveBy(Num(m, "dx"), Num(m, "dy")); break;
@@ -205,8 +212,8 @@ public sealed class InputInjector : IDisposable
         if (contacts.Count == 0)
         {
             CheckShift(); // 每次新的一下（没有手指按着时）看一下桌面有没有挪过
-            if (points.GetArrayLength() > 0 && points[0] is var first && first.GetProperty("s").GetString() == "down")
-                Park(at.X + Num(first, "x") * at.Width, at.Y + Num(first, "y") * at.Height);
+            if (points.GetArrayLength() > 0)
+                BeforeTouch((int)(at.X + Num(points[0], "x") * at.Width), (int)(at.Y + Num(points[0], "y") * at.Height));
         }
 
         var frame = new List<(Contact C, uint Flags)>();
@@ -263,48 +270,127 @@ public sealed class InputInjector : IDisposable
         {
             var last = frame[^1].C;
             lastUpX = last.X; lastUpY = last.Y;
-            cursorCheck ??= new Timer(_ => CheckCursor());
-            cursorCheck.Change(150, Timeout.Infinite);
+            StartWatch();
         }
     }
 
-    // 触摸时光标是藏着的，但它的位置还在，会惹两种麻烦：
-    //   停在屏幕最上沿：网页 / 全屏程序以为鼠标移到了顶上，一直把顶部的栏放下来；
-    //   停在网页上：Windows 补发的"鼠标动了"会让 Chrome 收起触摸菜单（见 CursorShield）。
-    // 所以每次按下手指前在光标下面垫个小窗；光标离手指近（菜单会弹在它下面）或者在最上沿时，先挪到屏幕的另一半。
-    // 之后用鼠标、滚轮时再放回原来的地方。
+    // ── 手指都抬起后看一会儿 ───────────────────────────────────────────────────
+    // 触摸时光标是藏着的，但它的位置还在（点一下后 Windows 还会把它带到点的地方）。平时就让它待着：网页靠"鼠标停在这里"
+    // 展开的东西才留得住。只有两种情况要管：
+    //   停在屏幕最上沿：网页 / 全屏程序以为鼠标移到了顶上，一直把顶部的栏放下来 → 挪到最后点的地方；
+    //   浏览器弹出了触摸的"复制、粘贴"小菜单：Windows 补发的"鼠标动了"会让它约 0.5 秒后收起 → 菜单开着时在光标下面垫个小窗。
 
-    void Park(double touchX, double touchY)
+    const int WatchMs = 1500;
+
+    /// <summary>
+    /// 手指要按下了。小菜单开着的话垫的小窗先不能撤：一撤，补发的"鼠标动了"就到了 Chrome，小菜单抢在这一下之前关掉，
+    /// 点"复制"就点空了。等小菜单自己关了再撤（StartWatch、Watch）
+    /// </summary>
+    void BeforeTouch(int x, int y)
     {
-        if (!GetCursorPos(out var p) || !Inside(p.X, p.Y)) { shield?.Hide(); return; }
-        shield ??= new CursorShield();
-        if (Math.Abs(p.Y - touchY) >= target.Height * 0.2 && p.Y > target.Y + 1) { shield.Cover(p.X, p.Y); return; }
-        if (beforePark == null || !AtParked(p)) beforePark = (p.X, p.Y);
-        bool lower = touchY >= target.Y + target.Height / 2.0, right = touchX >= target.X + target.Width / 2.0;
-        int x = target.X + (int)(target.Width * (right ? 0.06 : 0.94)), y = target.Y + (int)(target.Height * (lower ? 0.2 : 0.8));
-        shield.MoveCursor(x, y, () => SetCursorPos(x, y)); // 不用 MoveTo：那是排队的，撤旧的小窗时光标可能还没走
-        parked = (x, y);
+        menuTapped = false;
+        if (touchMenu == IntPtr.Zero) { EndWatch(); return; }
+        if (shield?.Covers(x, y) == true) shield.Hide(); // 正好按在小窗上：让开，不然这一下就按给它了
+        if (!IsWindowVisible(touchMenu) || !GetWindowRect(touchMenu, out var r) || x < r.Left || y < r.Top || x >= r.Right || y >= r.Bottom) return;
+        menuTapped = true;
+        clipboardBefore = GetClipboardSequenceNumber();
     }
 
-    bool AtParked(POINT p) => Math.Abs(p.X - parked.X) <= 1 && Math.Abs(p.Y - parked.Y) <= 1;
-
-    /// <summary>要用鼠标了：撤掉垫的小窗；back = 光标还在挪开的地方就放回原处（滚轮滚的是光标下面的窗口）</summary>
-    void Unpark(bool back)
+    void StartWatch()
     {
-        shield?.Hide();
-        if (beforePark is not { } was) return;
-        beforePark = null;
-        if (back && GetCursorPos(out var p) && AtParked(p) && was.Y > target.Y + 1) MoveTo(was.X, was.Y);
+        if (touchMenu != IntPtr.Zero && !IsWindowVisible(touchMenu)) MenuClosed();
+        edgeChecked = false;
+        var root = GetAncestor(WindowFromPoint(new POINT { X = lastUpX, Y = lastUpY }), 2 /* 最外层 */);
+        menuThread = ClassOf(root).StartsWith("Chrome_WidgetWin_") ? GetWindowThreadProcessId(root, out _) : 0;
+        menusBefore = TouchMenus();
+        watchStart = Environment.TickCount64;
+        watch ??= new Timer(_ => Watch());
+        watch.Change(25, 25);
     }
 
-    void CheckCursor()
+    void Watch()
     {
         lock (gate)
         {
-            if (contacts.Count > 0 || !GetCursorPos(out var p)) return;
-            if (cursorLogs++ > 0) return;
-            log($"触摸：手指抬起后光标在 ({p.X},{p.Y})，点的地方 ({lastUpX},{lastUpY})");
+            if (watchStart == 0 || contacts.Count > 0) return;
+            long t = Environment.TickCount64 - watchStart;
+            if (!GetCursorPos(out var p)) return;
+            if (!edgeChecked && t >= 150)
+            {
+                edgeChecked = true;
+                if (Inside(p.X, p.Y) && p.Y <= target.Y + 1)
+                {
+                    if (edgeLogs++ < 5) log($"触摸：光标停在屏幕最上沿 ({p.X},{p.Y})，挪到点的地方 ({lastUpX},{lastUpY})");
+                    MoveTo(lastUpX, lastUpY);
+                    return;
+                }
+            }
+            if (menuTapped && t >= 700)
+            {
+                menuTapped = false;
+                if (menuLogs <= 8) log($"触摸：点了小菜单，剪贴板{(GetClipboardSequenceNumber() != clipboardBefore ? "变了" : "没变")}");
+            }
+            if (touchMenu != IntPtr.Zero && !IsWindowVisible(touchMenu)) MenuClosed();
+            if (touchMenu == IntPtr.Zero && t < WatchMs)
+            {
+                touchMenu = TouchMenus().FirstOrDefault(h => !menusBefore.Contains(h));
+                if (touchMenu != IntPtr.Zero)
+                {
+                    menuShown = Environment.TickCount64;
+                    GetWindowRect(touchMenu, out var r);
+                    if (menuLogs++ < 8) log($"触摸：浏览器弹出小菜单 {r.Right - r.Left}×{r.Bottom - r.Top}（抬起后第 {t} 毫秒），开着时在光标下面垫小窗");
+                }
+            }
+            if (touchMenu != IntPtr.Zero)
+            {
+                if (shield?.Covers(p.X, p.Y) != true) (shield ??= new CursorShield()).Cover(p.X, p.Y);
+            }
+            else if (t >= WatchMs) EndWatch();
         }
+    }
+
+    void MenuClosed()
+    {
+        shield?.Hide();
+        if (touchMenu != IntPtr.Zero && menuLogs <= 8) log($"触摸：小菜单开了 {Environment.TickCount64 - menuShown} 毫秒");
+        touchMenu = IntPtr.Zero;
+    }
+
+    /// <summary>不看了：改用鼠标了，或者看够了时间也没有小菜单</summary>
+    void EndWatch()
+    {
+        MenuClosed();
+        if (watchStart == 0) return;
+        watchStart = 0;
+        watch?.Change(Timeout.Infinite, Timeout.Infinite);
+    }
+
+    /// <summary>
+    /// 点的那个浏览器现在开着的触摸小菜单。它是单独一个小窗：置顶、不抢焦点、能点、扁扁一条（按钮高 40，加上边和阴影）。
+    /// 鼠标悬停的提示条也是浏览器的置顶小窗，但鼠标会穿过去（WS_EX_TRANSPARENT），不算
+    /// </summary>
+    HashSet<IntPtr> TouchMenus()
+    {
+        var found = new HashSet<IntPtr>();
+        if (menuThread == 0) return found;
+        EnumThreadWindows(menuThread, (h, _) =>
+        {
+            const int Topmost = 0x8, Transparent = 0x20, NoActivate = 0x08000000;
+            int ex = GetWindowLongW(h, -20);
+            if (!IsWindowVisible(h) || (ex & Topmost) == 0 || !GetWindowRect(h, out var r)) return true;
+            double scale = Math.Max(96, GetDpiForWindow(h)) / 96.0, w = (r.Right - r.Left) / scale, height = (r.Bottom - r.Top) / scale;
+            bool menu = (ex & (Transparent | NoActivate)) == NoActivate && height is >= 36 and <= 110 && w is >= 60 and <= 700;
+            if (menu && ClassOf(h).StartsWith("Chrome_WidgetWin_")) found.Add(h);
+            else if (oddWindows.Count < 6 && oddWindows.Add(h)) log($"触摸：浏览器有个置顶小窗，没当成小菜单：{ClassOf(h)} {w:0}×{height:0}，样式 {ex:X}");
+            return true;
+        }, 0);
+        return found;
+    }
+
+    static string ClassOf(IntPtr h)
+    {
+        var name = new char[64];
+        return new string(name, 0, h == IntPtr.Zero ? 0 : GetClassNameW(h, name, name.Length));
     }
 
     const uint MaxContacts = 10;
@@ -481,9 +567,9 @@ public sealed class InputInjector : IDisposable
         {
             touchKeepAlive?.Dispose();
             touchKeepAlive = null;
-            cursorCheck?.Dispose();
-            cursorCheck = null;
-            Unpark(back: true);
+            EndWatch();
+            watch?.Dispose();
+            watch = null;
             shield?.Dispose();
             shield = null;
             ReleaseAllTouches();
@@ -544,7 +630,17 @@ public sealed class InputInjector : IDisposable
 
     [DllImport("user32", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
     [DllImport("user32")] static extern bool GetCursorPos(out POINT p);
-    [DllImport("user32")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32")] static extern IntPtr WindowFromPoint(POINT p);
+    [DllImport("user32")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+    [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, [Out] char[] name, int max);
+    [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32")] static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32")] static extern int GetWindowLongW(IntPtr h, int index);
+    [DllImport("user32")] static extern uint GetDpiForWindow(IntPtr h);
+    [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    delegate bool EnumWindowsProc(IntPtr h, nint l);
+    [DllImport("user32")] static extern bool EnumThreadWindows(uint thread, EnumWindowsProc cb, nint l);
     [DllImport("user32")] static extern int GetSystemMetrics(int index);
     [DllImport("user32")] static extern uint MapVirtualKeyW(uint code, uint type);
     [DllImport("user32", SetLastError = true)] static extern IntPtr CreateSyntheticPointerDevice(uint type, uint maxCount, uint feedback);

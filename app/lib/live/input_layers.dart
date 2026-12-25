@@ -12,13 +12,11 @@ import 'shortcuts.dart';
 typedef SendInput = void Function(Map<String, Object?> message);
 
 /// 直接触控：手指在画面上的位置原样变成电脑屏幕上的触摸点。
-/// 拖动、双指缩放、滑动滚动由 Windows 按触摸屏处理，和平板一样。
+/// 拖动、双指缩放、滑动滚动、长按（弹出触摸的"复制、粘贴"菜单，别的程序里 = 右键）都由 Windows 和程序自己按触摸屏处理，和平板一样。
 ///
 /// 按住再拖（holdDrag）：Windows 把手指拖动当成"滚动页面"，选文字、拖文件、拖窗口都拖不起来。
 /// 一根手指按住不动 holdMs 毫秒（手机轻震一下）再移动，就把这次触摸取消，改成按着鼠标左键从按住的地方拖过去；
-///
-/// 长按 = 右键：按住不动 [pressMs] 毫秒后取消这次触摸，抬起时在原地点一下真正的鼠标右键。
-/// 不用触摸自己的长按：浏览器那样弹出的"粘贴、复制"小条，一有鼠标动静就自己消失。
+/// 按住了但没移动就抬起，照旧是触摸长按。
 class TouchInputLayer extends StatefulWidget {
   const TouchInputLayer({
     super.key,
@@ -34,21 +32,16 @@ class TouchInputLayer extends StatefulWidget {
   final bool holdDrag;
   final int holdMs;
 
-  /// 要比浏览器、Windows 自己认长按的时间（0.5 秒）短，不然它们先弹一次
-  static const pressMs = 450;
-
   @override
   State<TouchInputLayer> createState() => _TouchInputLayerState();
 }
 
 class _TouchInputLayerState extends State<TouchInputLayer> {
   static const _slop = 10.0; // 手指挪动不到这么多（逻辑像素）算没动
-  static const _heldSlop = 16.0; // 长按抬起时手指会滚一下，按够了时间以后多容一点，不然右键变成拖
+  static const _heldSlop = 16.0; // 长按抬起时手指会滚一下，按够了时间以后多容一点，不然长按变成拖
   final _points = <int, Offset>{};
 
-  // 长按、按住再拖
-  Timer? _pressTimer;
-  bool _pressed = false; // 触摸已经取消、手指还按着：抬起就是右键
+  // 按住再拖
   Timer? _holdTimer;
   int? _holdPointer; // 按着的那根手指
   Offset _holdStart = Offset.zero; // 按下的位置（这个控件里的坐标）
@@ -66,23 +59,6 @@ class _TouchInputLayerState extends State<TouchInputLayer> {
     _holdTimer?.cancel();
     _holdTimer = null;
     _holdArmed = false;
-    _pressTimer?.cancel();
-    _pressTimer = null;
-  }
-
-  void _press() {
-    final id = _holdPointer;
-    if (id == null || _points.length != 1 || !_points.containsKey(id)) return;
-    _emit(id, 'cancel');
-    _points.remove(id);
-    _pressed = true;
-  }
-
-  /// 长按着又动了（还没到"按住再拖"的时间），或者来了第二根手指：接着当触摸，从按下的地方重新按下
-  void _touchAgain() {
-    _pressed = false;
-    _points[_holdPointer!] = _normalize(_holdStart);
-    _emit(_holdPointer!, 'down');
   }
 
   void _moveMouse(Offset local) {
@@ -114,18 +90,14 @@ class _TouchInputLayerState extends State<TouchInputLayer> {
         if (_mouseDrag) return; // 正在用鼠标拖：别的手指不管
         if (_points.length >= 10) return;
         _cancelHold();
-        if (_pressed) _touchAgain();
-        if (_points.isEmpty) {
+        if (_points.isEmpty && widget.holdDrag) {
           _holdPointer = e.pointer;
           _holdStart = e.localPosition;
-          _pressTimer = Timer(const Duration(milliseconds: TouchInputLayer.pressMs), _press);
-          if (widget.holdDrag) {
-            _holdTimer = Timer(Duration(milliseconds: widget.holdMs), () {
-              if (!_pressed && (_points.length != 1 || !_points.containsKey(_holdPointer))) return;
-              _holdArmed = true;
-              HapticFeedback.mediumImpact();
-            });
-          }
+          _holdTimer = Timer(Duration(milliseconds: widget.holdMs), () {
+            if (_points.length != 1 || !_points.containsKey(_holdPointer)) return;
+            _holdArmed = true;
+            HapticFeedback.mediumImpact();
+          });
         }
         _points[e.pointer] = _normalize(e.localPosition);
         _emit(e.pointer, 'down');
@@ -135,14 +107,13 @@ class _TouchInputLayerState extends State<TouchInputLayer> {
           if (e.pointer == _holdPointer) _moveMouse(e.localPosition);
           return;
         }
-        final held = e.pointer == _holdPointer && (_pressed || _holdArmed);
-        if (!held && !_points.containsKey(e.pointer)) return;
+        if (!_points.containsKey(e.pointer)) return;
+        final held = _holdArmed && e.pointer == _holdPointer;
         final moved = (e.localPosition - _holdStart).distance > (held ? _heldSlop : _slop);
-        if (held && _holdArmed && moved) {
+        if (held && moved) {
           // 按够了时间再移动：取消这次触摸（Windows 不会把它当点击 / 右键），改成鼠标从按住的地方拖
-          if (!_pressed) _emit(e.pointer, 'cancel');
+          _emit(e.pointer, 'cancel');
           _points.remove(e.pointer);
-          _pressed = false;
           _cancelHold();
           _mouseDrag = true;
           _moveMouse(_holdStart);
@@ -150,11 +121,7 @@ class _TouchInputLayerState extends State<TouchInputLayer> {
           _moveMouse(e.localPosition);
           return;
         }
-        if (_pressed && e.pointer == _holdPointer) {
-          if (!moved) return;
-          _cancelHold();
-          _touchAgain();
-        }
+        if (held && _points.length == 1) return; // 长按时手指滚了一点点：当没动
         // 没按够时间就动了，或者又来了一根手指：照常是触摸（滚动、缩放）
         if (moved || _points.length > 1) _cancelHold();
         _points[e.pointer] = _normalize(e.localPosition);
@@ -173,19 +140,10 @@ class _TouchInputLayerState extends State<TouchInputLayer> {
       _holdPointer = null;
       return;
     }
-    if (pointer == _holdPointer) {
-      _cancelHold();
-      if (_pressed) {
-        _pressed = false;
-        if (local == null) return;
-        _moveMouse(_holdStart);
-        widget.send({'t': 'btn', 'b': 'right', 'd': true});
-        widget.send({'t': 'btn', 'b': 'right', 'd': false});
-        return;
-      }
-    }
+    final rolled = _holdArmed && pointer == _holdPointer && _points.length == 1;
+    if (pointer == _holdPointer) _cancelHold();
     if (!_points.containsKey(pointer)) return;
-    if (local != null) _points[pointer] = _normalize(local);
+    if (local != null && !rolled) _points[pointer] = _normalize(local);
     _emit(pointer, 'up');
     _points.remove(pointer);
   }

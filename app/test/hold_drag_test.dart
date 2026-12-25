@@ -62,7 +62,7 @@ void main() {
     expect(last['x'], closeTo(280 / 400, 0.001));
   });
 
-  testWidgets('触控：没按够时间就滑动还是触摸（滚动），按住不动抬起是在原地点一下鼠标右键', (t) async {
+  testWidgets('触控：没按够时间就滑动还是触摸（滚动），按住不动抬起是触摸长按', (t) async {
     final sent = await touch(t);
     var g = await t.startGesture(const Offset(200, 200));
     await t.pump(const Duration(milliseconds: 100));
@@ -77,19 +77,16 @@ void main() {
     g = await t.startGesture(const Offset(200, 200));
     await t.pump(const Duration(milliseconds: 1200));
     await g.up();
-    expect(
-      sent.map((m) => m['t'] == 'touch' ? state(m) : '${m['t']} ${m['b'] ?? ''} ${m['d'] ?? ''}'.trim()).toList(),
-      ['down', 'cancel', 'moveTo', 'btn right true', 'btn right false'],
-    );
-    expect(sent[2]['x'], 0.5);
+    expect(sent.map(state).toList(), ['down', 'up']);
 
-    // 抬起时手指滚了一点点，还是右键，不会变成拖
+    // 抬起时手指滚了一点点，还是在原地长按，不会变成拖
     sent.clear();
     g = await t.startGesture(const Offset(200, 200));
     await t.pump(const Duration(milliseconds: 1200));
     await g.moveBy(const Offset(9, 9));
     await g.up();
-    expect(sent.where((m) => m['t'] == 'btn').map((m) => m['b']), ['right', 'right']);
+    expect(sent.map(state).toList(), ['down', 'up']);
+    expect(((sent.last['p'] as List).single as Map)['x'], 0.5);
 
     // 点一下还是触摸
     sent.clear();
@@ -100,7 +97,7 @@ void main() {
     expect(sent.map(state).toList(), ['down', 'up']);
   });
 
-  testWidgets('触控：长按着又放下第二根手指，两根手指都是触摸（缩放），抬起不点右键', (t) async {
+  testWidgets('触控：长按着又放下第二根手指，两根手指都是触摸（缩放），不会变成拖', (t) async {
     final sent = await touch(t);
     final a = await t.startGesture(const Offset(100, 200), pointer: 1);
     await t.pump(const Duration(milliseconds: 470));
@@ -121,7 +118,7 @@ void main() {
     await g.moveBy(const Offset(60, 0));
     await g.up();
     expect(sent.every((m) => m['t'] == 'touch'), isTrue);
-    expect(sent.map(state).toList(), ['down', 'cancel', 'down', 'move', 'up']);
+    expect(sent.map(state).toList(), ['down', 'move', 'up']);
   });
 
   testWidgets('鼠标模式：按住不动够时间再移动，按着左键拖；没够时间就是移动光标', (t) async {
