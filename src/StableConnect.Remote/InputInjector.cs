@@ -14,6 +14,7 @@ namespace StableConnect.Remote;
 ///   {"t":"touch","p":[{"id":1,"x":0.3,"y":0.6,"s":"down"}]}
 ///                                               触摸：当前所有手指，s = down / move / up / cancel
 ///                                               （cancel：这根手指作废，Windows 不当成点击 / 长按；手机上"按住再拖"改用鼠标拖时发）
+///   {"t":"press","x":0.3,"y":0.6}               在这里长按（浏览器：补一次触摸长按；别的程序：点鼠标右键）
 ///   {"t":"text","s":"你好"}                     打字
 ///   {"t":"key","k":["ctrl","c"]}                按键 / 组合键
 ///
@@ -63,6 +64,7 @@ public sealed class InputInjector : IDisposable
     {
         lock (gate)
         {
+            CancelPress();
             ReleaseAllTouches();
             EndWatch();
             target = screen;
@@ -88,7 +90,7 @@ public sealed class InputInjector : IDisposable
             var names = new Dictionary<string, string>
             {
                 ["move"] = "鼠标移动", ["moveTo"] = "鼠标定位", ["btn"] = "鼠标按键", ["wheel"] = "滚轮",
-                ["touch"] = "触摸", ["text"] = "打字", ["key"] = "按键",
+                ["touch"] = "触摸", ["press"] = "长按", ["text"] = "打字", ["key"] = "按键",
             };
             var parts = received.Select(kv => $"{(names.TryGetValue(kv.Key, out var n) ? n : kv.Key)} {kv.Value}");
             return "操作：这一段收到 " + string.Join("、", parts) + (rejected > 0 ? $"；电脑拒收 {rejected} 次（被点的窗口可能是管理员身份运行的）" : "");
@@ -108,16 +110,21 @@ public sealed class InputInjector : IDisposable
             lock (gate)
             {
                 var kind = m.GetProperty("t").GetString() ?? "";
-                if (kind is "move" or "moveTo" or "btn" or "wheel" or "touch" or "text" or "key")
+                if (kind is "move" or "moveTo" or "btn" or "wheel" or "touch" or "press" or "text" or "key")
                     received[kind] = received.GetValueOrDefault(kind) + 1;
-                if (kind is "move" or "moveTo" or "btn" or "wheel") EndWatch();
+                if (kind is "move" or "moveTo" or "btn" or "wheel") { CancelPress(); EndWatch(); }
                 switch (kind)
                 {
                     case "move": MoveBy(Num(m, "dx"), Num(m, "dy")); break;
                     case "moveTo": MoveTo(target.X + Num(m, "x") * target.Width, target.Y + Num(m, "y") * target.Height); break;
                     case "btn": Button(m.GetProperty("b").GetString(), m.GetProperty("d").GetBoolean()); break;
                     case "wheel": Wheel(Num(m, "dx"), Num(m, "dy")); break;
-                    case "touch": Touch(m.GetProperty("p")); break;
+                    case "touch":
+                        CancelPress();
+                        Touch(m.GetProperty("p").EnumerateArray()
+                            .Select(p => new Finger(p.GetProperty("id").GetInt64(), Num(p, "x"), Num(p, "y"), p.GetProperty("s").GetString() ?? "move")).ToList());
+                        break;
+                    case "press": Press(Num(m, "x"), Num(m, "y")); break;
                     case "text": Text(m.GetProperty("s").GetString() ?? ""); break;
                     case "key": Keys(m.GetProperty("k")); break;
                 }
@@ -200,7 +207,50 @@ public sealed class InputInjector : IDisposable
 
     // ── 触摸（Windows 的"合成触摸"，像真的触摸屏一样：拖动、双指缩放、长按右键都由 Windows 自己识别） ──
 
-    void Touch(JsonElement points)
+    /// <summary>手机发来的一根手指：X、Y 是 0~1 的比例，State = down / move / up / cancel</summary>
+    readonly record struct Finger(long Id, double X, double Y, string State);
+
+    // ── 补一次长按 ───────────────────────────────────────────────────────────
+    // 手机上按住半秒内就取消了触摸（免得浏览器先选中一个词，接着拖就选不了字），抬起时没有拖过才发 press 过来。
+
+    const long PressId = long.MinValue;
+    const int PressMs = 620; // Chrome 按住 0.5 秒算长按
+    Finger press;
+    Timer? pressUp;
+
+    void Press(double x, double y)
+    {
+        CancelPress();
+        if (contacts.Count > 0) return;
+        int px = (int)(target.X + x * target.Width), py = (int)(target.Y + y * target.Height);
+        if (shield?.Covers(px, py) == true) shield.Hide();
+        var root = GetAncestor(WindowFromPoint(new POINT { X = px, Y = py }), 2 /* 最外层 */);
+        if (!ClassOf(root).StartsWith("Chrome_WidgetWin_"))
+        {
+            EndWatch();
+            MoveTo(px, py);
+            Button("right", true);
+            Button("right", false);
+            return;
+        }
+        press = new Finger(PressId, x, y, "down");
+        Touch([press]);
+        pressUp ??= new Timer(_ =>
+        {
+            lock (gate)
+                if (contacts.ContainsKey(PressId)) Touch([press with { State = "up" }]);
+        });
+        pressUp.Change(PressMs, Timeout.Infinite);
+    }
+
+    /// <summary>补的长按还没按够，又来了别的操作：作废，不能当抬起（那样会变成点一下）</summary>
+    void CancelPress()
+    {
+        pressUp?.Change(Timeout.Infinite, Timeout.Infinite);
+        if (contacts.ContainsKey(PressId)) Touch([press with { State = "cancel" }]);
+    }
+
+    void Touch(List<Finger> points)
     {
         var at = target;
         if (touchDevice == IntPtr.Zero)
@@ -212,18 +262,15 @@ public sealed class InputInjector : IDisposable
         if (contacts.Count == 0)
         {
             CheckShift(); // 每次新的一下（没有手指按着时）看一下桌面有没有挪过
-            if (points.GetArrayLength() > 0)
-                BeforeTouch((int)(at.X + Num(points[0], "x") * at.Width), (int)(at.Y + Num(points[0], "y") * at.Height));
+            if (points.Count > 0) BeforeTouch((int)(at.X + points[0].X * at.Width), (int)(at.Y + points[0].Y * at.Height));
         }
 
         var frame = new List<(Contact C, uint Flags)>();
         var seen = new HashSet<long>();
-        foreach (var p in points.EnumerateArray())
+        foreach (var (id, fx, fy, s) in points)
         {
-            long id = p.GetProperty("id").GetInt64();
-            string s = p.GetProperty("s").GetString() ?? "move";
-            int x = (int)Math.Clamp(at.X + Num(p, "x") * at.Width, at.X, at.X + at.Width - 1);
-            int y = (int)Math.Clamp(at.Y + Num(p, "y") * at.Height, at.Y, at.Y + at.Height - 1);
+            int x = (int)Math.Clamp(at.X + fx * at.Width, at.X, at.X + at.Width - 1);
+            int y = (int)Math.Clamp(at.Y + fy * at.Height, at.Y, at.Y + at.Height - 1);
             seen.Add(id);
 
             if (!contacts.TryGetValue(id, out var c))
@@ -379,7 +426,7 @@ public sealed class InputInjector : IDisposable
             int ex = GetWindowLongW(h, -20);
             if (!IsWindowVisible(h) || (ex & Topmost) == 0 || !GetWindowRect(h, out var r)) return true;
             double scale = Math.Max(96, GetDpiForWindow(h)) / 96.0, w = (r.Right - r.Left) / scale, height = (r.Bottom - r.Top) / scale;
-            bool menu = (ex & (Transparent | NoActivate)) == NoActivate && height is >= 36 and <= 110 && w is >= 60 and <= 700;
+            bool menu = (ex & (Transparent | NoActivate)) == NoActivate && height is >= 36 and <= 110 && w is >= 36 and <= 700; // 只有"…"一个按钮时宽 49
             if (menu && ClassOf(h).StartsWith("Chrome_WidgetWin_")) found.Add(h);
             else if (oddWindows.Count < 6 && oddWindows.Add(h)) log($"触摸：浏览器有个置顶小窗，没当成小菜单：{ClassOf(h)} {w:0}×{height:0}，样式 {ex:X}");
             return true;
@@ -565,6 +612,9 @@ public sealed class InputInjector : IDisposable
     {
         lock (gate)
         {
+            CancelPress();
+            pressUp?.Dispose();
+            pressUp = null;
             touchKeepAlive?.Dispose();
             touchKeepAlive = null;
             EndWatch();
