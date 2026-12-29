@@ -99,6 +99,8 @@ class LivePrefs {
     this.pcAudio = true,
     this.mic = false,
     this.pcMute = false,
+    this.muteAll = false,
+    this.pauseBg = false,
     List<String>? barOrder,
     Set<String>? barOff,
     this.barRes = true,
@@ -189,6 +191,12 @@ class LivePrefs {
 
   /// 手机放电脑声音（喇叭开着）时，电脑自己静音；关掉喇叭或退出实时画面后恢复
   bool pcMute;
+
+  /// 静音被控端：喇叭开没开，电脑自己都不出声；退出实时画面后恢复
+  bool muteAll;
+
+  /// 自动暂停背景音乐：进实时画面时暂停电脑上在放的 YouTube、音乐
+  bool pauseBg;
 
   /// 顶部工具栏里按钮的顺序（全部按钮，藏起来的也在）；关闭、分辨率（可以关掉）、收起总在两头
   List<String> barOrder;
@@ -487,6 +495,8 @@ class LivePrefs {
         pcAudio: m['audio'] as bool? ?? true,
         mic: m['mic'] as bool? ?? false,
         pcMute: m['pcmute'] as bool? ?? false,
+        muteAll: m['muteall'] as bool? ?? false,
+        pauseBg: m['pausebg'] as bool? ?? false,
         barOrder: _fixOrder(m['barOrder']),
         barOff: _readBarOff(m['barOff'], m['barOrder']),
         barRes: m['barRes'] as bool? ?? true,
@@ -605,6 +615,8 @@ class LivePrefs {
     'audio': pcAudio,
     'mic': mic,
     'pcmute': pcMute,
+    'muteall': muteAll,
+    'pausebg': pauseBg,
     'barOrder': barOrder,
     'barOff': [...barOff],
     'barRes': barRes,

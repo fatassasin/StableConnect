@@ -133,6 +133,7 @@ public static class DisplayTopology
             int dy = BitConverter.ToInt32(modes, (int)srcIdx * ModeSize + 32);
             if (dx == 0 && dy == 0) return true; // 已经是主屏
 
+            HiddenGuard.Arm(log);
             bool firstTime = saved == null;
             if (firstTime)
             {
@@ -231,6 +232,7 @@ public static class DisplayTopology
 
     static void RestoreLocked(Action<string> log)
     {
+        HiddenGuard.Arm(log);
         var s = saved!;
         // 先按记下的原样恢复；不行（比如虚拟屏幕中途重启过，编号变了）就用系统设置里记着的布局
         int r = SetDisplayConfig((uint)s.Paths, Convert.FromBase64String(s.PathData), (uint)s.Modes, Convert.FromBase64String(s.ModeData),

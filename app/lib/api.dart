@@ -242,6 +242,7 @@ class RemoteApi {
   /// adapt：网差时自动降低清晰度（false = 一直按选的码率发）。
   /// autoTop：画质"自动"——电脑看线路封顶：在家按 mbps，不在家最高 6 Mbps。
   /// fec：纠错包多发百分之几的流量（0 = 不发，-1 = 自动）。
+  /// muteAll：看的时候电脑自己一直不出声。pauseBg：进来时暂停电脑上在放的音乐。
   Future<String> streamOffer(
     String sdp, {
     int fps = 60,
@@ -260,6 +261,8 @@ class RemoteApi {
     bool fastRecover = false,
     int fec = 0,
     int audio = 0,
+    bool muteAll = false,
+    bool pauseBg = false,
   }) async {
     final query = {'fps': '$fps', 'mbps': '$mbps'};
     // 固定帧数：网慢自动降画质时只降码率，不降帧数（不带 = 帧数跟着码率降）
@@ -282,6 +285,8 @@ class RemoteApi {
     if (fec != 0) query['fec'] = fec < 0 ? 'auto' : '$fec';
     // 带声音通道：1 = 电脑的声音马上放，2 = 先不放（喇叭关着）。之后用数据通道开关，麦克风也走这里
     if (audio > 0) query['audio'] = '$audio';
+    if (muteAll) query['muteall'] = '1';
+    if (pauseBg) query['pausebg'] = '1';
     // 这台设备是哪种：电脑按它读这台设备自己的设置（比如窗口顺序）
     query['dev'] = AppMode.device;
     final res = await _send(

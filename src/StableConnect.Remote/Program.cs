@@ -457,7 +457,9 @@ api.MapGet("/ipa", () =>
 //   加 &fpsfix=1：一直按 fps 发（网差自动降画质时只降码率，不降帧数）。不带 = 码率低的档帧数跟着降
 //   加 &audio=1：带声音，电脑正在放的声音传给手机（Opus，约 96 kbps）；&audio=2：带声音但先不放电脑声音。
 //     两种都能收手机的麦克风（放进虚拟麦克风 VB-CABLE）。之后手机点喇叭 / 麦克风按钮时用数据通道 {"t":"sound",...} 开关
-api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? fpsfix, int? qauto, int? mbps, int? @virtual, int? w, int? h, int? scale, int? solo, int? cursor, int? remember, string? codec, int? kf, string? fec, int? adapt, int? primary, int? audio, string? dev) =>
+//   加 &muteall=1：静音被控端——手机喇叭开没开，电脑自己都不出声（看完恢复）
+//   加 &pausebg=1：进来时暂停电脑上正在放的 YouTube、音乐
+api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? fpsfix, int? qauto, int? mbps, int? @virtual, int? w, int? h, int? scale, int? solo, int? cursor, int? remember, string? codec, int? kf, string? fec, int? adapt, int? primary, int? audio, string? dev, int? muteall, int? pausebg) =>
 {
     var body = await JsonSerializer.DeserializeAsync<Dictionary<string, string>>(req.Body);
     if (body == null || !body.TryGetValue("sdp", out var offer) || string.IsNullOrWhiteSpace(offer))
@@ -486,6 +488,8 @@ api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? fpsfix, int?
         Audio: audio is 1 or 2 ? audio.Value : 0,
         FixedFps: fpsfix == 1,
         AutoTop: qauto == 1,
+        MuteAll: muteall == 1,
+        PauseMusic: pausebg == 1,
         Device: dev); // &dev=phone / ipad / pc：按这台设备自己的设置排窗口
     try
     {

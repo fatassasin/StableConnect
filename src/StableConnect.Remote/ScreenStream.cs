@@ -48,10 +48,12 @@ public static class ScreenStream
     /// Primary = 看虚拟屏幕时把它设成主屏（任务栏、右下角系统菜单、贴边小工具跟过去），看完恢复。
     public sealed record Options(int Fps, int Mbps, bool Virtual, int Width, int Height, int Scale, bool Solo, bool Cursor = true,
         bool Remember = true, string Codec = "h264", bool FastRecover = false, int Fec = 0, bool Adapt = true,
-        bool Primary = true, int Audio = 0, bool FixedFps = false, bool AutoTop = false, string? Device = null); // Audio：0 = 不要声音，1 = 带声音、电脑声音开着，2 = 带声音、先不放电脑声音
+        bool Primary = true, int Audio = 0, bool FixedFps = false, bool AutoTop = false, string? Device = null,
+        bool MuteAll = false, bool PauseMusic = false); // MuteAll = 静音被控端：电脑一直不出声；PauseMusic = 进来时暂停电脑上在放的音乐。 Audio：0 = 不要声音，1 = 带声音、电脑声音开着，2 = 带声音、先不放电脑声音
 
     static readonly object Gate = new();
     static Session? current;
+    static DateTime lastEnded; // 上一段连接什么时候结束的
 
     /// <summary>实时画面开着（正在用 Reach）</summary>
     public static bool Active { get { lock (Gate) return current != null; } }
@@ -66,8 +68,16 @@ public static class ScreenStream
         // 顺手取消这个定时。以前顺序反了（先建新的再收拾旧的），定时取消不掉，半分钟后虚拟屏幕被关、画面卡住
         //（App 重开或闪退后马上回到实时画面时就会这样）
         Session? old;
-        lock (Gate) { old = current; current = null; }
+        bool fresh;
+        lock (Gate)
+        {
+            old = current;
+            current = null;
+            fresh = old == null && DateTime.UtcNow - lastEnded > TimeSpan.FromSeconds(30);
+        }
         old?.Close("有新的连接");
+        // 断一下又重连、换画质的不算重新进来：那时在放的可能是看着画面自己点开的
+        if (options.PauseMusic && fresh) _ = Task.Run(() => MediaPause.RunAsync(log));
         var session = new Session(bindIp, phoneIp, options, ffmpeg, log, offerSdp);
         lock (Gate) { old = current; current = session; }
         old?.Close("有新的连接"); // 极少见：两个连接同时进来
@@ -232,6 +242,7 @@ public static class ScreenStream
         readonly bool audioTrack;  // 这次连接带声音（手机要了、请求里也有 Opus）
         PcAudio? audio;            // 正在录电脑的声音（手机上喇叭开着）
         PhoneMic? mic;             // 正在把手机的声音放进虚拟麦克风（手机上麦克风开着）
+        bool muteAll;                           // 静音被控端：喇叭开没开电脑都不出声
         bool speakerWanted, micWanted, pcMuteWanted; // pcMuteWanted：喇叭开着时电脑静音
         bool bgSilent;                          // 手机在后台、设置里关了"后台播放声音"：先不发电脑声音（电脑照旧静音，回来接着放）
         volatile bool fieldWatch; // 手机键盘开着：每隔一会儿把电脑上正在打字的输入框在哪告诉手机（手机按它把画面往上顶）
@@ -303,6 +314,7 @@ public static class ScreenStream
                 };
             }
             else if (options.Audio > 0) log("看屏幕：手机要声音，但请求里没有 Opus，这次只传画面");
+            muteAll = options.MuteAll;
             if (options.Fec < 0) fecAuto = new FecAuto(start: 15); // 自动档先发 15%，几秒后按网络情况调
 
             pc.ondatachannel += dc =>
@@ -333,7 +345,7 @@ public static class ScreenStream
                     if (Interlocked.Exchange(ref started, 1) == 0)
                     {
                         _ = Task.Run(() => RestartCaptureAsync(first: true));
-                        if (audioTrack) ApplySound();
+                        ApplySound();
                     }
                 }
                 else if (state is RTCPeerConnectionState.failed or RTCPeerConnectionState.closed or RTCPeerConnectionState.disconnected)
@@ -508,7 +520,7 @@ public static class ScreenStream
             lock (soundGate)
             {
                 if (closed != 0 || started == 0) return;
-                bool sendSound = speakerWanted && !bgSilent;
+                bool sendSound = audioTrack && speakerWanted && !bgSilent;
                 if (sendSound && audio == null)
                     audio = PcAudio.Start((duration, data) =>
                     {
@@ -519,7 +531,7 @@ public static class ScreenStream
                     audio.Dispose();
                     audio = null;
                 }
-                if (micWanted && mic == null)
+                if (audioTrack && micWanted && mic == null)
                 {
                     (mic, micProblem) = PhoneMic.Start(log);
                     micStarted = mic != null;
@@ -531,7 +543,7 @@ public static class ScreenStream
                 }
                 // 录得到电脑声音、喇叭开着、设置里要静音：电脑自己不出声
                 // 手机在后台暂时不收声音时电脑也照旧静音（不然手机切出去电脑突然外放）
-                PcMute.Want(this, (audio != null || bgSilent) && speakerWanted && pcMuteWanted);
+                PcMute.Want(this, muteAll || ((audio != null || bgSilent) && speakerWanted && pcMuteWanted), muteAll);
             }
             // 告诉手机麦克风能不能用（没装虚拟麦克风时手机上提示，按钮变回关）
             if (micProblem != null) Send(new { t = "mic", ok = false, why = micProblem });
@@ -547,6 +559,7 @@ public static class ScreenStream
             try
             {
                 if (closed != 0) return;
+                PcMute.Keep();
                 var id = PcAudio.DefaultSpeakerId();
                 if (id == null || id == speakerId) return;
                 bool firstLook = speakerId == null;
@@ -684,8 +697,9 @@ public static class ScreenStream
                         if (m.TryGetProperty("pc", out var ps)) speakerWanted = ps.GetBoolean();
                         if (m.TryGetProperty("mic", out var pm)) micWanted = pm.GetBoolean();
                         if (m.TryGetProperty("pcMute", out var pmu)) pcMuteWanted = pmu.GetBoolean();
+                        if (m.TryGetProperty("muteAll", out var pma)) muteAll = pma.GetBoolean();
                     }
-                    if (audioTrack) _ = Task.Run(ApplySound);
+                    _ = Task.Run(ApplySound);
                 }
                 catch (Exception e) when (e is JsonException or InvalidOperationException) { }
                 return;
@@ -1237,7 +1251,9 @@ public static class ScreenStream
                 audio = null;
                 mic = null;
             }
-            PcMute.Want(this, false);
+            // 可能马上重连（切出去又回来、换画质）：过几秒再恢复，免得电脑中间突然响一下
+            if (now) PcMute.Want(this, false);
+            else _ = Task.Delay(5000).ContinueWith(_ => PcMute.Want(this, false));
             // 默认麦克风 / 扬声器要是被换成了虚拟声卡（Reach mic / Reach speaker），换回真设备。
             // 等 5 秒：手机切回来、换画质时会马上重新连上，那时还在用 Reach，别把自己选的 Reach speaker 换掉
             _ = Task.Run(async () =>
@@ -1248,7 +1264,7 @@ public static class ScreenStream
             });
             try { pc.close(); } catch { }
             pacer.Dispose();
-            lock (Gate) { if (current == this) current = null; }
+            lock (Gate) { lastEnded = DateTime.UtcNow; if (current == this) current = null; }
             // 虚拟屏幕过半分钟再关：手机切到后台再回来、或者换画质重连时，不用重新开屏
             if (options.Virtual)
             {

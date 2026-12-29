@@ -411,8 +411,14 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   }
 
   /// 告诉电脑：喇叭（要不要电脑的声音）、麦克风（手机的声音要不要放进电脑的虚拟麦克风）、
-  /// 喇叭开着时电脑要不要静音
-  void _sendSound() => _send({'t': 'sound', 'pc': _prefs.pcAudio, 'mic': _micStream != null, 'pcMute': _prefs.pcMute});
+  /// 喇叭开着时电脑要不要静音、电脑要不要一直静音
+  void _sendSound() => _send({
+    't': 'sound',
+    'pc': _prefs.pcAudio,
+    'mic': _micStream != null,
+    'pcMute': _prefs.pcMute,
+    'muteAll': _prefs.muteAll,
+  });
 
   void _toggleSpeaker() {
     setState(() => _prefs.pcAudio = !_prefs.pcAudio);
@@ -648,6 +654,8 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         fastRecover: _prefs.fastRecover,
         fec: _prefs.fec,
         audio: _prefs.pcAudio ? 1 : 2,
+        muteAll: _prefs.muteAll,
+        pauseBg: _prefs.pauseBg,
       );
       if (pc != _pc) return;
       await pc.setRemoteDescription(RTCSessionDescription(answer, 'answer'));

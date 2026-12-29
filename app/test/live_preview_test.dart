@@ -195,7 +195,21 @@ void main() {
     expect(find.text('手机放声音时电脑静音'), findsOneWidget);
     await t.tap(mute);
     await t.pump();
-    Navigator.of(t.element(mute)).pop();
+    // "静音被控端"开了就用不着"手机放声音时电脑静音"，藏起来
+    final muteAll = find.byKey(const ValueKey('mute-all'));
+    await t.ensureVisible(muteAll);
+    await t.pump();
+    await t.tap(muteAll);
+    await t.pumpAndSettle();
+    expect(mute, findsNothing);
+    final pauseBg = find.byKey(const ValueKey('pause-bg'));
+    await t.ensureVisible(pauseBg);
+    await t.pump();
+    await t.tap(pauseBg);
+    await t.pump();
+    final saved = (t.state(find.byType(LiveScreen)) as dynamic).prefsForTest;
+    expect((saved.muteAll, saved.pauseBg), (true, true));
+    Navigator.of(t.element(muteAll)).pop();
     await t.pumpAndSettle();
     await t.pump(const Duration(seconds: 4));
     await t.pumpWidget(const SizedBox());

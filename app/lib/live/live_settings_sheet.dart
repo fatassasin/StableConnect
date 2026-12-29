@@ -540,11 +540,26 @@ Future<void> showLiveSettings(
                   NeuGroup(
                     children: [
                       toggle(
-                        '手机放声音时电脑静音',
-                        null,
-                        prefs.pcMute,
-                        (v) => change(() => prefs.pcMute = v),
-                        key: const ValueKey('pc-mute'),
+                        '静音被控端',
+                        '喇叭开没开，电脑都不出声',
+                        prefs.muteAll,
+                        (v) => change(() => prefs.muteAll = v),
+                        key: const ValueKey('mute-all'),
+                      ),
+                      if (!prefs.muteAll)
+                        toggle(
+                          '手机放声音时电脑静音',
+                          null,
+                          prefs.pcMute,
+                          (v) => change(() => prefs.pcMute = v),
+                          key: const ValueKey('pc-mute'),
+                        ),
+                      toggle(
+                        '自动暂停背景音乐',
+                        '进实时画面时，暂停电脑上在放的 YouTube、音乐',
+                        prefs.pauseBg,
+                        (v) => change(() => prefs.pauseBg = v),
+                        key: const ValueKey('pause-bg'),
                       ),
                     ],
                   ),

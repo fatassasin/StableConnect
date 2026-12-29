@@ -87,6 +87,48 @@ static class FocusedText
         return rects.Length > 0 ? rects[^1] : null;
     }
 
+    /// <summary>
+    /// (x, y)（桌面坐标）是不是在选中的字上。先问这一点所在的页面：选中的字不一定在正在打字的地方，
+    /// 比如网页正文；问不到再问正在打字的地方
+    /// </summary>
+    public static bool SelectionAt(int x, int y)
+    {
+        try
+        {
+            var el = AutomationElement.FromPoint(new System.Windows.Point(x, y));
+            for (int i = 0; el != null && i < 60; i++, el = TreeWalker.RawViewWalker.GetParent(el))
+                if (el.TryGetCurrentPattern(TextPattern.Pattern, out var tp) && tp is TextPattern text)
+                {
+                    if (Selected(text, x, y)) return true;
+                    break;
+                }
+        }
+        catch { }
+        try
+        {
+            return AutomationElement.FocusedElement is { } focus
+                && focus.TryGetCurrentPattern(TextPattern.Pattern, out var tp) && tp is TextPattern text && Selected(text, x, y);
+        }
+        catch { return false; }
+    }
+
+    /// <summary>正在打字的地方是个能改的输入框，而且 (x, y)（桌面坐标）在它里面。整篇文档、整个网页不算</summary>
+    public static bool FieldAt(int x, int y)
+    {
+        try
+        {
+            var el = AutomationElement.FocusedElement;
+            if (el == null || !el.Current.BoundingRectangle.Contains(x, y)) return false;
+            var type = el.Current.ControlType;
+            if (type != ControlType.Edit && type != ControlType.ComboBox) return false;
+            return !el.TryGetCurrentPattern(ValuePattern.Pattern, out var vp) || vp is not ValuePattern value || !value.Current.IsReadOnly;
+        }
+        catch { return false; }
+    }
+
+    static bool Selected(TextPattern text, int x, int y) =>
+        text.GetSelection().Any(s => s.GetText(1).Length > 0 && s.GetBoundingRectangles().Any(r => r.Contains(x, y)));
+
     static string Tail(string s)
     {
         s = s.Replace("\r\n", "\n").Replace('\r', '\n');

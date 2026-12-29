@@ -68,6 +68,7 @@ sealed class DefaultDevice
         {
             Mic.Check("声音设备变了", quiet: true);
             Speaker.Check("声音设备变了", quiet: true);
+            PcMute.Refresh(); // 断着电没能恢复出声的音箱回来了
         });
 
         void Soon() { try { timer.Change(1500, Timeout.Infinite); } catch { } }
@@ -189,7 +190,7 @@ sealed class DefaultDevice
     /// 换成谁：记下的真设备里最近用过、现在还在的那个；记下的都不在，就是现在在的真设备里的第一个
     /// （不是 VB-CABLE、也不是别的软件的虚拟声卡）。一个都没有返回 null
     /// </summary>
-    MMDevice? PickReal()
+    public MMDevice? PickReal()
     {
         var all = AudioDevices.Enumerator.EnumerateAudioEndPoints(flow, DeviceState.Active).ToList();
         var real = all.Where(d => !IsCable(d) && !LooksVirtual(d)).ToList();

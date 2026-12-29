@@ -78,6 +78,7 @@ public static class VirtualDisplay
     {
         if (!IsInstalled) throw new InvalidOperationException("没装虚拟屏幕驱动（tools\\VirtualDisplay\\install.ps1）");
         CancelOff();
+        HiddenGuard.Arm(log);
         (width, height) = Normalize(width, height);
 
         await Gate.WaitAsync();
@@ -307,6 +308,7 @@ public static class VirtualDisplay
     /// 返回 true = 拿掉了
     static bool Detach(Action<string> log)
     {
+        HiddenGuard.Arm(log);
         try
         {
             var (virt, virtPrimary, otherAttached) = Attached();

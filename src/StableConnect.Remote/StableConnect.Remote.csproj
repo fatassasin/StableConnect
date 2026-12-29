@@ -2,7 +2,8 @@
 
   <PropertyGroup>
     <!-- net8.0-windows + UseWindowsForms：要用 WinForms 里的剪贴板和截屏 API -->
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <!-- 10.0.19041.0：要用 Windows 的媒体控制（MediaPause.cs 暂停正在放的音乐） -->
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <!-- UseWPF：只为了用 Windows 自带的"界面自动化"（UI Automation）读 Chrome 窗口里有哪些标签页（WindowOrder.cs） -->
     <UseWPF>true</UseWPF>

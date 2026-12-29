@@ -14,7 +14,7 @@ namespace StableConnect.Remote;
 ///   {"t":"touch","p":[{"id":1,"x":0.3,"y":0.6,"s":"down"}]}
 ///                                               触摸：当前所有手指，s = down / move / up / cancel
 ///                                               （cancel：这根手指作废，Windows 不当成点击 / 长按；手机上"按住再拖"改用鼠标拖时发）
-///   {"t":"press","x":0.3,"y":0.6}               在这里长按（浏览器：补一次触摸长按；别的程序：点鼠标右键）
+///   {"t":"press","x":0.3,"y":0.6}               在这里长按（没有拖）：点鼠标右键
 ///   {"t":"text","s":"你好"}                     打字
 ///   {"t":"key","k":["ctrl","c"]}                按键 / 组合键
 ///
@@ -45,6 +45,7 @@ public sealed class InputInjector : IDisposable
     bool menuTapped;                  // 这一下点在小菜单上
     uint clipboardBefore;             // 点之前剪贴板的序号（只看变没变，不看内容）
     CursorShield? shield;             // 小菜单开着时垫在光标下面
+    bool disposed;
     int edgeLogs, menuLogs;           // 最多记几条，免得刷屏
 
     sealed class Contact { public uint Slot; public int X, Y; public bool Primary; public bool Updated; }
@@ -64,7 +65,8 @@ public sealed class InputInjector : IDisposable
     {
         lock (gate)
         {
-            CancelPress();
+            pressTurn++;
+            held = null;
             ReleaseAllTouches();
             EndWatch();
             target = screen;
@@ -112,17 +114,27 @@ public sealed class InputInjector : IDisposable
                 var kind = m.GetProperty("t").GetString() ?? "";
                 if (kind is "move" or "moveTo" or "btn" or "wheel" or "touch" or "press" or "text" or "key")
                     received[kind] = received.GetValueOrDefault(kind) + 1;
-                if (kind is "move" or "moveTo" or "btn" or "wheel") { CancelPress(); EndWatch(); }
+                if (kind is "move" or "moveTo" or "btn" or "wheel") EndWatch();
+                if (kind != "touch") { held = null; pressTurn++; }
+                if (kind is "btn" or "text" or "key") pcMenuShown = false;
                 switch (kind)
                 {
                     case "move": MoveBy(Num(m, "dx"), Num(m, "dy")); break;
                     case "moveTo": MoveTo(target.X + Num(m, "x") * target.Width, target.Y + Num(m, "y") * target.Height); break;
-                    case "btn": Button(m.GetProperty("b").GetString(), m.GetProperty("d").GetBoolean()); break;
+                    case "btn":
+                        string? which = m.GetProperty("b").GetString();
+                        bool down = m.GetProperty("d").GetBoolean();
+                        Button(which, down);
+                        MouseTap(which, down);
+                        break;
                     case "wheel": Wheel(Num(m, "dx"), Num(m, "dy")); break;
                     case "touch":
-                        CancelPress();
-                        Touch(m.GetProperty("p").EnumerateArray()
-                            .Select(p => new Finger(p.GetProperty("id").GetInt64(), Num(p, "x"), Num(p, "y"), p.GetProperty("s").GetString() ?? "move")).ToList());
+                        var points = m.GetProperty("p").EnumerateArray()
+                            .Select(p => new Finger(p.GetProperty("id").GetInt64(), Num(p, "x"), Num(p, "y"), p.GetProperty("s").GetString() ?? "move")).ToList();
+                        if (points.Any(p => p.State == "down")) pressTurn++;
+                        bool tapped = FingerTap(points);
+                        Deliver(points);
+                        if (tapped && taps == 3) SelectField();
                         break;
                     case "press": Press(Num(m, "x"), Num(m, "y")); break;
                     case "text": Text(m.GetProperty("s").GetString() ?? ""); break;
@@ -210,44 +222,217 @@ public sealed class InputInjector : IDisposable
     /// <summary>手机发来的一根手指：X、Y 是 0~1 的比例，State = down / move / up / cancel</summary>
     readonly record struct Finger(long Id, double X, double Y, string State);
 
-    // ── 补一次长按 ───────────────────────────────────────────────────────────
+    // ── 长按 = 鼠标右键 ─────────────────────────────────────────────────────────
     // 手机上按住半秒内就取消了触摸（免得浏览器先选中一个词，接着拖就选不了字），抬起时没有拖过才发 press 过来。
 
-    const long PressId = long.MinValue;
-    const int PressMs = 620; // Chrome 按住 0.5 秒算长按
-    Finger press;
-    Timer? pressUp;
+    // Chrome（Claude 这类程序也是它的内核）收到触摸后 500 毫秒内，会把同一位置的鼠标消息当成触摸附带的，直接丢掉
+    const int MouseAfterTouchMs = 600;
+    int pressTurn;            // 每来一个新操作加一：排着的右键对不上就作废
+    IntPtr selectedAll;       // 刚全选过、弹过右键菜单（里面可能点了"全选"）的浏览器：下一次点在选中的字上要用鼠标点，才能取消选中
+
+    /// <summary>
+    /// 点击、长按都换成真鼠标的程序。Claude 是浏览器的内核，但触摸点在选中的字上时它会弹完整的右键菜单，
+    /// 触摸小菜单又一闪而过，所以干脆不让它知道有触摸（滑动、双指缩放还是触摸）。
+    /// 点在选中的字上改点右键，弹它自己的菜单；菜单弹过了，再点就是左键，取消选中
+    /// </summary>
+    static readonly HashSet<string> MouseApps = new(StringComparer.OrdinalIgnoreCase) { "claude" };
+    (IntPtr Root, bool Mouse) lastApp;
+    const int SelectionWaitMs = 300; // 平时几毫秒就有结果；程序卡住就不等，当成普通点击
+    bool pcMenuShown;                // 给选中的字弹过菜单了
+    Task<bool>? onSelection;         // 按下时就去问"是不是按在选中的字上"，抬起时多半已经有结果
+
+    bool UsesMouse(IntPtr root)
+    {
+        if (lastApp.Root == root) return lastApp.Mouse;
+        GetWindowThreadProcessId(root, out uint pid);
+        bool mouse = false;
+        try { using var p = System.Diagnostics.Process.GetProcessById((int)pid); mouse = MouseApps.Contains(p.ProcessName); }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { }
+        lastApp = (root, mouse);
+        return mouse;
+    }
+
+    /// <summary>还要等多少毫秒，鼠标消息才不会被当成触摸附带的丢掉</summary>
+    int MouseWait() => (int)Math.Clamp(lastTouchTick + MouseAfterTouchMs - Environment.TickCount64, 0, MouseAfterTouchMs);
 
     void Press(double x, double y)
     {
-        CancelPress();
         if (contacts.Count > 0) return;
         int px = (int)(target.X + x * target.Width), py = (int)(target.Y + y * target.Height);
         if (shield?.Covers(px, py) == true) shield.Hide();
         var root = GetAncestor(WindowFromPoint(new POINT { X = px, Y = py }), 2 /* 最外层 */);
-        if (!ClassOf(root).StartsWith("Chrome_WidgetWin_"))
-        {
-            EndWatch();
-            MoveTo(px, py);
-            Button("right", true);
-            Button("right", false);
-            return;
-        }
-        press = new Finger(PressId, x, y, "down");
-        Touch([press]);
-        pressUp ??= new Timer(_ =>
-        {
-            lock (gate)
-                if (contacts.ContainsKey(PressId)) Touch([press with { State = "up" }]);
-        });
-        pressUp.Change(PressMs, Timeout.Infinite);
+        bool chromium = ClassOf(root).StartsWith("Chrome_WidgetWin_");
+        pcMenuShown = true;
+        if (chromium) selectedAll = root;
+        RightClickAfter(px, py, chromium ? MouseWait() : 0);
     }
 
-    /// <summary>补的长按还没按够，又来了别的操作：作废，不能当抬起（那样会变成点一下）</summary>
-    void CancelPress()
+    void RightClickAfter(int x, int y, int wait)
     {
-        pressUp?.Change(Timeout.Infinite, Timeout.Infinite);
-        if (contacts.ContainsKey(PressId)) Touch([press with { State = "cancel" }]);
+        if (wait == 0) { RightClick(x, y); return; }
+        int turn = pressTurn;
+        Task.Run(async () =>
+        {
+            await Task.Delay(wait);
+            lock (gate) if (turn == pressTurn && contacts.Count == 0 && !disposed) RightClick(x, y);
+        });
+    }
+
+    void RightClick(int x, int y) => Click(x, y, "right");
+
+    void Click(int x, int y, string button)
+    {
+        EndWatch();
+        MoveTo(x, y);
+        Button(button, true);
+        Button(button, false);
+    }
+
+    (int X, int Y) At(Finger f) => ((int)(target.X + f.X * target.Width), (int)(target.Y + f.Y * target.Height));
+
+    // ── 输入框里连点三下全选 ─────────────────────────────────────────────────────
+    // 程序自己的连点三下只选一段（网页）或一行，这里等它处理完再按一次 Ctrl+A。不在输入框里就不管。
+
+    const int TapGapMs = 500, TapSlop = 24; // 两下之间最多隔多久、最多偏多远（100% 缩放的像素）
+    int taps;                               // 在同一个地方连着点了几下
+    int tapX, tapY;                         // 第一下点的地方
+    long tapTick;
+    (long Id, int X, int Y, long Tick)? tapFinger;
+    (int X, int Y)? tapButton;
+
+    /// <summary>这一批触摸是不是刚好点完了一下（一根手指，没怎么动，不是长按）</summary>
+    bool FingerTap(List<Finger> points)
+    {
+        if (points.Count != 1) { tapFinger = null; taps = 0; return false; }
+        var (x, y) = At(points[0]);
+        if (points[0].State == "down")
+        {
+            tapFinger = contacts.Count == 0 ? (points[0].Id, x, y, Environment.TickCount64) : null;
+            return false;
+        }
+        if (tapFinger is not { } f) return false;
+        double slop = HeldSlop * ScaleAt(f.X, f.Y);
+        if (f.Id != points[0].Id || points[0].State == "cancel" || Math.Max(Math.Abs(x - f.X), Math.Abs(y - f.Y)) > slop)
+        {
+            tapFinger = null;
+            taps = 0;
+            return false;
+        }
+        if (points[0].State != "up") return false;
+        tapFinger = null;
+        CountTap(f.X, f.Y);
+        return true;
+    }
+
+    void MouseTap(string? which, bool down)
+    {
+        if (which != "left") { taps = 0; tapButton = null; return; }
+        int x = (int)Math.Floor(cursorX), y = (int)Math.Floor(cursorY);
+        if (down) { tapButton = (x, y); return; }
+        bool still = tapButton == (x, y);
+        tapButton = null;
+        if (!still) { taps = 0; return; }
+        CountTap(x, y);
+        if (taps == 3) SelectField();
+    }
+
+    void CountTap(int x, int y)
+    {
+        long now = Environment.TickCount64;
+        bool again = taps > 0 && now - tapTick <= TapGapMs && Math.Max(Math.Abs(x - tapX), Math.Abs(y - tapY)) <= TapSlop * ScaleAt(x, y);
+        if (again) taps++;
+        else { taps = 1; tapX = x; tapY = y; }
+        tapTick = now;
+    }
+
+    static double ScaleAt(int x, int y) => Math.Max(96, GetDpiForWindow(GetAncestor(WindowFromPoint(new POINT { X = x, Y = y }), 2))) / 96.0;
+
+    void SelectField()
+    {
+        int x = tapX, y = tapY;
+        long tick = tapTick;
+        Task.Run(async () =>
+        {
+            await Task.Delay(80); // 等程序处理完第三下，不然它会盖掉全选
+            var front = GetForegroundWindow();
+            if (!FocusedText.FieldAt(x, y)) return;
+            lock (gate)
+            {
+                // 这期间又点了别的、换了窗口：不按
+                if (disposed || tick != tapTick || contacts.Count > 0 || held != null || GetForegroundWindow() != front) return;
+                var error = PressCombo(["ctrl", "a"]);
+                log("连点三下：全选输入框" + (error != null ? "，" + error : ""));
+                pcMenuShown = false;
+                // 触摸点在选中的字上不会取消选中，下一次点击换成鼠标
+                if (ClassOf(front).StartsWith("Chrome_WidgetWin_")) selectedAll = front;
+            }
+        });
+    }
+
+    // ── 先扣住刚按下的那一下 ──────────────────────────────────────────────────
+    // 手机按住 450 毫秒才取消触摸，浏览器内核的程序 500 毫秒就认成长按、弹自己的菜单，网络一抖就来不及。
+    // 所以一根手指按在这类程序上时先不传，移动了、抬起了、来了第二根手指再补传；等来的是取消，程序就完全不知道有过这一下。
+
+    const int HeldSlop = 12; // 挪动不到这么多（100% 缩放的像素）还扣着。程序自己也要挪过约 15 才开始滚动，不会觉得慢
+    Finger? held;
+    IntPtr heldRoot;
+    double heldScale;
+
+    void Deliver(List<Finger> points)
+    {
+        if (held is not { } h)
+        {
+            if (contacts.Count == 0 && points.Count == 1 && points[0].State == "down")
+            {
+                var (x, y) = At(points[0]);
+                var root = GetAncestor(WindowFromPoint(new POINT { X = x, Y = y }), 2 /* 最外层 */);
+                if (ClassOf(root).StartsWith("Chrome_WidgetWin_"))
+                {
+                    held = points[0];
+                    heldRoot = root;
+                    heldScale = Math.Max(96, GetDpiForWindow(root)) / 96.0;
+                    // 菜单自己也是一个窗口，但不会到前台：点菜单里的项目不用问
+                    onSelection = root == selectedAll || UsesMouse(root) && root == GetForegroundWindow() ? Task.Run(() => FocusedText.SelectionAt(x, y)) : null;
+                    return;
+                }
+            }
+            Touch(points);
+            return;
+        }
+        if (points.Count == 1 && points[0].Id == h.Id)
+        {
+            if (points[0].State == "cancel") { held = null; return; }
+            var (x0, y0) = At(h);
+            var (x1, y1) = At(points[0]);
+            if (points[0].State == "move" && Math.Max(Math.Abs(x1 - x0), Math.Abs(y1 - y0)) <= HeldSlop * heldScale) return;
+            if (points[0].State == "up" && taps < 2 && onSelection is { } asked)
+            {
+                bool on = asked.Wait(SelectionWaitMs) && asked.Result;
+                if (!on) { pcMenuShown = false; selectedAll = IntPtr.Zero; }
+                else if (!pcMenuShown && UsesMouse(heldRoot))
+                {
+                    held = null;
+                    selectedAll = IntPtr.Zero;
+                    pcMenuShown = true;
+                    int wait = MouseWait();
+                    log($"触摸：点在选中的字上，弹程序自己的右键菜单{(wait > 0 ? $"（等 {wait} 毫秒）" : "")}");
+                    RightClickAfter(x0, y0, wait);
+                    return;
+                }
+            }
+            // 点了一下。刚滑过就还用触摸：鼠标点击会被丢掉，而且多半是想让还在滑的页面停住
+            if (points[0].State == "up" && MouseWait() == 0 && (heldRoot == selectedAll || UsesMouse(heldRoot)))
+            {
+                held = null;
+                selectedAll = IntPtr.Zero;
+                // 连点时手指每下都偏一点，差几个像素 Windows 就不认作双击：都点在第一下的地方
+                if (taps >= 2) Click(tapX, tapY, "left"); else Click(x0, y0, "left");
+                return;
+            }
+        }
+        held = null;
+        if (points.Any(p => p.Id == h.Id)) Touch([h]);
+        Touch(points);
     }
 
     void Touch(List<Finger> points)
@@ -612,9 +797,7 @@ public sealed class InputInjector : IDisposable
     {
         lock (gate)
         {
-            CancelPress();
-            pressUp?.Dispose();
-            pressUp = null;
+            disposed = true;
             touchKeepAlive?.Dispose();
             touchKeepAlive = null;
             EndWatch();
@@ -684,6 +867,7 @@ public sealed class InputInjector : IDisposable
     [DllImport("user32")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, [Out] char[] name, int max);
     [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32")] static extern uint GetClipboardSequenceNumber();
     [DllImport("user32")] static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32")] static extern int GetWindowLongW(IntPtr h, int index);

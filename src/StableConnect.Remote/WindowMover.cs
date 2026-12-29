@@ -11,7 +11,7 @@ namespace StableConnect.Remote;
 /// 显示器布局一变，抓屏就断了（手机上表现为时不时断线）。只挪窗口不动显示器，就没有这个问题。
 ///
 /// 看的期间每秒检查一次：新打开的窗口、自己跑回主屏的窗口，也挪过去（同一个窗口老往回跑的话越挪越慢，免得和程序"打架"）；
-/// 跑到屏幕外、比屏幕还大（标题栏点不到）的窗口摆回屏幕中间。
+/// 跑到屏幕外、比屏幕还大（标题栏点不到）的窗口摆回屏幕中间；最大化了却比屏幕还大的，按这块屏重新摆满。
 /// 以管理员身份运行的程序（比如任务管理器）普通程序挪不动，会跳过。
 /// </summary>
 public static class WindowMover
@@ -378,7 +378,8 @@ public static class WindowMover
     /// <summary>
     /// 虚拟屏幕上标题栏在屏幕外、比屏幕还大、或者几乎整个在屏幕外的窗口，缩到放得下、摆到中间。
     /// 换主屏、换缩放时程序会按自己的算法改大小和位置，有的就跑到点不着的地方了。
-    /// 最小化的改它"点开后在哪"；最大化的不管；正在动的（上一秒不在这里）、正按着鼠标的先不管
+    /// 最小化的改它"点开后在哪"；最大化的只管比屏幕还大的（藏着时屏幕换小了，再打开还是原来那么大，右上角的叉在屏幕外面）；
+    /// 正在动的（上一秒不在这里）、正按着鼠标的先不管
     /// </summary>
     static void BringBackLostLocked()
     {
@@ -387,7 +388,7 @@ public static class WindowMover
         if (!GetMonitorInfo(target, ref mi)) return;
         foreach (var h in ZOrder())
         {
-            if (!IsCandidate(h) || IsZoomed(h) || MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) != target) continue;
+            if (!IsCandidate(h) || MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) != target) continue;
             if (Placement(h) is not { } wp) continue;
             var off = WorkspaceOffset(h);
             RECT r = wp.rcNormalPosition.Offset(off.X, off.Y);
@@ -395,7 +396,19 @@ public static class WindowMover
             bool still = lastSeen.TryGetValue(h, out var before) && before.Equals(r);
             lastSeen[h] = r;
             if (!still || (gaveUp.TryGetValue(h, out var g) && g.Equals(r))) continue;
-            bool framed = (GetWindowLongPtr(h, GWL_STYLE).ToInt64() & (WS_CAPTION | WS_THICKFRAME)) == (WS_CAPTION | WS_THICKFRAME);
+            long style = GetWindowLongPtr(h, GWL_STYLE).ToInt64();
+            if (IsZoomed(h))
+            {
+                if (!Oversized(r, mi.rcMonitor)) continue;
+                var full = (style & (WS_CAPTION | WS_THICKFRAME)) == 0 ? mi.rcMonitor : mi.rcWork; // 没有边框的是全屏
+                SetWindowPos(h, IntPtr.Zero, full.Left, full.Top, full.Width, full.Height, SWP_NOZORDER | SWP_NOACTIVATE);
+                GetWindowRect(h, out var filled);
+                lastSeen[h] = filled;
+                if (Oversized(filled, mi.rcMonitor)) gaveUp[h] = filled;
+                sessionLog?.Invoke($"窗口：{ProcessName(h)} 最大化后比屏幕还大（{r.Width}×{r.Height}），摆成 {filled.Width}×{filled.Height}");
+                continue;
+            }
+            bool framed = (style & (WS_CAPTION | WS_THICKFRAME)) == (WS_CAPTION | WS_THICKFRAME);
             if (FitInto(r, mi.rcMonitor, mi.rcWork, framed) is not { } fit) continue;
             bool ok = Place(h, wp, fit);
             var after = r;
@@ -407,6 +420,9 @@ public static class WindowMover
         }
         foreach (var dead in lastSeen.Keys.Where(k => !IsWindow(k)).ToList()) { lastSeen.Remove(dead); gaveUp.Remove(dead); }
     }
+
+    /// <summary>最大化的窗口本来就比屏幕大一圈（看不见的边框，200% 缩放时每边十几个像素），大出更多才算</summary>
+    static bool Oversized(RECT r, RECT monitor) => r.Width > monitor.Width + 80 || r.Height > monitor.Height + 80;
 
     /// <summary>
     /// 窗口 r 在这块屏上能不能正常点到：能就返回 null，不能就返回缩到放得下、居中的位置。
@@ -428,7 +444,7 @@ public static class WindowMover
         return new RECT { Left = x, Top = y, Right = x + w, Bottom = y + h };
     }
 
-    static string ProcessName(IntPtr h)
+    internal static string ProcessName(IntPtr h)
     {
         GetWindowThreadProcessId(h, out uint pid);
         try { using var p = System.Diagnostics.Process.GetProcessById((int)pid); return p.ProcessName; }
@@ -459,7 +475,7 @@ public static class WindowMover
     {
         // 看画面时被关掉、只是藏起来了的窗口（比如关到托盘的 Claude）不碰：
         // 改它的位置会顺带把它重新显示出来，变成一个点不动的空窗口
-        if (!IsWindowVisible(h)) return false;
+        if (!IsWindowVisible(h) || HiddenGuard.IsGhost(h)) return false;
         var off = WorkspaceOffset(h);
         wp.length = Marshal.SizeOf<WINDOWPLACEMENT>();
         wp.rcNormalPosition = normal.Offset(-off.X, -off.Y);
@@ -475,8 +491,8 @@ public static class WindowMover
             wp.showCmd = SW_SHOWNA;
             SetWindowPlacement(h, ref wp);
             var mon = MonitorFromRect(ref normal, MONITOR_DEFAULTTONEAREST);
-            if (MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) == mon) return true;
             var work = WorkArea(mon);
+            if (MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) == mon && !(GetWindowRect(h, out var big) && Oversized(big, work))) return true;
             return SetWindowPos(h, IntPtr.Zero, work.Left, work.Top, work.Width, work.Height, SWP_NOZORDER | SWP_NOACTIVATE);
         }
         if (!SetWindowPos(h, IntPtr.Zero, normal.Left, normal.Top, normal.Width, normal.Height, SWP_NOZORDER | SWP_NOACTIVATE))
@@ -496,7 +512,7 @@ public static class WindowMover
     internal static bool IsCandidate(IntPtr h)
     {
         if (OnlyForTest != null && !OnlyForTest(h)) return false;
-        if (!IsWindowVisible(h)) return false;
+        if (!IsWindowVisible(h) || HiddenGuard.IsGhost(h)) return false;
         if (GetWindow(h, GW_OWNER) != IntPtr.Zero) return false;
         long ex = GetWindowLongPtr(h, GWL_EXSTYLE).ToInt64();
         if ((ex & WS_EX_TOOLWINDOW) != 0 && (ex & WS_EX_APPWINDOW) == 0) return false;
