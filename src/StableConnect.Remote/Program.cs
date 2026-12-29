@@ -386,10 +386,12 @@ api.MapPut("/prefs/{name}", async (string name, string? dev, HttpRequest req) =>
     using var buffer = new MemoryStream();
     await req.Body.CopyToAsync(buffer);
     if (buffer.Length > 64 * 1024) return Results.BadRequest(new { error = "设置太大了" });
+    bool pauseMusic;
     try
     {
         using var doc = JsonDocument.Parse(buffer.ToArray());
         if (doc.RootElement.ValueKind != JsonValueKind.Object) return Results.BadRequest(new { error = "设置格式不对" });
+        pauseMusic = doc.RootElement.TryGetProperty("pausebg", out var pb) && pb.ValueKind == JsonValueKind.True;
     }
     catch (JsonException)
     {
@@ -399,6 +401,7 @@ api.MapPut("/prefs/{name}", async (string name, string? dev, HttpRequest req) =>
     await File.WriteAllBytesAsync(path + ".tmp", buffer.ToArray());
     File.Move(path + ".tmp", path, overwrite: true);
     if (name == "pc") ScreenStream.KeepChanged(Log); // 虚拟屏驱动常驻开关可能改了
+    if (name == "live") ScreenStream.PauseMusicChanged(dev, pauseMusic, Log);
     return Ok("设置已保存");
 });
 
@@ -458,7 +461,7 @@ api.MapGet("/ipa", () =>
 //   加 &audio=1：带声音，电脑正在放的声音传给手机（Opus，约 96 kbps）；&audio=2：带声音但先不放电脑声音。
 //     两种都能收手机的麦克风（放进虚拟麦克风 VB-CABLE）。之后手机点喇叭 / 麦克风按钮时用数据通道 {"t":"sound",...} 开关
 //   加 &muteall=1：静音被控端——手机喇叭开没开，电脑自己都不出声（看完恢复）
-//   加 &pausebg=1：进来时暂停电脑上正在放的 YouTube、音乐
+//   加 &pausebg=1：进来时暂停电脑上正在放的 YouTube、音乐，完全退出后接着放
 api.MapPost("/stream/offer", async (HttpRequest req, int? fps, int? fpsfix, int? qauto, int? mbps, int? @virtual, int? w, int? h, int? scale, int? solo, int? cursor, int? remember, string? codec, int? kf, string? fec, int? adapt, int? primary, int? audio, string? dev, int? muteall, int? pausebg) =>
 {
     var body = await JsonSerializer.DeserializeAsync<Dictionary<string, string>>(req.Body);

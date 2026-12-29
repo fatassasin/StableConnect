@@ -556,7 +556,7 @@ Future<void> showLiveSettings(
                         ),
                       toggle(
                         '自动暂停背景音乐',
-                        '进实时画面时，暂停电脑上在放的 YouTube、音乐',
+                        '进实时画面时暂停电脑上的 YouTube、音乐，退出后接着放',
                         prefs.pauseBg,
                         (v) => change(() => prefs.pauseBg = v),
                         key: const ValueKey('pause-bg'),

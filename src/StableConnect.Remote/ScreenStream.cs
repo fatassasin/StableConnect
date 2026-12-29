@@ -53,7 +53,8 @@ public static class ScreenStream
 
     static readonly object Gate = new();
     static Session? current;
-    static DateTime lastEnded; // 上一段连接什么时候结束的
+    static DateTime lastEnded; // 上一段连接什么时候断的（自己退出的不算：再进来就是重新进来）
+    const int ReconnectSecs = 30; // 断了之后这么久内连上算同一次
 
     /// <summary>实时画面开着（正在用 Reach）</summary>
     public static bool Active { get { lock (Gate) return current != null; } }
@@ -73,11 +74,11 @@ public static class ScreenStream
         {
             old = current;
             current = null;
-            fresh = old == null && DateTime.UtcNow - lastEnded > TimeSpan.FromSeconds(30);
+            fresh = old == null && DateTime.UtcNow - lastEnded > TimeSpan.FromSeconds(ReconnectSecs);
         }
         old?.Close("有新的连接");
         // 断一下又重连、换画质的不算重新进来：那时在放的可能是看着画面自己点开的
-        if (options.PauseMusic && fresh) _ = Task.Run(() => MediaPause.RunAsync(log));
+        if (options.PauseMusic && fresh) _ = Task.Run(() => MediaPause.PauseAsync(log));
         var session = new Session(bindIp, phoneIp, options, ffmpeg, log, offerSdp);
         lock (Gate) { old = current; current = session; }
         old?.Close("有新的连接"); // 极少见：两个连接同时进来
@@ -149,6 +150,16 @@ public static class ScreenStream
             }
             catch (Exception e) { log("虚拟屏幕：提前准备失败 " + e.Message); }
         });
+    }
+
+    /// <summary>这台设备存了设置：正看着的时候打开"自动暂停背景音乐"，马上暂停，不用退出重进</summary>
+    public static void PauseMusicChanged(string? device, bool on, Action<string> log)
+    {
+        Session? s;
+        lock (Gate) s = current;
+        if (s == null || s.Device != device || s.PauseMusic == on) return;
+        s.PauseMusic = on;
+        if (on) _ = Task.Run(() => MediaPause.PauseAsync(log));
     }
 
     /// <param name="now">true = 窗口马上放回原处、虚拟屏幕马上关（手机退出实时画面）</param>
@@ -242,6 +253,8 @@ public static class ScreenStream
         readonly bool audioTrack;  // 这次连接带声音（手机要了、请求里也有 Opus）
         PcAudio? audio;            // 正在录电脑的声音（手机上喇叭开着）
         PhoneMic? mic;             // 正在把手机的声音放进虚拟麦克风（手机上麦克风开着）
+        public string? Device => options.Device;
+        public bool PauseMusic;
         bool muteAll;                           // 静音被控端：喇叭开没开电脑都不出声
         bool speakerWanted, micWanted, pcMuteWanted; // pcMuteWanted：喇叭开着时电脑静音
         bool bgSilent;                          // 手机在后台、设置里关了"后台播放声音"：先不发电脑声音（电脑照旧静音，回来接着放）
@@ -253,6 +266,7 @@ public static class ScreenStream
         public Session(IPAddress? bindIp, IPAddress? phoneIp, Options options, string ffmpegPath, Action<string> log, string offerSdp)
         {
             this.options = options;
+            PauseMusic = options.PauseMusic;
             this.ffmpegPath = ffmpegPath;
             this.log = log;
             this.phoneIp = phoneIp;
@@ -1261,10 +1275,13 @@ public static class ScreenStream
                 await Task.Delay(5000);
                 DefaultDevice.Mic.Released("实时画面结束");
                 DefaultDevice.Speaker.Released("实时画面结束");
+                // 扬声器换回来之后再接着放音乐，不然开头几秒放进了虚拟声卡。断线的多等一会儿：重新连上就不放
+                if (!now) await Task.Delay(TimeSpan.FromSeconds(ReconnectSecs - 5));
+                await MediaPause.ResumeAsync(() => Active, log);
             });
             try { pc.close(); } catch { }
             pacer.Dispose();
-            lock (Gate) { lastEnded = DateTime.UtcNow; if (current == this) current = null; }
+            lock (Gate) { lastEnded = now ? default : DateTime.UtcNow; if (current == this) current = null; }
             // 虚拟屏幕过半分钟再关：手机切到后台再回来、或者换画质重连时，不用重新开屏
             if (options.Virtual)
             {
