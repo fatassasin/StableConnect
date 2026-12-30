@@ -17,7 +17,7 @@ namespace StableConnect.Remote;
 ///   {"t":"press","x":0.3,"y":0.6}               在这里长按（没有拖）：点鼠标右键
 ///   {"t":"text","s":"你好"}                     打字
 ///   {"t":"key","k":["ctrl","c"]}                按键 / 组合键
-///   {"t":"app","d":1}                          切换程序（底部胶囊条往右滑 1、往左滑 -1，见 AppSwitcher）
+///   {"t":"app","d":1}                          切换程序（底部胶囊条往右滑 1、往左滑 -1；带 "back":true = 没松手又拖回来，见 AppSwitcher）
 ///
 /// 鼠标和触摸都只落在"被看的那块屏幕"里，不会跑到别的屏幕上去。
 /// 限制：遥控器是普通权限，以管理员身份运行的窗口（比如任务管理器）收不到这些输入（Windows 的安全规定）。
@@ -147,8 +147,9 @@ public sealed class InputInjector : IDisposable
                     case "app":
                         // 别的程序卡住时会等它一下，不能占着后面的操作
                         int way = Num(m, "d") < 0 ? -1 : 1;
+                        bool back = m.TryGetProperty("back", out var b) && b.ValueKind == JsonValueKind.True;
                         var screen = target;
-                        appQueue = appQueue.ContinueWith(_ => apps.Step(way, screen), TaskScheduler.Default);
+                        appQueue = appQueue.ContinueWith(_ => apps.Step(way, screen, back), TaskScheduler.Default);
                         break;
                 }
             }

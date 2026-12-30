@@ -39,6 +39,7 @@ Future<void> showLiveSettings(
     constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.85),
     builder: (context) {
       var editingSchemes = false; // 方案后面显示 ×
+      var homeBarOpen = false; // 胶囊条那一组展开着
       var shownNotice = notice; // 出错提示（最上面）；点 × 清掉
       return StatefulBuilder(
         builder: (context, setSheet) {
@@ -420,17 +421,29 @@ Future<void> showLiveSettings(
                       ],
                     ),
                   ],
-                  _label('底部胶囊条'),
+                  const SizedBox(height: 26),
                   NeuGroup(
                     children: [
-                      toggle(
-                        '底部胶囊条',
-                        '左右滑切换程序，上滑打开任务视图',
-                        prefs.homeBar,
-                        (v) => change(() => prefs.homeBar = v),
-                        key: const ValueKey('home-bar-switch'),
+                      NeuRow(
+                        key: const ValueKey('home-bar-fold'),
+                        title: '底部胶囊条',
+                        subtitle: '左右滑切换程序，上滑打开任务视图',
+                        trailing: AnimatedRotation(
+                          turns: homeBarOpen ? 0.25 : 0,
+                          duration: const Duration(milliseconds: 180),
+                          child: Icon(Icons.chevron_right, size: 22, color: Neu.sub),
+                        ),
+                        onTap: () => setSheet(() => homeBarOpen = !homeBarOpen),
                       ),
-                      if (prefs.homeBar) ...[
+                      if (homeBarOpen)
+                        toggle(
+                          '显示',
+                          null,
+                          prefs.homeBar,
+                          (v) => change(() => prefs.homeBar = v),
+                          key: const ValueKey('home-bar-switch'),
+                        ),
+                      if (homeBarOpen && prefs.homeBar) ...[
                         toggle(
                           '手指靠近才显示',
                           null,
@@ -446,6 +459,17 @@ Future<void> showLiveSettings(
                             lift: prefs.homeBarLift,
                             clear: prefs.homeBarClear,
                           ),
+                        ),
+                        rangeSlider(
+                          title: '拖动力度',
+                          value: prefs.homeBarPull,
+                          min: LivePrefs.homeBarPullMin,
+                          max: LivePrefs.homeBarPullMax,
+                          divisions: 13,
+                          low: '轻',
+                          high: '重',
+                          format: (v) => '拖 ${v.round()} 才切换',
+                          onChanged: (v) => setSheet(() => prefs.homeBarPull = v),
                         ),
                         rangeSlider(
                           title: '高度',

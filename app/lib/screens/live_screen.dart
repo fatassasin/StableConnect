@@ -1422,8 +1422,9 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                     length: _prefs.homeBarLength,
                     thickness: _prefs.homeBarThick,
                     clear: _prefs.homeBarClear,
+                    pull: _prefs.homeBarPull,
                     nearOnly: _prefs.homeBarNear,
-                    onSwitch: (way) => _send({'t': 'app', 'd': way}),
+                    onSwitch: (way, back) => _send({'t': 'app', 'd': way, if (back) 'back': true}),
                     onTaskView: () => _send({
                       't': 'key',
                       'k': ['win', 'tab'],

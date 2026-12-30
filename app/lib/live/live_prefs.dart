@@ -102,6 +102,7 @@ class LivePrefs {
     this.homeBarThick = homeBarThickDefault,
     this.homeBarLift = 0,
     this.homeBarClear = 0,
+    this.homeBarPull = homeBarPullDefault,
     this.rememberRate = true,
     this.pcAudio = true,
     this.mic = false,
@@ -222,6 +223,10 @@ class LivePrefs {
   /// 胶囊条的透明度（0 = 不透明）
   double homeBarClear;
   static const homeBarClearMax = 0.9;
+
+  /// 胶囊条左右拖多远（点）才换程序
+  double homeBarPull;
+  static const homeBarPullMin = 20.0, homeBarPullMax = 150.0, homeBarPullDefault = 40.0;
 
   /// 原声播放：喇叭开着时也不用系统的"通话"模式，电脑声音不会忽大忽小；手机不再消回声、降噪
   bool rawSound;
@@ -525,6 +530,7 @@ class LivePrefs {
         homeBarThick: range(m['hbthick'], homeBarThickMin, homeBarThickMax, homeBarThickDefault),
         homeBarLift: range(m['hblift'], 0, homeBarLiftMax, 0),
         homeBarClear: range(m['hbclear'], 0, homeBarClearMax, 0),
+        homeBarPull: range(m['hbpull'], homeBarPullMin, homeBarPullMax, homeBarPullDefault),
         rememberRate: m['rmem'] as bool? ?? true,
         pcAudio: m['audio'] as bool? ?? true,
         mic: m['mic'] as bool? ?? false,
@@ -659,6 +665,7 @@ class LivePrefs {
     'hbthick': homeBarThick,
     'hblift': homeBarLift,
     'hbclear': homeBarClear,
+    'hbpull': homeBarPull,
     'barOrder': barOrder,
     'barOff': [...barOff],
     'barRes': barRes,

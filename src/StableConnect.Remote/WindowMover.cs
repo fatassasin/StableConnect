@@ -25,9 +25,11 @@ public static class WindowMover
 
     /// <summary>
     /// 窗口原来在哪。Base 是屏幕坐标，按"虚拟屏幕没当主屏"时的桌面算：虚拟屏幕当主屏时整个桌面会平移几千像素，
-    /// 直接记当时的坐标，换主屏前后拿出来用就差了一整块屏
+    /// 直接记当时的坐标，换主屏前后拿出来用就差了一整块屏。
+    /// Max 是最大化时窗口实际占的地方（同样的算法，没最大化就是 null）：Base 是它缩小后的位置，可能还留在别的屏上，
+    /// 光看 Base 会把主屏上最大化的窗口放到侧屏去
     /// </summary>
-    sealed record Spot(WINDOWPLACEMENT Wp, RECT Base);
+    sealed record Spot(WINDOWPLACEMENT Wp, RECT Base, RECT? Max);
 
     static readonly object Lock = new();
     static readonly Dictionary<IntPtr, Moved> moved = new();
@@ -72,6 +74,7 @@ public static class WindowMover
         CancelRestore();
         Interlocked.Exchange(ref settle, null)?.Cancel();
         int n;
+        string from;
         lock (Lock)
         {
             // 刚开始看：记下电脑现在接着哪些显示器（上次还有窗口等着显示器回来的话，按那时候的算）
@@ -81,6 +84,7 @@ public static class WindowMover
             lastSeen.Clear();
             gaveUp.Clear();
             n = SweepLocked();
+            from = moved.Count == 0 ? "" : "，原来在：" + string.Join("、", moved.Select(x => Describe(x.Key, x.Value.Original)));
             settling.Clear();
             if (loop == null)
             {
@@ -109,7 +113,7 @@ public static class WindowMover
                 });
             }
         }
-        log($"窗口：挪了 {n} 个到虚拟屏幕（显示器都不动）");
+        log($"窗口：挪了 {n} 个到虚拟屏幕（显示器都不动）{from}");
     }
 
     /// <summary>过一会儿再放回去（这几秒内重连就接着用，窗口不用来回挪）</summary>
@@ -322,15 +326,42 @@ public static class WindowMover
     {
         var off = WorkspaceOffset(h);
         var sh = DisplayTopology.Shift;
-        return new Spot(wp, wp.rcNormalPosition.Offset(off.X + sh.X, off.Y + sh.Y));
+        RECT? max = IsZoomed(h) && GetWindowRect(h, out var r) ? r.Offset(sh.X, sh.Y) : null;
+        return new Spot(wp, wp.rcNormalPosition.Offset(off.X + sh.X, off.Y + sh.Y), max);
     }
 
     /// <summary>放回原来的位置；最小化/最大化用现在的（看的时候最小化了的，放回去还是最小化）</summary>
     static bool PutBack(IntPtr h, Spot s)
     {
-        var sh = DisplayTopology.Shift;
-        return Place(h, s.Wp, s.Base.Offset(-sh.X, -sh.Y));
+        var (normal, monitor) = Want(h, s);
+        return Place(h, s.Wp, normal, monitor);
     }
+
+    /// <summary>窗口该回到的普通位置（屏幕坐标）和哪块屏</summary>
+    static (RECT Normal, IntPtr Monitor) Want(IntPtr h, Spot s)
+    {
+        var sh = DisplayTopology.Shift;
+        var normal = s.Base.Offset(-sh.X, -sh.Y);
+        var own = MonitorFromRect(ref normal, MONITOR_DEFAULTTONEAREST);
+        if (s.Max is not { } max) return (normal, own);
+        max = max.Offset(-sh.X, -sh.Y);
+        var monitor = MonitorFromRect(ref max, MONITOR_DEFAULTTONEAREST);
+        // 看的时候缩小了：缩小后的位置在别的屏上的话，换算到它原来最大化的那块屏
+        if (monitor != own && !IsZoomed(h) && !IsIconic(h)) normal = Fit(normal, WorkArea(own), WorkArea(monitor));
+        return (normal, monitor);
+    }
+
+    /// <summary>在哪块屏（写运行记录用）：DISPLAY2 写成"屏 2"</summary>
+    static string ScreenName(IntPtr monitor)
+    {
+        var mi = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
+        if (!GetMonitorInfoEx(monitor, ref mi)) return "?";
+        var n = mi.szDevice.LastIndexOf("DISPLAY", StringComparison.OrdinalIgnoreCase);
+        return n < 0 ? mi.szDevice : "屏 " + mi.szDevice[(n + 7)..];
+    }
+
+    static string Describe(IntPtr h, Spot s) =>
+        $"{ProcessName(h)} {ScreenName(Want(h, s).Monitor)}{(s.Max != null ? "最大化" : "")}";
 
     /// <summary>放回之后：等主屏换回来、虚拟屏幕拿掉、桌面定下来，再核对两遍，歪了的重新放</summary>
     static void StartSettleLocked(Action<string> log)
@@ -351,7 +382,7 @@ public static class WindowMover
                         if (cts.IsCancellationRequested) return;
                         foreach (var h in ZOrder().Where(settling.ContainsKey).Reverse().ToList())
                         {
-                            if (IsWindowVisible(h) && !InPlace(h, settling[h]) && PutBack(h, settling[h])) fixedNames.Add(ProcessName(h));
+                            if (IsWindowVisible(h) && !InPlace(h, settling[h]) && PutBack(h, settling[h])) fixedNames.Add(Describe(h, settling[h]));
                         }
                         if (round == 1) settling.Clear();
                     }
@@ -365,10 +396,8 @@ public static class WindowMover
     static bool InPlace(IntPtr h, Spot s)
     {
         if (Placement(h) is not { } wp) return true;
-        var sh = DisplayTopology.Shift;
-        var want = s.Base.Offset(-sh.X, -sh.Y);
-        if (IsZoomed(h))
-            return MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) == MonitorFromRect(ref want, MONITOR_DEFAULTTONEAREST);
+        var (want, monitor) = Want(h, s);
+        if (IsZoomed(h)) return MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) == monitor;
         var off = WorkspaceOffset(h);
         var now = wp.rcNormalPosition.Offset(off.X, off.Y);
         return Math.Abs(now.Left - want.Left) <= 2 && Math.Abs(now.Top - want.Top) <= 2
@@ -456,22 +485,25 @@ public static class WindowMover
         // WINDOWPLACEMENT 里的坐标是"工作区坐标"（以主屏去掉任务栏后的左上角为原点），先换成屏幕坐标
         var off = WorkspaceOffset(h);
         var normal = wp.rcNormalPosition.Offset(off.X, off.Y);
-        var src = WorkArea(MonitorFromRect(ref normal, MONITOR_DEFAULTTONEAREST));
+        return Place(h, wp, Fit(normal, WorkArea(MonitorFromRect(ref normal, MONITOR_DEFAULTTONEAREST)), dst));
+    }
 
-        // 大小不超过虚拟屏幕；位置按在原屏幕上的相对位置放
+    /// <summary>换到另一块屏上：大小不超过它，位置按在原屏幕上的相对位置放</summary>
+    static RECT Fit(RECT normal, RECT src, RECT dst)
+    {
         int w = Math.Min(normal.Width, dst.Width), hgt = Math.Min(normal.Height, dst.Height);
         static double Frac(int pos, int lo, int span, int size) =>
             span > size ? Math.Clamp((pos - lo) / (double)(span - size), 0, 1) : 0.5;
         int x = dst.Left + (int)Math.Round(Frac(normal.Left, src.Left, src.Width, normal.Width) * (dst.Width - w));
         int y = dst.Top + (int)Math.Round(Frac(normal.Top, src.Top, src.Height, normal.Height) * (dst.Height - hgt));
-        return Place(h, wp, new RECT { Left = x, Top = y, Right = x + w, Bottom = y + hgt });
+        return new RECT { Left = x, Top = y, Right = x + w, Bottom = y + hgt };
     }
 
     /// <summary>
     /// 把窗口的"普通大小时的位置"设成 normal（屏幕坐标），保持它现在是最小化 / 最大化 / 普通的状态，
-    /// 而且不抢焦点、不改变前后顺序
+    /// 而且不抢焦点、不改变前后顺序。最大化的摆满 monitor 那块屏（不给就是 normal 所在的）
     /// </summary>
-    static bool Place(IntPtr h, WINDOWPLACEMENT wp, RECT normal)
+    static bool Place(IntPtr h, WINDOWPLACEMENT wp, RECT normal, IntPtr monitor = default)
     {
         // 看画面时被关掉、只是藏起来了的窗口（比如关到托盘的 Claude）不碰：
         // 改它的位置会顺带把它重新显示出来，变成一个点不动的空窗口
@@ -487,10 +519,10 @@ public static class WindowMover
         }
         if (IsZoomed(h))
         {
-            // 最大化的：先改还原位置（SW_SHOWNA = 保持现在的状态、不激活），再把它摆满 normal 所在的那块屏
+            // 最大化的：先改还原位置（SW_SHOWNA = 保持现在的状态、不激活），再把它摆满该在的那块屏
             wp.showCmd = SW_SHOWNA;
             SetWindowPlacement(h, ref wp);
-            var mon = MonitorFromRect(ref normal, MONITOR_DEFAULTTONEAREST);
+            var mon = monitor != IntPtr.Zero ? monitor : MonitorFromRect(ref normal, MONITOR_DEFAULTTONEAREST);
             var work = WorkArea(mon);
             if (MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST) == mon && !(GetWindowRect(h, out var big) && Oversized(big, work))) return true;
             return SetWindowPos(h, IntPtr.Zero, work.Left, work.Top, work.Width, work.Height, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -608,5 +640,14 @@ public static class WindowMover
     [DllImport("user32.dll")] static extern IntPtr MonitorFromRect(ref RECT r, uint flags);
     [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT p, uint flags);
     [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFO mi);
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] static extern bool GetMonitorInfoEx(IntPtr m, ref MONITORINFOEX mi);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct MONITORINFOEX
+    {
+        public int cbSize;
+        public RECT rcMonitor, rcWork;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string szDevice;
+    }
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int value, int size);
 }

@@ -11,7 +11,8 @@ import 'package:material_ui/material_ui.dart';
 import 'live_prefs.dart';
 
 /// 画面底部的胶囊条，手势和 iPhone 的横条一样：
-///   左右滑   切换电脑上的程序：往右 = 上一个用过的，往左 = 反过来；滑一次只换一个，松手再滑才换下一个
+///   左右滑   切换电脑上的程序：往右 = 上一个用过的，往左 = 反过来；滑一次只换一个，松手再滑才换下一个；
+///            没松手又往回拖，就换回一开始那个
 ///   上滑     打开任务视图
 /// 点一下不算手势，照样点到它下面的画面（任务栏图标就在这附近）。
 ///
@@ -27,11 +28,12 @@ class HomeBar extends StatefulWidget {
     this.length = 1,
     this.thickness = LivePrefs.homeBarThickDefault,
     this.clear = 0,
+    this.pull = LivePrefs.homeBarPullDefault,
     this.nearOnly = true,
   });
 
-  /// 1 = 往右滑，-1 = 往左滑
-  final ValueChanged<int> onSwitch;
+  /// [way]：1 = 往右滑，-1 = 往左滑；[back] = 同一次滑动里又拖回来，换回一开始那个
+  final void Function(int way, bool back) onSwitch;
   final VoidCallback onTaskView;
 
   /// 长短（倍数）、粗细（点）
@@ -40,11 +42,11 @@ class HomeBar extends StatefulWidget {
   /// 透明度：0 不透明
   final double clear;
 
+  /// 左右拖多远才换程序（点）
+  final double pull;
+
   /// 手指靠近才显示；关掉就一直淡淡留着，碰一下屏幕别处也会显出来
   final bool nearOnly;
-
-  /// 滑多远换一个程序
-  static const sideStep = 36.0;
 
   /// 上滑多高打开任务视图
   static const liftStep = 44.0;
@@ -65,6 +67,49 @@ class HomeBar extends StatefulWidget {
 
 enum _Axis { none, side, up }
 
+/// 一次左右滑动里换到哪了：最多离一开始那个程序一格
+class HomeBarSlide {
+  HomeBarSlide(this.pull);
+
+  /// 拖多远才换；往回拖不用那么远就换回来
+  final double pull;
+  double get backPull => pull.clamp(24.0, 60.0);
+
+  /// 0 = 一开始那个，1 / -1 = 换到右滑 / 左滑的那个
+  int at = 0;
+  bool moved = false; // 这次滑动里换过
+
+  double _far = 0; // 换过去之后拖到的最远处
+  double _right = 0, _left = 0; // 往右 / 往左要从哪开始算
+
+  /// 手指离按下的地方 [dx]。换了返回往哪边（1 / -1），没换返回 0；换完 [at] == 0 就是换回来了
+  int move(double dx) {
+    if (at != 0) {
+      _far = at > 0 ? max(_far, dx) : min(_far, dx);
+      if ((_far - dx) * at < backPull) return 0;
+      final way = -at;
+      // 接着往原来那边拖：从这里重新算；拖到另一边去：要过了按下的地方再算
+      _right = at > 0 ? dx : max(0, dx);
+      _left = at > 0 ? min(0, dx) : dx;
+      at = 0;
+      return way;
+    }
+    if (moved) {
+      if (_right != 0) _right = min(_right, max(dx, 0));
+      if (_left != 0) _left = max(_left, min(dx, 0));
+    }
+    if (dx - _right >= pull) return go(1, dx);
+    if (_left - dx >= pull) return go(-1, dx);
+    return 0;
+  }
+
+  int go(int way, double dx) {
+    moved = true;
+    _far = dx;
+    return at = way;
+  }
+}
+
 class _HomeBarState extends State<HomeBar> with SingleTickerProviderStateMixin {
   final _look = _Look();
   late final Ticker _ticker = createTicker(_tick);
@@ -73,7 +118,8 @@ class _HomeBarState extends State<HomeBar> with SingleTickerProviderStateMixin {
   int? _pointer;
   Offset _start = Offset.zero;
   _Axis _axis = _Axis.none;
-  bool _done = false; // 这一次滑动已经换过程序 / 开过任务视图了
+  late HomeBarSlide _slide;
+  bool _lifted = false; // 这一次已经开过任务视图了
   VelocityTracker? _speed;
   DateTime _downAt = DateTime.now();
 
@@ -155,7 +201,8 @@ class _HomeBarState extends State<HomeBar> with SingleTickerProviderStateMixin {
     _start = e.position;
     _downAt = DateTime.now();
     _axis = _Axis.none;
-    _done = false;
+    _slide = HomeBarSlide(widget.pull);
+    _lifted = false;
     _speed = VelocityTracker.withKind(e.kind)..addPosition(e.timeStamp, e.position);
     _look.press = 1;
     _wake();
@@ -171,24 +218,24 @@ class _HomeBarState extends State<HomeBar> with SingleTickerProviderStateMixin {
     switch (_axis) {
       case _Axis.side:
         _look.drag = d.dx;
-        if (!_done && d.dx.abs() >= HomeBar.sideStep) _switch(d.dx > 0 ? 1 : -1);
+        final way = _slide.move(d.dx);
+        if (way != 0) _switch(way, back: _slide.at == 0);
       case _Axis.up:
         _look.lift = max(0.0, -d.dy);
-        if (!_done && -d.dy >= HomeBar.liftStep) _lift();
+        if (!_lifted && -d.dy >= HomeBar.liftStep) _lift();
       case _Axis.none:
         break;
     }
   }
 
-  void _switch(int way) {
-    _done = true;
-    widget.onSwitch(way);
+  void _switch(int way, {bool back = false}) {
+    widget.onSwitch(way, back);
     _look.pulse();
     unawaited(HapticFeedback.selectionClick());
   }
 
   void _lift() {
-    _done = true;
+    _lifted = true;
     widget.onTaskView();
     unawaited(HapticFeedback.mediumImpact());
   }
@@ -201,9 +248,11 @@ class _HomeBarState extends State<HomeBar> with SingleTickerProviderStateMixin {
       if (_axis == _Axis.none) {
         // 没滑：是想点下面的画面
         if (DateTime.now().difference(_downAt) < const Duration(milliseconds: 500)) unawaited(_passTap(e));
-      } else if (_axis == _Axis.side && !_done && v.dx.abs() > 250 && d.dx.abs() > 10 && v.dx * d.dx > 0) {
-        _switch(d.dx > 0 ? 1 : -1); // 轻轻一甩，没滑够距离也算
-      } else if (_axis == _Axis.up && !_done && v.dy < -250) {
+      } else if (_axis == _Axis.side && !_slide.moved && v.dx * d.dx > 0) {
+        // 甩一下，没滑够距离也算；力度调重了，也要甩得更远更快
+        final hard = widget.pull / LivePrefs.homeBarPullDefault;
+        if (d.dx.abs() > 11 * hard && v.dx.abs() > 250 * hard) _switch(_slide.go(d.dx > 0 ? 1 : -1, d.dx));
+      } else if (_axis == _Axis.up && !_lifted && v.dy < -250) {
         _lift();
       }
     }

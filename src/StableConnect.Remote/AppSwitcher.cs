@@ -16,6 +16,7 @@ sealed class AppSwitcher(Action<string> log)
     readonly object gate = new();
     List<IntPtr> list = [];
     int index;
+    IntPtr came; // 上一下是从哪个窗口换走的
     long lastTick;
     int logs; // 最多记几条，免得刷屏
     volatile bool used; // 换过去之后操作过了
@@ -25,7 +26,8 @@ sealed class AppSwitcher(Action<string> log)
 
     /// <param name="dir">1 = 往右滑（更早用过的），-1 = 往左滑</param>
     /// <param name="screen">正在看的那块屏幕：别的屏幕上的窗口换到前面手机也看不见，不算</param>
-    public void Step(int dir, VirtualDisplay.Screen screen)
+    /// <param name="back">没松手又拖回来：直接换回上一下之前的那个，不管隔了多久、中间开关过什么窗口</param>
+    public void Step(int dir, VirtualDisplay.Screen screen, bool back = false)
     {
         if (dir == 0) return;
         lock (gate)
@@ -47,17 +49,19 @@ sealed class AppSwitcher(Action<string> log)
             }
             used = false;
             lastTick = Environment.TickCount64;
-            int to = Next(list.Count, index, dir);
+            int to = back && came != IntPtr.Zero ? list.IndexOf(came) : -1;
+            if (to < 0) to = Next(list.Count, index, dir);
             if (to < 0 || to == index)
             {
                 if (logs++ < 5) log($"切换程序：没有别的窗口可换（一共 {list.Count} 个）");
                 return;
             }
+            came = index < 0 ? IntPtr.Zero : list[index];
             index = to;
             var target = list[to];
             if (IsIconic(target)) ShowWindowAsync(target, 9 /* 还原 */);
             bool ok = WindowOrder.BringToFront(target);
-            if (logs++ < 20) log($"切换程序：{(dir > 0 ? "往右" : "往左")}，第 {to + 1} / {list.Count} 个 {WindowMover.ProcessName(target)}{(ok ? "" : "（Windows 没让它到前面）")}");
+            if (logs++ < 20) log($"切换程序：{(back ? "拖回来" : dir > 0 ? "往右" : "往左")}，第 {to + 1} / {list.Count} 个 {WindowMover.ProcessName(target)}{(ok ? "" : "（Windows 没让它到前面）")}");
         }
     }
 

@@ -10,6 +10,7 @@ import 'package:stableconnect/screens/live_screen.dart';
 
 void main() {
   late List<int> switched;
+  late List<bool> backs;
   late int views, below;
 
   Future<Offset> show(
@@ -20,6 +21,7 @@ void main() {
     double clear = 0,
   }) async {
     switched = [];
+    backs = [];
     views = below = 0;
     await t.pumpWidget(
       MaterialApp(
@@ -31,7 +33,10 @@ void main() {
             Align(
               alignment: Alignment.bottomCenter,
               child: HomeBar(
-                onSwitch: switched.add,
+                onSwitch: (way, back) {
+                  switched.add(way);
+                  backs.add(back);
+                },
                 onTaskView: () => views++,
                 nearOnly: nearOnly,
                 length: length,
@@ -46,7 +51,7 @@ void main() {
     return t.getCenter(find.byType(HomeBar));
   }
 
-  testWidgets('左右滑切换程序：一次只换一个，松手再滑才换下一个', (t) async {
+  testWidgets('左右滑切换程序：一次最多换一个，没松手拖回来就换回一开始那个', (t) async {
     final c = await show(t);
     final g = await t.startGesture(c);
     await g.moveBy(const Offset(12, 0));
@@ -56,15 +61,35 @@ void main() {
     expect(switched, [1]);
     await g.moveBy(const Offset(200, 0));
     expect(switched, [1]); // 一直滑也不接着换
-    await g.moveBy(const Offset(-320, 0));
-    expect(switched, [1]); // 滑回来、滑过头也不换
+    await g.moveBy(const Offset(-20, 0));
+    expect(switched, [1]); // 抖一下不算
+    await g.moveBy(const Offset(-30, 0));
+    expect(switched, [1, -1]);
+    expect(backs.last, true); // 往回拖就换回来，不用拖到底
+    await g.moveBy(const Offset(-100, 0));
+    expect(switched, [1, -1]); // 没过按下的地方，不会换到另一边去
+    await g.moveBy(const Offset(45, 0));
+    expect(switched, [1, -1, 1]);
+    expect(backs.last, false); // 又拖过去
     await g.up();
     await t.pumpAndSettle(); // 弹回去后动画会停
-    expect(switched, [1]);
+    expect(switched, [1, -1, 1]);
     await t.dragFrom(c, const Offset(-50, 0));
-    expect(switched, [1, -1]);
+    expect((switched.last, backs.last), (-1, false));
     await t.pumpAndSettle();
     expect((views, below), (0, 0)); // 滑动不会漏到下面的画面
+  });
+
+  test('拖动力度：调重了要拖得更远，拖回来也能换回来', () {
+    for (final way in [1, -1]) {
+      final s = HomeBarSlide(120);
+      expect(s.move(110.0 * way), 0);
+      expect((s.move(125.0 * way), s.at), (way, way));
+      expect(s.move(80.0 * way), 0);
+      expect((s.move(60.0 * way), s.at), (-way, 0));
+      expect(s.move(-100.0 * way), 0);
+      expect((s.move(-125.0 * way), s.at), (-way, -way)); // 一直拖到另一边：换那边的
+    }
   });
 
   testWidgets('轻轻一甩也算；上滑打开任务视图，一次只开一下', (t) async {
@@ -191,9 +216,19 @@ void main() {
     expect(LivePrefs.fromJson(p.toJson()).homeBar, isFalse);
     expect(LivePrefs.fromJson({}).homeBar, isTrue);
     expect(LivePrefs.fromJson({}).homeBarNear, isTrue);
-    final q = LivePrefs(homeBarNear: false, homeBarLength: 1.4, homeBarThick: 9, homeBarLift: 24, homeBarClear: 0.4);
+    final q = LivePrefs(
+      homeBarNear: false,
+      homeBarLength: 1.4,
+      homeBarThick: 9,
+      homeBarLift: 24,
+      homeBarClear: 0.4,
+      homeBarPull: 90,
+    );
     final r = LivePrefs.fromJson(q.toJson());
-    expect((r.homeBarNear, r.homeBarLength, r.homeBarThick, r.homeBarLift, r.homeBarClear), (false, 1.4, 9, 24, 0.4));
+    expect(
+      (r.homeBarNear, r.homeBarLength, r.homeBarThick, r.homeBarLift, r.homeBarClear, r.homeBarPull),
+      (false, 1.4, 9, 24, 0.4, 90),
+    );
   });
 
   testWidgets('实时画面里：在系统横条上方；设置里能关掉', (t) async {
@@ -213,7 +248,13 @@ void main() {
     await t.tap(find.byIcon(Icons.settings));
     await t.pumpAndSettle();
     final sw = find.byKey(const ValueKey('home-bar-switch'));
-    await t.scrollUntilVisible(sw, 200, scrollable: find.byType(Scrollable).last);
+    final fold = find.byKey(const ValueKey('home-bar-fold'));
+    await t.scrollUntilVisible(fold, 200, scrollable: find.byType(Scrollable).last);
+    await t.pumpAndSettle();
+    expect(sw, findsNothing); // 平时折叠着
+    await t.tap(fold);
+    await t.pumpAndSettle();
+    await t.ensureVisible(sw);
     await t.pumpAndSettle();
     await t.tap(sw);
     await t.pumpAndSettle();
