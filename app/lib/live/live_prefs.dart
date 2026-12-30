@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../api.dart';
@@ -95,6 +96,11 @@ class LivePrefs {
     this.scrollStrip = true,
     this.resumeLive = true,
     this.showNet = true,
+    bool? homeBar,
+    this.homeBarNear = true,
+    this.homeBarLength = 1.0,
+    this.homeBarThick = homeBarThickDefault,
+    this.homeBarLift = 0,
     this.rememberRate = true,
     this.pcAudio = true,
     this.mic = false,
@@ -131,7 +137,8 @@ class LivePrefs {
     this.holdDrag = true,
     this.holdMs = 500,
     Set<String>? hiddenPresets,
-  }) : hiddenPresets = hiddenPresets ?? {},
+  }) : homeBar = homeBar ?? defaultTargetPlatform != TargetPlatform.windows,
+       hiddenPresets = hiddenPresets ?? {},
        barOrder = barOrder ?? [...barItems.keys],
        barOff = barOff ?? {...defaultBarOff};
 
@@ -198,6 +205,18 @@ class LivePrefs {
 
   /// 自动暂停背景音乐：进实时画面时暂停电脑上在放的 YouTube、音乐，完全退出后接着放
   bool pauseBg;
+
+  /// 画面底部的胶囊条（左右滑切换程序，上滑打开任务视图）。电脑上用不着，默认不显示
+  bool homeBar;
+
+  /// 手指靠近胶囊条才显示
+  bool homeBarNear;
+
+  /// 胶囊条的长短（倍数）、粗细（点）、比最低处高多少（点）
+  double homeBarLength, homeBarThick, homeBarLift;
+  static const homeBarLengthMin = 0.5, homeBarLengthMax = 2.0;
+  static const homeBarThickMin = 3.0, homeBarThickMax = 16.0, homeBarThickDefault = 5.0;
+  static const homeBarLiftMax = 60.0;
 
   /// 原声播放：喇叭开着时也不用系统的"通话"模式，电脑声音不会忽大忽小；手机不再消回声、降噪
   bool rawSound;
@@ -495,6 +514,11 @@ class LivePrefs {
         scrollStrip: m['strip'] as bool? ?? true,
         resumeLive: m['resume'] as bool? ?? true,
         showNet: m['net'] as bool? ?? true,
+        homeBar: m['homebar'] as bool?,
+        homeBarNear: m['hbnear'] as bool? ?? true,
+        homeBarLength: range(m['hblen'], homeBarLengthMin, homeBarLengthMax, 1.0),
+        homeBarThick: range(m['hbthick'], homeBarThickMin, homeBarThickMax, homeBarThickDefault),
+        homeBarLift: range(m['hblift'], 0, homeBarLiftMax, 0),
         rememberRate: m['rmem'] as bool? ?? true,
         pcAudio: m['audio'] as bool? ?? true,
         mic: m['mic'] as bool? ?? false,
@@ -623,6 +647,11 @@ class LivePrefs {
     'muteall': muteAll,
     'pausebg': pauseBg,
     'rawsound': rawSound,
+    'homebar': homeBar,
+    'hbnear': homeBarNear,
+    'hblen': homeBarLength,
+    'hbthick': homeBarThick,
+    'hblift': homeBarLift,
     'barOrder': barOrder,
     'barOff': [...barOff],
     'barRes': barRes,

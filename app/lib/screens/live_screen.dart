@@ -11,6 +11,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../api.dart';
 import '../live/handle_spot.dart';
+import '../live/home_bar.dart';
 import '../live/input_layers.dart';
 import '../live/keyboard_lift.dart';
 import '../live/live_prefs.dart';
@@ -1405,6 +1406,27 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                     scale: _prefs.keyBarSize,
                     showClose: !(_prefs.kbButton && _prefs.kbBarNoClose),
                     onClose: () => _setKeyboard(false),
+                  ),
+                ),
+              ),
+            // 底部胶囊条：放在系统横条的上方（最底下那一条，手指一滑就回手机主屏了）。键盘开着时让给键盘栏
+            if (_connected && _ready && _prefs.homeBar && !_keyboard)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: max(0.0, MediaQuery.viewPaddingOf(context).bottom - 6) + _prefs.homeBarLift,
+                child: Center(
+                  heightFactor: 1,
+                  child: HomeBar(
+                    key: const ValueKey('home-bar'),
+                    length: _prefs.homeBarLength,
+                    thickness: _prefs.homeBarThick,
+                    nearOnly: _prefs.homeBarNear,
+                    onSwitch: (way) => _send({'t': 'app', 'd': way}),
+                    onTaskView: () => _send({
+                      't': 'key',
+                      'k': ['win', 'tab'],
+                    }),
                   ),
                 ),
               ),

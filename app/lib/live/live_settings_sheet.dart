@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../api.dart';
 import '../ui/neu.dart';
+import 'home_bar.dart';
 import 'live_prefs.dart';
 import 'toolbar_items.dart';
 
@@ -419,6 +420,67 @@ Future<void> showLiveSettings(
                       ],
                     ),
                   ],
+                  _label('底部胶囊条'),
+                  NeuGroup(
+                    children: [
+                      toggle(
+                        '底部胶囊条',
+                        '左右滑切换程序，上滑打开任务视图',
+                        prefs.homeBar,
+                        (v) => change(() => prefs.homeBar = v),
+                        key: const ValueKey('home-bar-switch'),
+                      ),
+                      if (prefs.homeBar) ...[
+                        toggle(
+                          '手指靠近才显示',
+                          null,
+                          prefs.homeBarNear,
+                          (v) => change(() => prefs.homeBarNear = v),
+                          key: const ValueKey('home-bar-near'),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          child: HomeBarSample(
+                            length: prefs.homeBarLength,
+                            thickness: prefs.homeBarThick,
+                            lift: prefs.homeBarLift,
+                          ),
+                        ),
+                        rangeSlider(
+                          title: '高度',
+                          value: prefs.homeBarLift,
+                          min: 0,
+                          max: LivePrefs.homeBarLiftMax,
+                          divisions: 15,
+                          low: '低',
+                          high: '高',
+                          format: (v) => '${v.round()}',
+                          onChanged: (v) => setSheet(() => prefs.homeBarLift = v),
+                        ),
+                        rangeSlider(
+                          title: '粗细',
+                          value: prefs.homeBarThick,
+                          min: LivePrefs.homeBarThickMin,
+                          max: LivePrefs.homeBarThickMax,
+                          divisions: 13,
+                          low: '细',
+                          high: '粗',
+                          format: (v) => '${v.round()}',
+                          onChanged: (v) => setSheet(() => prefs.homeBarThick = v),
+                        ),
+                        rangeSlider(
+                          title: '长度',
+                          value: prefs.homeBarLength,
+                          min: LivePrefs.homeBarLengthMin,
+                          max: LivePrefs.homeBarLengthMax,
+                          divisions: 15,
+                          low: '短',
+                          high: '长',
+                          onChanged: (v) => setSheet(() => prefs.homeBarLength = v),
+                        ),
+                      ],
+                    ],
+                  ),
                   _label('画面上显示'),
                   NeuGroup(
                     children: [

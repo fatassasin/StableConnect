@@ -17,6 +17,7 @@ namespace StableConnect.Remote;
 ///   {"t":"press","x":0.3,"y":0.6}               在这里长按（没有拖）：点鼠标右键
 ///   {"t":"text","s":"你好"}                     打字
 ///   {"t":"key","k":["ctrl","c"]}                按键 / 组合键
+///   {"t":"app","d":1}                          切换程序（底部胶囊条往右滑 1、往左滑 -1，见 AppSwitcher）
 ///
 /// 鼠标和触摸都只落在"被看的那块屏幕"里，不会跑到别的屏幕上去。
 /// 限制：遥控器是普通权限，以管理员身份运行的窗口（比如任务管理器）收不到这些输入（Windows 的安全规定）。
@@ -52,12 +53,15 @@ public sealed class InputInjector : IDisposable
 
     // 排查"点了没反应"用：这一段收到几条什么操作、电脑拒收了几次（只记次数，不记内容、不记打的字）
     readonly Dictionary<string, int> received = new();
+    readonly AppSwitcher apps;
     int rejected;
+    Task appQueue = Task.CompletedTask; // 切换程序一个一个来
 
     public InputInjector(VirtualDisplay.Screen target, Action<string> log)
     {
         this.target = target;
         this.log = log;
+        apps = new AppSwitcher(log);
         LogTarget();
     }
 
@@ -92,7 +96,7 @@ public sealed class InputInjector : IDisposable
             var names = new Dictionary<string, string>
             {
                 ["move"] = "鼠标移动", ["moveTo"] = "鼠标定位", ["btn"] = "鼠标按键", ["wheel"] = "滚轮",
-                ["touch"] = "触摸", ["press"] = "长按", ["text"] = "打字", ["key"] = "按键",
+                ["touch"] = "触摸", ["press"] = "长按", ["text"] = "打字", ["key"] = "按键", ["app"] = "切换程序",
             };
             var parts = received.Select(kv => $"{(names.TryGetValue(kv.Key, out var n) ? n : kv.Key)} {kv.Value}");
             return "操作：这一段收到 " + string.Join("、", parts) + (rejected > 0 ? $"；电脑拒收 {rejected} 次（被点的窗口可能是管理员身份运行的）" : "");
@@ -112,11 +116,12 @@ public sealed class InputInjector : IDisposable
             lock (gate)
             {
                 var kind = m.GetProperty("t").GetString() ?? "";
-                if (kind is "move" or "moveTo" or "btn" or "wheel" or "touch" or "press" or "text" or "key")
+                if (kind is "move" or "moveTo" or "btn" or "wheel" or "touch" or "press" or "text" or "key" or "app")
                     received[kind] = received.GetValueOrDefault(kind) + 1;
                 if (kind is "move" or "moveTo" or "btn" or "wheel") EndWatch();
                 if (kind != "touch") { held = null; pressTurn++; }
                 if (kind is "btn" or "text" or "key") pcMenuShown = false;
+                if (kind is "btn" or "touch" or "press" or "text" or "key") apps.Used();
                 switch (kind)
                 {
                     case "move": MoveBy(Num(m, "dx"), Num(m, "dy")); break;
@@ -139,6 +144,12 @@ public sealed class InputInjector : IDisposable
                     case "press": Press(Num(m, "x"), Num(m, "y")); break;
                     case "text": Text(m.GetProperty("s").GetString() ?? ""); break;
                     case "key": Keys(m.GetProperty("k")); break;
+                    case "app":
+                        // 别的程序卡住时会等它一下，不能占着后面的操作
+                        int way = Num(m, "d") < 0 ? -1 : 1;
+                        var screen = target;
+                        appQueue = appQueue.ContinueWith(_ => apps.Step(way, screen), TaskScheduler.Default);
+                        break;
                 }
             }
         }
