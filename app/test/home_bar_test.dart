@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter_test/flutter_test.dart';
@@ -11,7 +12,13 @@ void main() {
   late List<int> switched;
   late int views, below;
 
-  Future<Offset> show(WidgetTester t, {bool nearOnly = true, double length = 1, double thickness = 5}) async {
+  Future<Offset> show(
+    WidgetTester t, {
+    bool nearOnly = true,
+    double length = 1,
+    double thickness = 5,
+    double clear = 0,
+  }) async {
     switched = [];
     views = below = 0;
     await t.pumpWidget(
@@ -29,6 +36,7 @@ void main() {
                 nearOnly: nearOnly,
                 length: length,
                 thickness: thickness,
+                clear: clear,
               ),
             ),
           ],
@@ -38,18 +46,7 @@ void main() {
     return t.getCenter(find.byType(HomeBar));
   }
 
-  test('滑多远换第几个；往回滑要多退一点才算', () {
-    expect(HomeBar.stepsAt(20, 0), 0);
-    expect(HomeBar.stepsAt(40, 0), 1);
-    expect(HomeBar.stepsAt(-40, 0), -1);
-    expect(HomeBar.stepsAt(110, 1), 2);
-    expect(HomeBar.stepsAt(30, 1), 1);
-    expect(HomeBar.stepsAt(15, 1), 0);
-    expect(HomeBar.stepsAt(-30, -1), -1);
-    expect(HomeBar.stepsAt(-40, 1), -1);
-  });
-
-  testWidgets('左右滑切换程序，一直滑就接着换，滑回来就换回来', (t) async {
+  testWidgets('左右滑切换程序：一次只换一个，松手再滑才换下一个', (t) async {
     final c = await show(t);
     final g = await t.startGesture(c);
     await g.moveBy(const Offset(12, 0));
@@ -57,14 +54,15 @@ void main() {
     expect(switched, isEmpty);
     await g.moveBy(const Offset(30, 0));
     expect(switched, [1]);
-    await g.moveBy(const Offset(72, 0));
-    expect(switched, [1, 1]);
-    await g.moveBy(const Offset(-72, 0));
-    expect(switched, [1, 1, -1]);
+    await g.moveBy(const Offset(200, 0));
+    expect(switched, [1]); // 一直滑也不接着换
+    await g.moveBy(const Offset(-320, 0));
+    expect(switched, [1]); // 滑回来、滑过头也不换
     await g.up();
     await t.pumpAndSettle(); // 弹回去后动画会停
+    expect(switched, [1]);
     await t.dragFrom(c, const Offset(-50, 0));
-    expect(switched.last, -1);
+    expect(switched, [1, -1]);
     await t.pumpAndSettle();
     expect((views, below), (0, 0)); // 滑动不会漏到下面的画面
   });
@@ -143,6 +141,36 @@ void main() {
     await run(t, 3000);
   });
 
+  testWidgets('上滑时不会变得很粗', (t) async {
+    final c = await show(t);
+    await run(t, 500);
+    final g = await t.startGesture(c);
+    var most = 0.0;
+    for (var i = 0; i < 40; i++) {
+      await g.moveBy(const Offset(0, -4));
+      await t.pump(const Duration(milliseconds: 16));
+      most = max(most, t.getSize(ink).height);
+    }
+    expect(views, 1);
+    expect(most, lessThan(5 * 1.45));
+    expect(t.getSize(ink).height, lessThan(5 * 1.2));
+    await g.up();
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('透明度按设置来', (t) async {
+    Future<ImageFilter> look(double clear) async {
+      await t.pumpWidget(const SizedBox());
+      await show(t, clear: clear);
+      await run(t, 1500);
+      return t.widget<BackdropFilter>(ink).filter!;
+    }
+
+    expect(await look(0.5), isNot(await look(0)));
+    expect(await look(0.5), await look(0.5));
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('长短、粗细按设置来', (t) async {
     await show(t);
     await run(t, 500);
@@ -163,9 +191,9 @@ void main() {
     expect(LivePrefs.fromJson(p.toJson()).homeBar, isFalse);
     expect(LivePrefs.fromJson({}).homeBar, isTrue);
     expect(LivePrefs.fromJson({}).homeBarNear, isTrue);
-    final q = LivePrefs(homeBarNear: false, homeBarLength: 1.4, homeBarThick: 9, homeBarLift: 24);
+    final q = LivePrefs(homeBarNear: false, homeBarLength: 1.4, homeBarThick: 9, homeBarLift: 24, homeBarClear: 0.4);
     final r = LivePrefs.fromJson(q.toJson());
-    expect((r.homeBarNear, r.homeBarLength, r.homeBarThick, r.homeBarLift), (false, 1.4, 9, 24));
+    expect((r.homeBarNear, r.homeBarLength, r.homeBarThick, r.homeBarLift, r.homeBarClear), (false, 1.4, 9, 24, 0.4));
   });
 
   testWidgets('实时画面里：在系统横条上方；设置里能关掉', (t) async {

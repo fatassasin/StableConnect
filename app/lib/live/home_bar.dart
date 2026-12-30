@@ -11,7 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'live_prefs.dart';
 
 /// 画面底部的胶囊条，手势和 iPhone 的横条一样：
-///   左右滑   切换电脑上的程序：往右 = 上一个用过的，往左 = 反过来；一直滑就一个个往下换，滑回来就换回来
+///   左右滑   切换电脑上的程序：往右 = 上一个用过的，往左 = 反过来；滑一次只换一个，松手再滑才换下一个
 ///   上滑     打开任务视图
 /// 点一下不算手势，照样点到它下面的画面（任务栏图标就在这附近）。
 ///
@@ -26,34 +26,28 @@ class HomeBar extends StatefulWidget {
     required this.onTaskView,
     this.length = 1,
     this.thickness = LivePrefs.homeBarThickDefault,
+    this.clear = 0,
     this.nearOnly = true,
   });
 
-  /// 1 = 往右滑了一格，-1 = 往左滑了一格
+  /// 1 = 往右滑，-1 = 往左滑
   final ValueChanged<int> onSwitch;
   final VoidCallback onTaskView;
 
   /// 长短（倍数）、粗细（点）
   final double length, thickness;
 
+  /// 透明度：0 不透明
+  final double clear;
+
   /// 手指靠近才显示；关掉就一直淡淡留着，碰一下屏幕别处也会显出来
   final bool nearOnly;
 
-  /// 滑多远换第一个程序、之后每隔多远再换一个；往回滑要多退一点才算（免得停在边上来回跳）
-  static const firstStep = 36.0, nextStep = 72.0, stepSlack = 14.0;
+  /// 滑多远换一个程序
+  static const sideStep = 36.0;
 
   /// 上滑多高打开任务视图
   static const liftStep = 44.0;
-
-  /// 滑了 [d]（右正左负）该换到第几个；[now] 是现在换到第几个
-  static int stepsAt(double d, int now) {
-    int at(double x) => x < firstStep ? 0 : 1 + ((x - firstStep) / nextStep).floor();
-    final side = now != 0 ? now.sign : (d < 0 ? -1 : 1);
-    final x = d * side;
-    if (x < 0) return at(-x) * -side; // 滑过了头：到另一边去了
-    final n = at(x), had = now.abs();
-    return (n >= had ? n : min(had, at(x + stepSlack))) * side;
-  }
 
   /// 点得到的地方有多高（条在正中间）
   static double touchHeight(double thickness) => max(34, thickness + 24);
@@ -79,8 +73,7 @@ class _HomeBarState extends State<HomeBar> with SingleTickerProviderStateMixin {
   int? _pointer;
   Offset _start = Offset.zero;
   _Axis _axis = _Axis.none;
-  int _steps = 0;
-  bool _lifted = false;
+  bool _done = false; // 这一次滑动已经换过程序 / 开过任务视图了
   VelocityTracker? _speed;
   DateTime _downAt = DateTime.now();
 
@@ -162,8 +155,7 @@ class _HomeBarState extends State<HomeBar> with SingleTickerProviderStateMixin {
     _start = e.position;
     _downAt = DateTime.now();
     _axis = _Axis.none;
-    _steps = 0;
-    _lifted = false;
+    _done = false;
     _speed = VelocityTracker.withKind(e.kind)..addPosition(e.timeStamp, e.position);
     _look.press = 1;
     _wake();
@@ -179,30 +171,25 @@ class _HomeBarState extends State<HomeBar> with SingleTickerProviderStateMixin {
     switch (_axis) {
       case _Axis.side:
         _look.drag = d.dx;
-        final n = HomeBar.stepsAt(d.dx, _steps);
-        if (n != _steps) _step(n);
+        if (!_done && d.dx.abs() >= HomeBar.sideStep) _switch(d.dx > 0 ? 1 : -1);
       case _Axis.up:
         _look.lift = max(0.0, -d.dy);
-        if (!_lifted && -d.dy >= HomeBar.liftStep) _lift();
+        if (!_done && -d.dy >= HomeBar.liftStep) _lift();
       case _Axis.none:
         break;
     }
   }
 
-  void _step(int n) {
-    final way = n > _steps ? 1 : -1;
-    for (var i = (n - _steps).abs(); i > 0; i--) {
-      widget.onSwitch(way);
-    }
-    _steps = n;
+  void _switch(int way) {
+    _done = true;
+    widget.onSwitch(way);
     _look.pulse();
     unawaited(HapticFeedback.selectionClick());
   }
 
   void _lift() {
-    _lifted = true;
+    _done = true;
     widget.onTaskView();
-    _look.pulse();
     unawaited(HapticFeedback.mediumImpact());
   }
 
@@ -214,9 +201,9 @@ class _HomeBarState extends State<HomeBar> with SingleTickerProviderStateMixin {
       if (_axis == _Axis.none) {
         // 没滑：是想点下面的画面
         if (DateTime.now().difference(_downAt) < const Duration(milliseconds: 500)) unawaited(_passTap(e));
-      } else if (_axis == _Axis.side && _steps == 0 && v.dx.abs() > 250 && d.dx.abs() > 10 && v.dx * d.dx > 0) {
-        _step(d.dx > 0 ? 1 : -1); // 轻轻一甩，没滑够距离也算
-      } else if (_axis == _Axis.up && !_lifted && v.dy < -250) {
+      } else if (_axis == _Axis.side && !_done && v.dx.abs() > 250 && d.dx.abs() > 10 && v.dx * d.dx > 0) {
+        _switch(d.dx > 0 ? 1 : -1); // 轻轻一甩，没滑够距离也算
+      } else if (_axis == _Axis.up && !_done && v.dy < -250) {
         _lift();
       }
     }
@@ -262,7 +249,13 @@ class _HomeBarState extends State<HomeBar> with SingleTickerProviderStateMixin {
             builder: (context, _) => Stack(
               clipBehavior: Clip.none,
               children: [
-                ?_look.bar(size: size, width: width, thickness: widget.thickness, rest: widget.nearOnly ? 0 : 0.2),
+                ?_look.bar(
+                  size: size,
+                  width: width,
+                  thickness: widget.thickness,
+                  rest: widget.nearOnly ? 0 : 0.2,
+                  clear: widget.clear,
+                ),
               ],
             ),
           ),
@@ -359,12 +352,18 @@ class _Look extends ChangeNotifier {
     return moving;
   }
 
-  /// 画出来的条。[size] 是整块点得到的地方，[width]、[thickness] 是平时的长短粗细，[rest] 是没人碰时的浓淡。
+  /// 画出来的条。[size] 是整块点得到的地方，[width]、[thickness] 是平时的长短粗细，[rest] 是没人碰时的浓淡，[clear] 是透明度。
   /// 完全没颜色时什么都不放（null）
-  Widget? bar({required Size size, required double width, required double thickness, required double rest}) {
+  Widget? bar({
+    required Size size,
+    required double width,
+    required double thickness,
+    required double rest,
+    required double clear,
+  }) {
     final press = _grow.at.clamp(0.0, 1.0);
     final shown = rest + (0.92 - rest) * _shown.at.clamp(0.0, 1.0);
-    final alpha = shown + (1 - shown) * press;
+    final alpha = (shown + (1 - shown) * press) * (1 - clear);
     if (alpha < 0.01) return null;
     final r = _shape(size, width, thickness);
     return Positioned.fromRect(
@@ -378,10 +377,10 @@ class _Look extends ChangeNotifier {
 
   Rect _shape(Size size, double width, double thickness) {
     final grow = _grow.at, rise = _rise.at;
-    // 提起来时变短变厚，像 iPhone 上把程序拎起来
+    // 提起来时变短，按下时的变粗收回去一大半
     final up = (rise / 26).clamp(0.0, 1.2);
     final w = width * (1 + 0.05 * grow - 0.22 * up);
-    final h = thickness * (1 + 0.6 * grow + 0.5 * _pop.at.clamp(-0.6, 1.5) + 0.4 * up);
+    final h = thickness * (1 + (0.6 * grow + 0.5 * _pop.at.clamp(-0.6, 1.5)) * (1 - 0.8 * min(up * 2, 1)));
     final mid = size.width / 2, y = size.height / 2 - rise;
     final left = mid - w / 2 + min(_lead.at, _trail.at), right = mid + w / 2 + max(_lead.at, _trail.at);
     // 拉长时稍微变细，体积看着没变
@@ -417,9 +416,15 @@ class _Look extends ChangeNotifier {
 
 /// 设置里的样子：屏幕底边那一小截（左边深色画面、右边浅色画面），条按真实大小、高低摆在上面
 class HomeBarSample extends StatelessWidget {
-  const HomeBarSample({super.key, required this.length, required this.thickness, required this.lift});
+  const HomeBarSample({
+    super.key,
+    required this.length,
+    required this.thickness,
+    required this.lift,
+    required this.clear,
+  });
 
-  final double length, thickness, lift;
+  final double length, thickness, lift, clear;
 
   @override
   Widget build(BuildContext context) {
@@ -447,7 +452,7 @@ class HomeBarSample extends StatelessWidget {
               width: size.width,
               height: size.height,
               child: Stack(
-                children: [?look.bar(size: size, width: width, thickness: thickness, rest: 0)],
+                children: [?look.bar(size: size, width: width, thickness: thickness, rest: 0, clear: clear)],
               ),
             ),
           ],
