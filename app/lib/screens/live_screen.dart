@@ -290,6 +290,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     mic: _prefs.mic,
     inBackground: _inBackground,
     backgroundSound: _prefs.bgAudio,
+    rawSound: _prefs.rawSound,
     canQuiet: _canQuiet,
   );
   bool _micStarting = false; // 正在等麦克风权限 / 打开
@@ -300,6 +301,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   ///   喇叭关着：也是边录边放，但不做"通话"处理，别的 App 的音乐不会变响变薄。切到后台只停麦克风，声音模式不变。
   ///     停麦克风要重启声音模块，而和别的 App 混着放的 App 在后台不一定重启得了，没声音可"播"就会被系统挂起、断开连接，
   ///     所以这个模式下一直另外放着一段没有声音的声音（见 [NativeAudio.keepAlive]），要在前台就先放起来；
+  ///   喇叭开着、又开着"原声播放"：在前台和喇叭关着时一样不做"通话"处理，切到后台和喇叭开着时一样；
   ///   离开实时画面：换回界面音效用的"环境音"（静音开关拨下时不响）。
   /// 边录边放是 WebRTC 声音模块（AudioEngine）带麦克风启动的前提，"只放"模式下它起不来
   Future<void> _audioSession({bool leaving = false}) {
@@ -352,7 +354,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
               // 和手机上别的 App 的声音一起放（听歌、播客不会被暂停）
               AppleAudioCategoryOption.mixWithOthers,
               AppleAudioCategoryOption.defaultToSpeaker,
-              // 用蓝牙耳机的麦克风会让耳机里的音乐也变成通话音质：喇叭关着时用手机自己的麦克风
+              // 用蓝牙耳机的麦克风会让耳机里的声音也变成通话音质：不做"通话"处理时用手机自己的麦克风
               if (call) AppleAudioCategoryOption.allowBluetooth,
               AppleAudioCategoryOption.allowBluetoothA2DP,
             },

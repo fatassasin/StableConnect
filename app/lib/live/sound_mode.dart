@@ -7,16 +7,17 @@ enum SoundMode {
   /// 离开实时画面：界面音效用的"环境音"
   ambient,
 
-  /// 喇叭关着：不进"通话"，不影响别的 App 在放的音乐（音色、音量、音量键都照旧），麦克风照样能用
+  /// 喇叭关着，或者开着"原声播放"：不进"通话"，不影响别的 App 在放的音乐（音色、音量、音量键都照旧），麦克风照样能用
   quiet,
 
   /// 切到后台、喇叭开着：换成普通的"播放"，把手机音量键还给别的 App
   background,
 
-  /// 喇叭开着：系统的"通话"模式（要靠它消掉手机喇叭传回麦克风的回声）
+  /// 喇叭开着：系统的"通话"模式（要靠它消掉手机喇叭传回麦克风的回声；代价是它会自己调放出来的音量）
   call,
 }
 
+/// [rawSound]：设置里的"原声播放"。
 /// [canQuiet]：这台手机的声音模块能不能不做"通话"处理（见 [NativeAudio.allowVoiceProcessing]）
 SoundMode soundMode({
   required bool leaving,
@@ -24,12 +25,13 @@ SoundMode soundMode({
   required bool mic,
   required bool inBackground,
   required bool backgroundSound,
+  required bool rawSound,
   required bool canQuiet,
 }) {
   if (leaving) return SoundMode.ambient;
   if (!speaker && canQuiet) return SoundMode.quiet;
   if (inBackground && !(backgroundSound && mic)) return SoundMode.background;
-  return SoundMode.call;
+  return rawSound && canQuiet ? SoundMode.quiet : SoundMode.call;
 }
 
 /// 喇叭关着切到后台：停止录音，把麦克风让给别的 App（开着"后台声音和麦克风"时不停）。

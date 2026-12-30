@@ -555,6 +555,13 @@ Future<void> showLiveSettings(
                           key: const ValueKey('pc-mute'),
                         ),
                       toggle(
+                        '原声播放',
+                        '电脑声音不再忽大忽小；手机外放开会时关掉，免得有回声',
+                        prefs.rawSound,
+                        (v) => change(() => prefs.rawSound = v),
+                        key: const ValueKey('raw-sound'),
+                      ),
+                      toggle(
                         '自动暂停背景音乐',
                         '进实时画面时暂停电脑上的 YouTube、音乐，退出后接着放',
                         prefs.pauseBg,

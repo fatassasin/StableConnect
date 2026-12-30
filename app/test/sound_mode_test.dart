@@ -8,6 +8,7 @@ void main() {
     bool mic = true,
     bool bg = false,
     bool bgSound = false,
+    bool raw = false,
     bool canQuiet = true,
   }) => soundMode(
     leaving: leaving,
@@ -15,6 +16,7 @@ void main() {
     mic: mic,
     inBackground: bg,
     backgroundSound: bgSound,
+    rawSound: raw,
     canQuiet: canQuiet,
   );
 
@@ -34,6 +36,16 @@ void main() {
     expect(mode(speaker: true, bg: true), SoundMode.background);
     expect(mode(speaker: true, bg: true, bgSound: true), SoundMode.call);
     expect(mode(speaker: true, mic: false, bg: true, bgSound: true), SoundMode.background);
+  });
+
+  test('原声播放：喇叭开着也不进"通话"；切到后台照旧；声音模块不支持时退回"通话"', () {
+    expect(mode(speaker: true, raw: true), SoundMode.quiet);
+    expect(mode(speaker: true, raw: true, mic: false), SoundMode.quiet);
+    expect(mode(speaker: true, raw: true, bg: true), SoundMode.background);
+    expect(mode(speaker: true, raw: true, bg: true, bgSound: true), SoundMode.quiet);
+    expect(mode(raw: true, bg: true), SoundMode.quiet);
+    expect(mode(speaker: true, raw: true, canQuiet: false), SoundMode.call);
+    expect(mode(speaker: true, raw: true, leaving: true), SoundMode.ambient);
   });
 
   test('声音模块不支持时退回以前的做法；离开实时画面总是环境音', () {

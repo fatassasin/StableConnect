@@ -209,6 +209,13 @@ void main() {
     await t.pump();
     final saved = (t.state(find.byType(LiveScreen)) as dynamic).prefsForTest;
     expect((saved.muteAll, saved.pauseBg), (true, true));
+    expect(saved.rawSound, isFalse); // 默认关：手机外放开会要靠"通话"模式消回声
+    final raw = find.byKey(const ValueKey('raw-sound'));
+    await t.ensureVisible(raw);
+    await t.pump();
+    await t.tap(raw);
+    await t.pump();
+    expect(saved.rawSound, isTrue);
     Navigator.of(t.element(muteAll)).pop();
     await t.pumpAndSettle();
     await t.pump(const Duration(seconds: 4));
