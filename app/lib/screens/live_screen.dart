@@ -200,6 +200,7 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
         return;
       }
       _inBackground = true;
+      _bgStatTick = 0;
       // 设置里关了"后台声音和麦克风"：电脑这段时间先不发声音
       _send({'t': 'pause', 'on': true, 'audio': _prefs.bgAudio});
       _audioSession();
@@ -300,10 +301,10 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
   ///   喇叭开着：系统的"通话"模式，边录边放（扬声器外放，不走听筒；静音开关拨下也响），和别的 App 的声音混着放。
   ///     切到后台时麦克风先停，换成普通的"播放"——通话模式下手机音量键调的是通话音量，别的 App 的声音调不动；
   ///   喇叭关着：也是边录边放，但不做"通话"处理，别的 App 的音乐不会变响变薄。切到后台只停麦克风，声音模式不变。
-  ///     停麦克风要重启声音模块，而和别的 App 混着放的 App 在后台不一定重启得了，没声音可"播"就会被系统挂起、断开连接，
-  ///     所以这个模式下一直另外放着一段没有声音的声音（见 [NativeAudio.keepAlive]），要在前台就先放起来；
   ///   喇叭开着、又开着"原声播放"：在前台和喇叭关着时一样不做"通话"处理，切到后台和喇叭开着时一样；
   ///   离开实时画面：换回界面音效用的"环境音"（静音开关拨下时不响）。
+  /// 停麦克风、换模式都要重启声音模块，而和别的 App 混着放的 App 在后台不一定重启得了，没声音可"播"就会被系统挂起、
+  /// 断开连接，所以实时画面里一直另外放着一段没有声音的声音（见 [keepSilent]，设置里能关）
   /// 边录边放是 WebRTC 声音模块（AudioEngine）带麦克风启动的前提，"只放"模式下它起不来
   Future<void> _audioSession({bool leaving = false}) {
     if (widget.preview || !Platform.isIOS) return Future.value();
@@ -330,10 +331,28 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
     await _pauseMic(
       pauseMic(mode: mode, mic: _prefs.mic, inBackground: _inBackground, backgroundSound: _prefs.bgAudio),
     );
+    // 放在最后：前面重启声音模块、换模式都可能把它停掉
+    await NativeAudio.keepAlive(_wantSilent);
+  }
+
+  bool get _wantSilent => keepSilent(
+    mode: _wantedMode,
+    enabled: _prefs.bgSilent,
+    keepSecs: _prefs.bgKeep,
+    inBackground: _inBackground,
+    connected: _pc != null,
+  );
+
+  int _bgStatTick = 0;
+
+  /// 在后台时每 5 秒告诉电脑那段没有声音的声音还在不在放（电脑写进运行记录，查"切走就断"用）
+  Future<void> _reportBackground() async {
+    if (!Platform.isIOS || ++_bgStatTick % 5 != 1) return;
+    final playing = await NativeAudio.silentPlaying();
+    if (_inBackground) _send({'t': 'bgstat', 'want': _wantSilent, 'play': playing, 'mode': _sessionMode?.name ?? ''});
   }
 
   Future<void> _enterMode(SoundMode mode) async {
-    if (mode != SoundMode.quiet) await NativeAudio.keepAlive(false);
     switch (mode) {
       case SoundMode.background:
         // 顺序不能反：声音模块还带着麦克风时换成"播放"，它会整个停掉
@@ -363,7 +382,6 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
           ),
         );
         if (call && _callProcessingOff) await _callProcessing(true);
-        if (!call) await NativeAudio.keepAlive(true);
         // 不调插件的"外放、蓝牙耳机优先"（setSpeakerphoneOnButPreferBluetooth）：它会把声音模式重设一遍、
         // 去掉"和别的 App 混着放"，再马上启用声音通道——后台在放的 YouTube、音乐就被暂停了。
         // 上面的 defaultToSpeaker 已经是外放（连着蓝牙耳机时走耳机），声音通道等 WebRTC 声音模块启动时按上面的设置自己打开。
@@ -671,7 +689,10 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
       _statsTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         // 心跳：电脑 4 秒收不到就当 App 被关掉了，马上收拾（不用等连接超时的二十多秒）
         _send({'t': 'hb'});
-        if (_inBackground) return; // 在后台画面是暂停的：不算网速、不当成"画面卡住"
+        if (_inBackground) {
+          unawaited(_reportBackground());
+          return; // 在后台画面是暂停的：不算网速、不当成"画面卡住"
+        }
         _updateStats().whenComplete(_checkStall);
       });
     } on ApiException catch (e) {

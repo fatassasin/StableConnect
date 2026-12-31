@@ -65,4 +65,18 @@ void main() {
     expect(pause(m: SoundMode.background), isFalse);
     expect(pause(m: SoundMode.call), isFalse);
   });
+
+  test('后台无声常驻：实时画面里不管喇叭开没开都放；关掉、切走就断开、已经断开了、离开实时画面时不放', () {
+    bool keep({SoundMode m = SoundMode.background, bool on = true, int secs = 300, bool bg = true, bool conn = true}) =>
+        keepSilent(mode: m, enabled: on, keepSecs: secs, inBackground: bg, connected: conn);
+    for (final m in [SoundMode.quiet, SoundMode.background, SoundMode.call]) {
+      expect(keep(m: m), isTrue);
+      expect(keep(m: m, bg: false, conn: false), isTrue); // 正在连：在前台就先放起来
+      expect(keep(m: m, secs: -1), isTrue);
+      expect(keep(m: m, on: false), isFalse);
+      expect(keep(m: m, secs: 0), isFalse);
+      expect(keep(m: m, conn: false), isFalse);
+    }
+    expect(keep(m: SoundMode.ambient), isFalse);
+  });
 }

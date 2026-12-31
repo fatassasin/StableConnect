@@ -84,6 +84,8 @@ import UIKit
         }
       case "keepAlive":
         result(SilentPlayer.shared.set(on))
+      case "silentPlaying":
+        result(SilentPlayer.shared.isPlaying)
       default:
         result(FlutterMethodNotImplemented)
       }
@@ -112,6 +114,9 @@ final class SilentPlayer {
 
   private var player: AVAudioPlayer?
   private var wanted = false
+  private var watch: Timer?
+
+  var isPlaying: Bool { player?.isPlaying ?? false }
 
   private init() {
     let center = NotificationCenter.default
@@ -128,6 +133,8 @@ final class SilentPlayer {
   func set(_ on: Bool) -> Bool {
     wanted = on
     guard on else {
+      watch?.invalidate()
+      watch = nil
       player?.stop()
       player = nil
       return true
@@ -135,6 +142,10 @@ final class SilentPlayer {
     if player == nil {
       player = try? AVAudioPlayer(data: SilentPlayer.silence)
       player?.numberOfLoops = -1
+    }
+    // WebRTC 声音模块重启时会把声音通道整个关一下，这段声音跟着停，而且系统不发"打断结束"的通知：隔 2 秒看一次
+    if watch == nil {
+      watch = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.resume() }
     }
     return player?.play() ?? false
   }

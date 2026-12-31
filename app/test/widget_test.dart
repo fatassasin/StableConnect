@@ -58,6 +58,13 @@ void main() {
     await t.tap(find.byKey(const ValueKey('bg-keep-900')));
     await t.pump();
     expect((btn(900).selected, btn(300).selected), (true, false));
+    final silent = find.byKey(const ValueKey('bg-silent'));
+    expect(t.widget<NeuToggle>(silent).value, isTrue);
+    await t.ensureVisible(silent);
+    await t.pumpAndSettle();
+    await t.tap(silent);
+    await t.pump();
+    expect(t.widget<NeuToggle>(silent).value, isFalse);
     await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
   });
 }

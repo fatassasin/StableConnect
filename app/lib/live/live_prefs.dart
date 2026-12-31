@@ -130,6 +130,7 @@ class LivePrefs {
     this.handleHideSecs = 5,
     this.bgKeep = 300,
     this.bgAudio = true,
+    this.bgSilent = true,
     this.kbButton = false,
     this.kbX = 1.0,
     this.kbY = 0.8,
@@ -370,6 +371,9 @@ class LivePrefs {
 
   /// 切到后台（实时画面保持着）时声音还通不通。关 = 电脑先不发声音（省流量）、手机麦克风也停，回来接着用
   bool bgAudio;
+
+  /// 后台无声常驻：一直放一段没有声音的声音，iPhone / iPad 才不会在切走约半分钟后把 App 挂起、断开连接
+  bool bgSilent;
   static const bgKeepChoices = [0, 60, 300, 900, 1800, 3600, -1];
 
   static String bgKeepLabel(int seconds) => switch (seconds) {
@@ -558,6 +562,7 @@ class LivePrefs {
         handleHideSecs: handleHideChoices.contains(m['hsec']) ? m['hsec'] as int : 5,
         bgKeep: bgKeepChoices.contains(m['bgk']) ? m['bgk'] as int : 300,
         bgAudio: m['bga'] as bool? ?? true,
+        bgSilent: m['bgs'] as bool? ?? true,
         kbButton: m['kbb'] as bool? ?? false,
         kbX: range(m['kbx'], 0, 1, 1.0),
         kbY: range(m['kby'], 0, 1, 0.8),
@@ -686,6 +691,7 @@ class LivePrefs {
     'hsec': handleHideSecs,
     'bgk': bgKeep,
     'bga': bgAudio,
+    'bgs': bgSilent,
     'kbb': kbButton,
     'kbx': kbX,
     'kby': kbY,

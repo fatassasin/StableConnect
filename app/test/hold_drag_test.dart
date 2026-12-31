@@ -228,13 +228,15 @@ void main() {
   });
 
   test('按住再拖的设置能存能读', () {
-    final p = LivePrefs.fromJson(LivePrefs(holdDrag: false, holdMs: 800, bgAudio: false).toJson());
+    final p = LivePrefs.fromJson(LivePrefs(holdDrag: false, holdMs: 800, bgAudio: false, bgSilent: false).toJson());
     expect(p.holdDrag, isFalse);
     expect(p.holdMs, 800);
     expect(p.bgAudio, isFalse);
+    expect(p.bgSilent, isFalse);
     final d = LivePrefs.fromJson({});
     expect(d.holdDrag, isTrue);
     expect(d.holdMs, 500);
     expect(d.bgAudio, isTrue);
+    expect(d.bgSilent, isTrue);
   });
 }

@@ -236,6 +236,7 @@ public static class ScreenStream
         readonly Task<NetPath.Info> firstPath;
         NetPath.Info path = NetPath.Unknown;
         int keyframeRequests;   // 手机说"画面坏了，要一张完整画面"的次数（只记下来看）
+        string? phoneBgStat; // 手机在后台时最近一次报的情况（{"t":"bgstat",...}）
         string? phoneAudioStat; // 手机最近一次报的声音情况（{"t":"astat",...}）
         int levelChanges;
         int changing;           // 正在换画质
@@ -260,7 +261,7 @@ public static class ScreenStream
         bool bgSilent;                          // 手机在后台、设置里关了"后台播放声音"：先不发电脑声音（电脑照旧静音，回来接着放）
         volatile bool fieldWatch; // 手机键盘开着：每隔一会儿把电脑上正在打字的输入框在哪告诉手机（手机按它把画面往上顶）
         int fieldWatchGen;
-        bool screenReady; // 第一次准备屏幕做完了（之前电脑的声音先不传，见 PcAudio.Hold）
+        volatile bool screenReady; // 第一次准备屏幕做完了（之前电脑的声音先不传，见 PcAudio.Hold）
         readonly object soundGate = new();
 
         public Session(IPAddress? bindIp, IPAddress? phoneIp, Options options, string ffmpegPath, Action<string> log, string offerSdp)
@@ -680,6 +681,15 @@ public static class ScreenStream
                 phoneAudioStat = json;
                 return;
             }
+            if (json.StartsWith("{\"t\":\"bgstat\""))
+            {
+                // 手机在后台每 5 秒报一次：{"t":"bgstat","want":true,"play":true,"mode":"background"}。变了才写进运行记录
+                if (json == phoneBgStat) return;
+                phoneBgStat = json;
+                bool want = json.Contains("\"want\":true"), play = json.Contains("\"play\":true");
+                log($"手机在后台：无声常驻{(!want ? "没开" : play ? "在放" : "开着但没放起来")}");
+                return;
+            }
             if (json.StartsWith("{\"t\":\"caret\""))
             {
                 // 手机键盘弹出 / 收起：{"t":"caret","on":true}
@@ -852,11 +862,14 @@ public static class ScreenStream
                 if (first)
                 {
                     // 屏幕准备好了：再过一会儿（等任务栏挪好、窗口叠好、Windows 的提示音响完）开始把电脑的声音传给手机
-                    lock (soundGate)
+                    // 放在后台做：换默认扬声器、麦克风要一两秒，一直占着 soundGate，在这里等它的话画面也跟着晚出来
+                    long readyAt = Environment.TickCount64;
+                    screenReady = true;
+                    _ = Task.Run(() =>
                     {
-                        screenReady = true;
-                        audio?.ReleaseAfter(SoundHoldAfterReadyMs);
-                    }
+                        lock (soundGate)
+                            audio?.ReleaseAfter((int)Math.Max(0, SoundHoldAfterReadyMs - (Environment.TickCount64 - readyAt)));
+                    });
                 }
                 if (first) // 按手机上排好的顺序把窗口叠好（只改前后，不挪位置）；放在后台做，读浏览器标签页要一点时间，不耽误开画面
                     _ = Task.Run(() => { try { WindowOrder.Apply(options.Device, log); } catch (Exception e) { log($"窗口：叠放顺序没排成（{e.Message}）"); } });

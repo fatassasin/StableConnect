@@ -43,6 +43,17 @@ bool pauseMic({
   required bool backgroundSound,
 }) => mode == SoundMode.quiet && mic && inBackground && !backgroundSound;
 
+/// 要不要放那段没有声音的声音（见 [NativeAudio.keepAlive]）。在前台就先放起来：到了后台才开始放，系统不一定让。
+/// [enabled]：设置里的"后台无声常驻"；[keepSecs]：设置里后台保持多少秒（0 = 切走就断开，不用撑）；
+/// [connected]：还连着电脑（在后台已经断开了就别空耗电）
+bool keepSilent({
+  required SoundMode mode,
+  required bool enabled,
+  required int keepSecs,
+  required bool inBackground,
+  required bool connected,
+}) => enabled && keepSecs != 0 && mode != SoundMode.ambient && (connected || !inBackground);
+
 /// 手机系统那边的声音开关（ios/Runner/AppDelegate.swift）
 class NativeAudio {
   static const _channel = MethodChannel('stableconnect/audio');
@@ -52,6 +63,9 @@ class NativeAudio {
 
   /// 一直放一段没有声音的声音：不录音时，iPhone 靠它才不会把后台的 App 挂起
   static Future<bool> keepAlive(bool on) => _set('keepAlive', on);
+
+  /// 那段没有声音的声音是不是真的在放
+  static Future<bool> silentPlaying() => _set('silentPlaying', true);
 
   static Future<bool> _set(String what, bool on) async {
     if (!Platform.isIOS) return false;

@@ -61,6 +61,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   int? _fec;
   int? _bgKeep; // 后台常驻多少秒
   bool? _bgAudio; // 后台声音和麦克风
+  bool? _bgSilent; // 后台无声常驻
 
   /// 虚拟屏驱动常驻（只在电脑上的界面编辑器里显示，存在电脑的 prefs-pc.json）。null = 还在读
   bool? _vkeep;
@@ -105,6 +106,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _fec = p.fec;
         _bgKeep = p.bgKeep;
         _bgAudio = p.bgAudio;
+        _bgSilent = p.bgSilent;
       });
     }
   }
@@ -521,11 +523,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ],
                   ),
                 ),
-                if ((_bgKeep ?? 300) != 0)
+                if ((_bgKeep ?? 300) != 0) ...[
                   _toggle('后台声音和麦克风', null, _bgAudio ?? true, (v) {
                     setState(() => _bgAudio = v);
                     _setLive((p) => p.bgAudio = v);
                   }, key: const ValueKey('bg-audio')),
+                  _toggle('后台无声常驻', '切走后不容易断开，多耗一点电', _bgSilent ?? true, (v) {
+                    setState(() => _bgSilent = v);
+                    _setLive((p) => p.bgSilent = v);
+                  }, key: const ValueKey('bg-silent')),
+                ],
               ],
             ),
             Padding(
