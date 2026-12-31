@@ -1450,6 +1450,12 @@ class _LiveScreenState extends State<LiveScreen> with WidgetsBindingObserver {
                       't': 'key',
                       'k': ['win', 'tab'],
                     }),
+                    onTaskbar: _prefs.homeBarTaskbar
+                        ? () => _send({
+                            't': 'key',
+                            'k': ['win', 'b'],
+                          })
+                        : null,
                   ),
                 ),
               ),

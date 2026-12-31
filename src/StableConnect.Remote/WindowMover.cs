@@ -558,6 +558,13 @@ public static class WindowMover
         return cls.ToString() is not ("Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd");
     }
 
+    internal static bool IsTaskbar(IntPtr h)
+    {
+        var cls = new StringBuilder(64);
+        GetClassName(h, cls, cls.Capacity);
+        return cls.ToString() is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
+    }
+
     /// <summary>所有顶层窗口，从最上面到最下面</summary>
     internal static IEnumerable<IntPtr> ZOrder()
     {

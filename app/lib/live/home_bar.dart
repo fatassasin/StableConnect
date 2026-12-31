@@ -13,7 +13,7 @@ import 'live_prefs.dart';
 /// 画面底部的胶囊条，手势和 iPhone 的横条一样：
 ///   左右滑   切换电脑上的程序：往右 = 上一个用过的，往左 = 反过来；滑一次只换一个，松手再滑才换下一个；
 ///            没松手又往回拖，就换回一开始那个
-///   上滑     打开任务视图
+///   上滑     打开任务视图；设置里开着"上滑先出任务栏"时，滑一点先出任务栏，再往上拉才是任务视图
 /// 点一下不算手势，照样点到它下面的画面（任务栏图标就在这附近）。
 ///
 /// 颜色跟着情况变：
@@ -25,6 +25,7 @@ class HomeBar extends StatefulWidget {
     super.key,
     required this.onSwitch,
     required this.onTaskView,
+    this.onTaskbar,
     this.length = 1,
     this.thickness = LivePrefs.homeBarThickDefault,
     this.clear = 0,
@@ -35,6 +36,9 @@ class HomeBar extends StatefulWidget {
   /// [way]：1 = 往右滑，-1 = 往左滑；[back] = 同一次滑动里又拖回来，换回一开始那个
   final void Function(int way, bool back) onSwitch;
   final VoidCallback onTaskView;
+
+  /// 上滑一点先叫出任务栏；null = 不要这一段，上滑直接打开任务视图
+  final VoidCallback? onTaskbar;
 
   /// 长短（倍数）、粗细（点）
   final double length, thickness;
@@ -48,8 +52,14 @@ class HomeBar extends StatefulWidget {
   /// 手指靠近才显示；关掉就一直淡淡留着，碰一下屏幕别处也会显出来
   final bool nearOnly;
 
-  /// 上滑多高打开任务视图
-  static const liftStep = 44.0;
+  /// 上滑多高打开任务视图；先出任务栏时，任务栏、任务视图各要多高
+  static const liftStep = 44.0, barStep = 20.0, farStep = 90.0;
+
+  /// 到了任务栏那一段先等一下：一口气往上拉的直接打开任务视图，不闪一下任务栏
+  static const barWait = Duration(milliseconds: 120);
+
+  /// 任务栏刚叫出来就接着拉：隔这么久再开任务视图，不然任务栏后到，会把任务视图顶掉
+  static const barGap = Duration(milliseconds: 250);
 
   /// 点得到的地方有多高（条在正中间）
   static double touchHeight(double thickness) => max(34, thickness + 24);
@@ -120,6 +130,9 @@ class _HomeBarState extends State<HomeBar> with SingleTickerProviderStateMixin {
   _Axis _axis = _Axis.none;
   late HomeBarSlide _slide;
   bool _lifted = false; // 这一次已经开过任务视图了
+  bool _barred = false; // 这一次已经叫过任务栏了
+  Timer? _barTimer, _viewTimer;
+  final _sinceBar = Stopwatch();
   VelocityTracker? _speed;
   DateTime _downAt = DateTime.now();
 
@@ -178,6 +191,8 @@ class _HomeBarState extends State<HomeBar> with SingleTickerProviderStateMixin {
   void dispose() {
     GestureBinding.instance.pointerRouter.removeGlobalRoute(_watch);
     _rest?.cancel();
+    _barTimer?.cancel();
+    _viewTimer?.cancel();
     _ticker.dispose();
     _look.dispose();
     super.dispose();
@@ -202,7 +217,7 @@ class _HomeBarState extends State<HomeBar> with SingleTickerProviderStateMixin {
     _downAt = DateTime.now();
     _axis = _Axis.none;
     _slide = HomeBarSlide(widget.pull);
-    _lifted = false;
+    _lifted = _barred = false;
     _speed = VelocityTracker.withKind(e.kind)..addPosition(e.timeStamp, e.position);
     _look.press = 1;
     _wake();
@@ -222,7 +237,12 @@ class _HomeBarState extends State<HomeBar> with SingleTickerProviderStateMixin {
         if (way != 0) _switch(way, back: _slide.at == 0);
       case _Axis.up:
         _look.lift = max(0.0, -d.dy);
-        if (!_lifted && -d.dy >= HomeBar.liftStep) _lift();
+        final two = widget.onTaskbar != null;
+        if (!_lifted && -d.dy >= (two ? HomeBar.farStep : HomeBar.liftStep)) {
+          _lift();
+        } else if (two && !_lifted && !_barred && -d.dy >= HomeBar.barStep) {
+          _barTimer ??= Timer(HomeBar.barWait, _bar);
+        }
       case _Axis.none:
         break;
     }
@@ -236,8 +256,24 @@ class _HomeBarState extends State<HomeBar> with SingleTickerProviderStateMixin {
 
   void _lift() {
     _lifted = true;
-    widget.onTaskView();
+    _barTimer?.cancel();
+    _barTimer = null;
     unawaited(HapticFeedback.mediumImpact());
+    final wait = _sinceBar.isRunning ? HomeBar.barGap - _sinceBar.elapsed : Duration.zero;
+    if (wait <= Duration.zero) return widget.onTaskView();
+    _viewTimer?.cancel();
+    _viewTimer = Timer(wait, () => widget.onTaskView());
+  }
+
+  void _bar() {
+    _barTimer?.cancel();
+    _barTimer = null;
+    _barred = true;
+    _sinceBar
+      ..reset()
+      ..start();
+    widget.onTaskbar?.call();
+    unawaited(HapticFeedback.selectionClick());
   }
 
   void _up(PointerEvent e) {
@@ -252,10 +288,16 @@ class _HomeBarState extends State<HomeBar> with SingleTickerProviderStateMixin {
         // 甩一下，没滑够距离也算；力度调重了，也要甩得更远更快
         final hard = widget.pull / LivePrefs.homeBarPullDefault;
         if (d.dx.abs() > 11 * hard && v.dx.abs() > 250 * hard) _switch(_slide.go(d.dx > 0 ? 1 : -1, d.dx));
-      } else if (_axis == _Axis.up && !_lifted && v.dy < -250) {
-        _lift();
+      } else if (_axis == _Axis.up && !_lifted && !_barred) {
+        if (widget.onTaskbar == null) {
+          if (v.dy < -250) _lift();
+        } else if (_barTimer != null || v.dy < -250) {
+          _bar();
+        }
       }
     }
+    _barTimer?.cancel();
+    _barTimer = null;
     _pointer = null;
     _speed = null;
     _look.release();

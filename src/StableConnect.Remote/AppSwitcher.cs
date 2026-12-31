@@ -46,6 +46,8 @@ sealed class AppSwitcher(Action<string> log)
                 // 没最小化的按叠放先后（就是上次用的先后），最小化的在后面
                 list = [.. now.Where(h => !IsIconic(h)), .. now.Where(IsIconic)];
                 index = list.IndexOf(front);
+                // 任务栏叫出来了（胶囊条上滑一点），前台是任务栏：当作还在最上面那个窗口，不然这一下只换回它自己
+                if (index < 0 && list.Count > 0 && !IsIconic(list[0]) && WindowMover.IsTaskbar(front)) index = 0;
             }
             used = false;
             lastTick = Environment.TickCount64;

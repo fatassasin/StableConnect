@@ -451,6 +451,13 @@ Future<void> showLiveSettings(
                           (v) => change(() => prefs.homeBarNear = v),
                           key: const ValueKey('home-bar-near'),
                         ),
+                        toggle(
+                          '上滑先出任务栏',
+                          '再往上拉才是任务视图',
+                          prefs.homeBarTaskbar,
+                          (v) => change(() => prefs.homeBarTaskbar = v),
+                          key: const ValueKey('home-bar-taskbar'),
+                        ),
                         Padding(
                           padding: const EdgeInsets.symmetric(vertical: 12),
                           child: HomeBarSample(

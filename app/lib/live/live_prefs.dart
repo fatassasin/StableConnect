@@ -103,6 +103,7 @@ class LivePrefs {
     this.homeBarLift = 0,
     this.homeBarClear = 0,
     this.homeBarPull = homeBarPullDefault,
+    this.homeBarTaskbar = true,
     this.rememberRate = true,
     this.pcAudio = true,
     this.mic = false,
@@ -228,6 +229,9 @@ class LivePrefs {
   /// 胶囊条左右拖多远（点）才换程序
   double homeBarPull;
   static const homeBarPullMin = 20.0, homeBarPullMax = 150.0, homeBarPullDefault = 40.0;
+
+  /// 胶囊条往上滑一点先出任务栏，再往上拉才是任务视图；关掉就直接打开任务视图
+  bool homeBarTaskbar;
 
   /// 原声播放：喇叭开着时也不用系统的"通话"模式，电脑声音不会忽大忽小；手机不再消回声、降噪
   bool rawSound;
@@ -535,6 +539,7 @@ class LivePrefs {
         homeBarLift: range(m['hblift'], 0, homeBarLiftMax, 0),
         homeBarClear: range(m['hbclear'], 0, homeBarClearMax, 0),
         homeBarPull: range(m['hbpull'], homeBarPullMin, homeBarPullMax, homeBarPullDefault),
+        homeBarTaskbar: m['hbtask'] as bool? ?? true,
         rememberRate: m['rmem'] as bool? ?? true,
         pcAudio: m['audio'] as bool? ?? true,
         mic: m['mic'] as bool? ?? false,
@@ -671,6 +676,7 @@ class LivePrefs {
     'hblift': homeBarLift,
     'hbclear': homeBarClear,
     'hbpull': homeBarPull,
+    'hbtask': homeBarTaskbar,
     'barOrder': barOrder,
     'barOff': [...barOff],
     'barRes': barRes,

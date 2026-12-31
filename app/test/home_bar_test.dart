@@ -11,7 +11,7 @@ import 'package:stableconnect/screens/live_screen.dart';
 void main() {
   late List<int> switched;
   late List<bool> backs;
-  late int views, below;
+  late int views, bars, below;
 
   Future<Offset> show(
     WidgetTester t, {
@@ -19,10 +19,11 @@ void main() {
     double length = 1,
     double thickness = 5,
     double clear = 0,
+    bool taskbar = false,
   }) async {
     switched = [];
     backs = [];
-    views = below = 0;
+    views = bars = below = 0;
     await t.pumpWidget(
       MaterialApp(
         home: Stack(
@@ -38,6 +39,7 @@ void main() {
                   backs.add(back);
                 },
                 onTaskView: () => views++,
+                onTaskbar: taskbar ? () => bars++ : null,
                 nearOnly: nearOnly,
                 length: length,
                 thickness: thickness,
@@ -106,6 +108,44 @@ void main() {
     await g.up();
     await t.pumpAndSettle();
     expect((views, switched.length, below), (1, 1, 0));
+  });
+
+  testWidgets('上滑先出任务栏：滑一点出任务栏，再往上拉才是任务视图', (t) async {
+    final c = await show(t, taskbar: true);
+    final g = await t.startGesture(c);
+    await g.moveBy(const Offset(0, -12));
+    await t.pump(const Duration(milliseconds: 300));
+    expect((bars, views), (0, 0));
+    await g.moveBy(const Offset(0, -20));
+    await t.pump(HomeBar.barWait);
+    expect((bars, views), (1, 0));
+    await g.moveBy(const Offset(0, -40));
+    await t.pump(const Duration(milliseconds: 300));
+    expect((bars, views), (1, 0)); // 还不够高
+    await g.moveBy(const Offset(0, -30));
+    await t.pump(HomeBar.barGap);
+    expect((bars, views), (1, 1));
+    await g.moveBy(const Offset(0, -100));
+    await g.up();
+    await t.pumpAndSettle();
+    expect((bars, views, switched.length, below), (1, 1, 0, 0));
+  });
+
+  testWidgets('上滑先出任务栏：一口气拉上去只开任务视图；轻轻一挑、没停就松手也出任务栏', (t) async {
+    final c = await show(t, taskbar: true);
+    final g = await t.startGesture(c);
+    await g.moveBy(const Offset(0, -30));
+    await t.pump(const Duration(milliseconds: 40));
+    await g.moveBy(const Offset(0, -80));
+    await g.up();
+    await t.pumpAndSettle();
+    expect((bars, views), (0, 1));
+    await t.dragFrom(c, const Offset(0, -40));
+    await t.pumpAndSettle();
+    expect((bars, views), (1, 1));
+    await t.flingFrom(c, const Offset(0, -15), 900);
+    await t.pumpAndSettle();
+    expect((bars, views), (2, 1));
   });
 
   testWidgets('点一下还给下面的画面', (t) async {
@@ -223,8 +263,10 @@ void main() {
       homeBarLift: 24,
       homeBarClear: 0.4,
       homeBarPull: 90,
+      homeBarTaskbar: false,
     );
     final r = LivePrefs.fromJson(q.toJson());
+    expect((LivePrefs.fromJson({}).homeBarTaskbar, r.homeBarTaskbar), (true, false));
     expect(
       (r.homeBarNear, r.homeBarLength, r.homeBarThick, r.homeBarLift, r.homeBarClear, r.homeBarPull),
       (false, 1.4, 9, 24, 0.4, 90),
