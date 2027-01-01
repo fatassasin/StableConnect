@@ -80,10 +80,10 @@ class _TouchInputLayerState extends State<TouchInputLayer> {
   }
 
   /// 长按着又动了（还没到"按住再拖"的时间），或者来了第二根手指：接着当触摸，从按下的地方重新按下
-  void _touchAgain() {
+  void _touchAgain(Duration at) {
     _pressed = false;
     _points[_holdPointer!] = _normalize(_holdStart);
-    _emit(_holdPointer!, 'down');
+    _emit(_holdPointer!, 'down', at);
   }
 
   void _moveMouse(Offset local) {
@@ -97,9 +97,11 @@ class _TouchInputLayerState extends State<TouchInputLayer> {
     return Offset(((local.dx - r.left) / r.width).clamp(0.0, 1.0), ((local.dy - r.top) / r.height).clamp(0.0, 1.0));
   }
 
-  void _emit(int changed, String state) {
+  /// at：手指当时的时间。网络卡一下、几条挤在一起到时，电脑按它恢复原来的快慢，松手后不会猛滚
+  void _emit(int changed, String state, [Duration? at]) {
     widget.send({
       't': 'touch',
+      if (at != null) 'ms': at.inMilliseconds,
       'p': [
         for (final e in _points.entries)
           {'id': e.key, 'x': _round(e.value.dx), 'y': _round(e.value.dy), 's': e.key == changed ? state : 'move'},
@@ -115,7 +117,7 @@ class _TouchInputLayerState extends State<TouchInputLayer> {
         if (_mouseDrag) return; // 正在用鼠标拖：别的手指不管
         if (_points.length >= 10) return;
         _cancelHold();
-        if (_pressed) _touchAgain();
+        if (_pressed) _touchAgain(e.timeStamp);
         if (_points.isEmpty) {
           _holdPointer = e.pointer;
           _holdStart = e.localPosition;
@@ -129,7 +131,7 @@ class _TouchInputLayerState extends State<TouchInputLayer> {
           }
         }
         _points[e.pointer] = _normalize(e.localPosition);
-        _emit(e.pointer, 'down');
+        _emit(e.pointer, 'down', e.timeStamp);
       },
       onPointerMove: (e) {
         if (_mouseDrag) {
@@ -154,19 +156,19 @@ class _TouchInputLayerState extends State<TouchInputLayer> {
         if (_pressed && e.pointer == _holdPointer) {
           if (!moved) return;
           _cancelHold();
-          _touchAgain();
+          _touchAgain(e.timeStamp);
         }
         // 没按够时间就动了，或者又来了一根手指：照常是触摸（滚动、缩放）
         if (moved || _points.length > 1) _cancelHold();
         _points[e.pointer] = _normalize(e.localPosition);
-        _emit(e.pointer, 'move');
+        _emit(e.pointer, 'move', e.timeStamp);
       },
-      onPointerUp: (e) => _end(e.pointer, e.localPosition),
-      onPointerCancel: (e) => _end(e.pointer, null),
+      onPointerUp: (e) => _end(e.pointer, e.localPosition, e.timeStamp),
+      onPointerCancel: (e) => _end(e.pointer, null, e.timeStamp),
     );
   }
 
-  void _end(int pointer, Offset? local) {
+  void _end(int pointer, Offset? local, Duration at) {
     if (_mouseDrag && pointer == _holdPointer) {
       if (local != null) _moveMouse(local);
       widget.send({'t': 'btn', 'b': 'left', 'd': false});
@@ -186,7 +188,7 @@ class _TouchInputLayerState extends State<TouchInputLayer> {
     }
     if (!_points.containsKey(pointer)) return;
     if (local != null) _points[pointer] = _normalize(local);
-    _emit(pointer, 'up');
+    _emit(pointer, 'up', at);
     _points.remove(pointer);
   }
 }

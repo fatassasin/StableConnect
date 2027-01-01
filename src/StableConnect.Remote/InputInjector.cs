@@ -14,6 +14,7 @@ namespace StableConnect.Remote;
 ///   {"t":"touch","p":[{"id":1,"x":0.3,"y":0.6,"s":"down"}]}
 ///                                               触摸：当前所有手指，s = down / move / up / cancel
 ///                                               （cancel：这根手指作废，Windows 不当成点击 / 长按；手机上"按住再拖"改用鼠标拖时发）
+///                                               还带 "ms"：手指当时的时间，几条挤在一起到时按它放（见 TouchPacer）
 ///   {"t":"press","x":0.3,"y":0.6}               在这里长按（没有拖）：点鼠标右键
 ///   {"t":"text","s":"你好"}                     打字
 ///   {"t":"key","k":["ctrl","c"]}                按键 / 组合键
@@ -71,6 +72,7 @@ public sealed class InputInjector : IDisposable
         {
             pressTurn++;
             held = null;
+            pacer.Clear();
             ReleaseAllTouches();
             EndWatch();
             target = screen;
@@ -99,16 +101,81 @@ public sealed class InputInjector : IDisposable
                 ["touch"] = "触摸", ["press"] = "长按", ["text"] = "打字", ["key"] = "按键", ["app"] = "切换程序",
             };
             var parts = received.Select(kv => $"{(names.TryGetValue(kv.Key, out var n) ? n : kv.Key)} {kv.Value}");
-            return "操作：这一段收到 " + string.Join("、", parts) + (rejected > 0 ? $"；电脑拒收 {rejected} 次（被点的窗口可能是管理员身份运行的）" : "");
+            string bursts = pacer.Bursts > 0 ? $"；网络卡一下、触摸挤在一起到 {pacer.Bursts} 回，按原来的快慢放（最久晚 {pacer.MaxLate:F0} 毫秒）" : "";
+            return "操作：这一段收到 " + string.Join("、", parts) + bursts + (rejected > 0 ? $"；电脑拒收 {rejected} 次（被点的窗口可能是管理员身份运行的）" : "");
         }
     }
 
     /// <summary>设环境变量 SC_DEBUG_INPUT=1 时，把收到的每条操作打印出来（排查问题用）</summary>
     static readonly bool Debug = Environment.GetEnvironmentVariable("SC_DEBUG_INPUT") == "1";
 
+    readonly TouchPacer pacer = new();
+    readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
+    Thread? replay; // 放挤在一起到的触摸，第一次用到才开
+
     public void Handle(string json)
     {
         if (Debug) log("操作：" + json);
+        var (ms, up) = Timing(json);
+        lock (gate)
+        {
+            if (disposed) return;
+            pacer.Add(json, ms, up, clock.Elapsed.TotalMilliseconds);
+            RunDue();
+            if (pacer.Count == 0) return;
+            if (replay == null)
+            {
+                replay = new Thread(Replay) { IsBackground = true, Name = "TouchReplay", Priority = ThreadPriority.AboveNormal };
+                replay.Start();
+            }
+            Monitor.PulseAll(gate);
+        }
+    }
+
+    /// <summary>触摸消息里手指当时的时间、有没有手指抬起。别的消息、老版本 App 没有时间</summary>
+    static (double? Ms, bool Up) Timing(string json)
+    {
+        if (!json.Contains("\"ms\"")) return (null, false);
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var m = doc.RootElement;
+            if (!m.TryGetProperty("ms", out var v) || !v.TryGetDouble(out double ms) || !double.IsFinite(ms)) return (null, false);
+            return (ms, m.GetProperty("p").EnumerateArray().Any(p => p.GetProperty("s").GetString() == "up"));
+        }
+        catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException) { return (null, false); }
+    }
+
+    /// <summary>把到时间的都执行掉。返回最前面那条还要等几毫秒</summary>
+    double RunDue()
+    {
+        while (!disposed && pacer.Count > 0)
+        {
+            double now = clock.Elapsed.TotalMilliseconds, wait = pacer.Wait(now);
+            if (wait > 0) return wait;
+            Run(pacer.Take(now));
+        }
+        return 0;
+    }
+
+    void Replay()
+    {
+        lock (gate)
+        {
+            while (!disposed)
+            {
+                double wait = 0;
+                try { wait = RunDue(); }
+                catch (Exception e) { log("操作出错：" + e.Message); } // 这条线程上没人接，漏出去整个遥控器会退出
+                if (disposed) return;
+                if (pacer.Count == 0) Monitor.Wait(gate);
+                else Monitor.Wait(gate, Math.Max(1, (int)wait));
+            }
+        }
+    }
+
+    void Run(string json)
+    {
         try
         {
             using var doc = JsonDocument.Parse(json);
@@ -810,6 +877,8 @@ public sealed class InputInjector : IDisposable
         lock (gate)
         {
             disposed = true;
+            pacer.Clear();
+            Monitor.PulseAll(gate);
             touchKeepAlive?.Dispose();
             touchKeepAlive = null;
             EndWatch();

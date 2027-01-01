@@ -62,6 +62,21 @@ void main() {
     expect(last['x'], closeTo(280 / 400, 0.001));
   });
 
+  testWidgets('触控：按下、移动、抬起都带上手指当时的时间（电脑按它恢复原来的快慢）', (t) async {
+    final sent = await touch(t);
+    final g = await t.createGesture();
+    await g.down(const Offset(200, 200), timeStamp: const Duration(milliseconds: 1000));
+    await g.moveBy(const Offset(0, 40), timeStamp: const Duration(milliseconds: 1016));
+    await g.moveBy(const Offset(0, 40), timeStamp: const Duration(milliseconds: 1033));
+    await g.up(timeStamp: const Duration(milliseconds: 1041));
+    expect(sent.map((m) => (state(m), m['ms'])).toList(), [
+      ('down', 1000),
+      ('move', 1016),
+      ('move', 1033),
+      ('up', 1041),
+    ]);
+  });
+
   testWidgets('触控：没按够时间就滑动还是触摸（滚动），按住不动抬起是在原地长按', (t) async {
     final sent = await touch(t);
     var g = await t.startGesture(const Offset(200, 200));
