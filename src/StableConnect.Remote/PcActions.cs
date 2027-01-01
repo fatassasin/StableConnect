@@ -210,6 +210,7 @@ static class PcActions
             cpuPercent = Math.Round(cpu, 1),
             memoryPercent = mem.dwMemoryLoad,
             memoryTotalGB = Math.Round(mem.ullTotalPhys / 1024.0 / 1024 / 1024, 1),
+            clip = PhoneFiles.PendingClip,
         };
     }
 

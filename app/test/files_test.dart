@@ -3,9 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stableconnect/api.dart';
+import 'package:stableconnect/app_mode.dart';
+import 'package:stableconnect/screens/home_screen.dart';
 import 'package:stableconnect/screens/photos_screen.dart';
 import 'package:stableconnect/ui/neu.dart';
 
@@ -21,6 +25,9 @@ class FakePc {
   final removed = <String>[];
   var inboxFolder = r'E:\图片\SC\来自手机';
   var _next = 0;
+
+  /// 等手机来取的剪贴板：(编号, 文字)
+  (String, String)? clip;
 
   /// 直接往"等手机来取"里放一个（像界面编辑器加的一样）
   void offer(String name, Uint8List bytes) => outbox['id${_next++}'] = (name, bytes);
@@ -49,6 +56,24 @@ class FakePc {
     if (req.headers.value('X-Token') != 't') {
       res.statusCode = 401;
       return json({'error': '令牌错误'});
+    }
+    if (seg.length == 2 && seg[1] == 'status') return json({'host': 'PC', 'clip': clip?.$1});
+    if (seg.length >= 3 && seg[1] == 'clipboard' && seg[2] == 'phone') {
+      if (req.method == 'POST') {
+        clip = ('clip${_next++}', (jsonDecode(await utf8.decodeStream(req)) as Map)['text'] as String);
+        return json({'ok': true, 'message': '好'});
+      }
+      if (req.method == 'DELETE') {
+        if (clip?.$1 == seg[3]) clip = null;
+        return json({'ok': true});
+      }
+      if (clip case final c?) return json({'id': c.$1, 'text': c.$2});
+      res.statusCode = 204;
+      return res.close();
+    }
+    if (seg[1] != 'files') {
+      res.statusCode = 404;
+      return res.close();
     }
     if (seg.length == 3 && seg[2] == 'folders') {
       if (req.method == 'PUT') {
@@ -320,7 +345,7 @@ void main() {
       ),
     );
     await settle(t, () => t.widget<NeuButton>(find.byKey(const ValueKey('pick-files'))).onTap != null);
-    expect(find.text('没有等手机来取的文件'), findsOneWidget);
+    expect(find.text('没有等手机来取的'), findsOneWidget);
     await t.tap(find.byKey(const ValueKey('pick-files')));
     await t.pump();
     await settle(t, () => find.byKey(const ValueKey('outbox-照片.jpg')).evaluate().isNotEmpty);
@@ -336,11 +361,83 @@ void main() {
     await settle(t, () => find.byKey(const ValueKey('outbox-clear')).evaluate().isNotEmpty);
     expect(find.text('等手机来取（2 个）'), findsOneWidget);
     await t.tap(find.byKey(const ValueKey('outbox-clear')));
-    await settle(t, () => find.text('没有等手机来取的文件').evaluate().isNotEmpty);
+    await settle(t, () => find.text('没有等手机来取的').evaluate().isNotEmpty);
     expect(pc.outbox, isEmpty);
     expect(f.existsSync() && g.existsSync(), isTrue);
     await t.pumpWidget(const SizedBox()); // 停掉 5 秒刷新
     await t.pump(const Duration(seconds: 20)); // 网络连接的空闲计时器
+  });
+
+  /// 假的系统剪贴板
+  void mockClipboard(WidgetTester t, String? Function() get, void Function(String) set) {
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.getData') {
+        final text = get();
+        return text == null ? null : {'text': text};
+      }
+      if (call.method == 'Clipboard.setData') set((call.arguments as Map)['text'] as String);
+      return null;
+    });
+    addTearDown(() => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+  }
+
+  testWidgets('界面编辑器 ≡ 面板：发送剪贴板，等着时能看到、能不发了；没有文字时说一声', (t) async {
+    String? board;
+    mockClipboard(t, () => board, (_) {});
+    t.view.physicalSize = const Size(400, 900);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: SendToPhonePanel(loadApi: () async => api)),
+      ),
+    );
+    final send = find.byKey(const ValueKey('send-clip'));
+    final item = find.byKey(const ValueKey('outbox-clip'));
+    await settle(t, () => t.widget<NeuButton>(send).onTap != null);
+    await t.tap(send);
+    await settle(t, () => find.text('电脑剪贴板里没有文字').evaluate().isNotEmpty);
+    expect(pc.clip, isNull);
+    board = '第一行\n第二行';
+    await t.tap(send);
+    await settle(t, () => item.evaluate().isNotEmpty);
+    expect(pc.clip!.$2, '第一行\n第二行');
+    expect(find.text('第一行 第二行'), findsOneWidget);
+    expect(find.text('等手机来取（1 个）'), findsOneWidget);
+    expect(find.text('电脑剪贴板里没有文字'), findsNothing);
+    await t.tap(find.descendant(of: item, matching: find.byIcon(Icons.close)));
+    await settle(t, () => item.evaluate().isEmpty);
+    expect(pc.clip, isNull);
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 20));
+  });
+
+  testWidgets('手机开着主页：电脑发来的剪贴板自动放进手机剪贴板，只收一次；电脑上的界面编辑器不收', (t) async {
+    final got = <String>[];
+    mockClipboard(t, () => null, got.add);
+    FlutterSecureStorage.setMockInitialValues({'host': '127.0.0.1', 'port': '${pc.server.port}', 'token': 't'});
+    t.view.physicalSize = const Size(1179, 2556);
+    t.view.devicePixelRatio = 3;
+    addTearDown(t.view.reset);
+    addTearDown(() => AppMode.onServerPc = false);
+
+    AppMode.onServerPc = true;
+    pc.clip = ('a', '电脑上复制的');
+    await t.pumpWidget(const MaterialApp(home: HomeScreen()));
+    await settle(t, () => false);
+    expect(got, isEmpty);
+    expect(pc.clip?.$1, 'a');
+
+    AppMode.onServerPc = false;
+    await t.pump(const Duration(seconds: 5)); // 下一次问状态
+    await settle(t, () => pc.clip == null);
+    expect(pc.clip, isNull);
+    expect(got, ['电脑上复制的']);
+    await t.pump(const Duration(seconds: 5));
+    await settle(t, () => false);
+    expect(got, ['电脑上复制的']);
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 30));
   });
 
   testWidgets('界面编辑器 ≡ 面板：能改手机传来的存到哪，也能恢复默认', (t) async {

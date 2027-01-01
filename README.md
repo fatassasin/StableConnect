@@ -121,7 +121,7 @@ App 主页右上角的 ⊞ 按钮（或者长按任意一个按钮）进入"编�
 - 按钮能做的事只能从现有功能里选；要加新的功能（新的操作、新的电脑控制）需要改代码。
 
 **界面编辑器**：左键点一下托盘图标（或右键菜单"打开界面编辑器"），直接进入"编辑主页"；在电脑上打开一个模拟的 iPhone / iPad / 电脑窗口，里面就是真正的 App，用鼠标操作（拖动 = 手指，Ctrl+拖 = 两指张合），改主页布局和在手机上一样。顶上的"实时画面设置"可以改实时画面的设置。
-界面编辑器就在被遥控的电脑上，所以不传真实画面（自己看自己会无限套娃）：点“实时画面”看到的是和手机上一样的界面（顶部工具条、三个点、设置、分辨率菜单都能点），但画面是黑的；也不会自动进实时画面。左上角 ≡ 是“发文件到手机”。它自己从遥控器拿令牌，不用填。只在打开时占用资源（约 120 MB 内存、200 MB 显存），关掉就没了。
+界面编辑器就在被遥控的电脑上，所以不传真实画面（自己看自己会无限套娃）：点“实时画面”看到的是和手机上一样的界面（顶部工具条、三个点、设置、分辨率菜单都能点），但画面是黑的；也不会自动进实时画面。左上角 ≡ 是“发到手机”（照片、视频、剪贴板文字），开着还是收起会记住。它自己从遥控器拿令牌，不用填。只在打开时占用资源（约 120 MB 内存、200 MB 显存），关掉就没了。
 
 ### 添加可以打开的程序
 
@@ -187,6 +187,7 @@ App 主页右上角的 ⊞ 按钮（或者长按任意一个按钮）进入"编�
 | GET | `/api/update` | 电脑上备好的最新手机 App：`build`（第几版，0 = 还没有）、`title`、`size`、`url`（安装包下载地址：在家交给 AltStore 下载；在外面 App 自己下载后交给 SideStore） |
 | POST | `/api/files/inbox?name=文件名` | 手机传文件到电脑（请求体就是文件内容，不限大小） |
 | GET / PUT | `/api/files/folders` | 手机传来的存在哪 / 修改：JSON `{"inbox":"D:\\..."}`，空字符串 = 恢复默认 |
+| POST | `/api/clipboard/phone` | 把一段文字发到手机剪贴板：JSON `{"text":"..."}`（只放在内存里；只有这台电脑自己能调）。手机从 `/api/status` 的 `clip` 知道有没有，再 `GET` 取、`DELETE /api/clipboard/phone/{id}` 去掉 |
 | POST | `/api/files/outbox/add` | 把电脑上的文件加进“发到手机”列表：JSON `{"paths":["D:\\a.jpg"]}`（不复制；只有这台电脑自己能调） |
 | GET | `/api/files/outbox` | 等手机来取的文件：`id`、`name`、`size`、`time`、`kind`（image / video / other） |
 | GET | `/api/files/outbox/{id}` | 下载一个（支持断点 Range，视频可以边下边播） |
@@ -304,7 +305,7 @@ app/                Flutter 手机 App
   tool/simulator.dart 电脑上的手机模拟器 = 界面编辑器
   lib/share_bridge.dart 把连接设置交给共享扩展
   ios/ShareExtension/ 系统“共享”菜单里的 StableConnect（Swift）
-  tool/send_panel.dart 界面编辑器左上角 ≡ 的“发文件到手机”
+  tool/send_panel.dart 界面编辑器左上角 ≡ 的“发到手机”
   tool/smoke_test.dart  只读冒烟测试：dart run tool/smoke_test.dart <config.json 路径>
 .github/workflows/ios.yml  云端编译 iOS 安装包
 src/StableConnect.Remote/

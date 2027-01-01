@@ -82,6 +82,25 @@ class SettingsStore {
 
   static const _kPhotoSync = 'photoSyncSince';
 
+  /// 界面编辑器左侧栏上次是不是开着
+  static Future<bool> loadSidebarOpen() async {
+    try {
+      return await _storage.read(key: _kSidebar) == '1';
+    } on Exception {
+      return false;
+    }
+  }
+
+  static Future<void> saveSidebarOpen(bool open) async {
+    try {
+      await _storage.write(key: _kSidebar, value: open ? '1' : '0');
+    } on Exception {
+      // 存不了：下次打开是收起的
+    }
+  }
+
+  static const _kSidebar = 'editorSidebar';
+
   static Future<void> save(ConnectionSettings s) async {
     await _storage.write(key: _kHost, value: s.host);
     await _storage.write(key: _kPort, value: '${s.port}');

@@ -10,6 +10,7 @@ namespace StableConnect.Remote;
 ///   手机传来的 → 图片\StableConnect\来自手机（位置可以在界面编辑器里改，存进 config.json）
 ///   要发到手机的 → 不复制文件，只记下原文件在哪（data\outbox.json）。界面编辑器里拖进去或选文件；
 ///                 手机取走或点 × 后只是从列表里去掉，电脑上的原文件不动
+///   发到手机的剪贴板 → 一次一段文字，只放在内存里（里面可能有密码，不写进硬盘、不记内容）
 /// </summary>
 static class PhoneFiles
 {
@@ -18,6 +19,8 @@ static class PhoneFiles
     static string queuePath = "";
     static readonly object gate = new();
     static List<OutboxItem> queue = [];
+    static ClipItem? clip;
+    const int MaxClip = 200_000;
 
     static string DefaultRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "StableConnect");
     public static string DefaultInbox => Path.Combine(DefaultRoot, "来自手机");
@@ -35,6 +38,12 @@ static class PhoneFiles
 
     /// <summary>等手机来取的一个文件：Id 给手机用（网址里不放路径），Path 是电脑上的原文件</summary>
     sealed record OutboxItem(string Id, string Path, long Added);
+
+    /// <summary>等手机来取的一段文字</summary>
+    sealed record ClipItem(string Id, string Text);
+
+    /// <summary>有剪贴板等手机来取 = 它的 Id（放在 /api/status 里，手机不用另外来问）</summary>
+    public static string? PendingClip => clip?.Id;
 
     public static void Init(AppConfig appConfig, string appConfigPath)
     {
@@ -228,6 +237,32 @@ static class PhoneFiles
             return Results.Ok(new { ok = true, message = "已清空" });
         });
 
+        // 界面编辑器把电脑剪贴板里的文字发到手机：JSON {"text":"..."}，再发一次就换成新的
+        api.MapPost("/clipboard/phone", async (HttpContext ctx) =>
+        {
+            if (!IsLocal(ctx)) return Results.Json(new { error = "只能在这台电脑上的界面编辑器里发" }, statusCode: 403);
+            ClipRequest? req;
+            try { req = await ctx.Request.ReadFromJsonAsync<ClipRequest>(); }
+            catch (Exception) { return Results.BadRequest(new { error = "格式不对" }); }
+            string text = req?.Text ?? "";
+            if (text.Length == 0) return Results.BadRequest(new { error = "电脑剪贴板里没有文字" });
+            if (text.Length > MaxClip) return Results.BadRequest(new { error = $"文字太长了（最多 {MaxClip / 10000} 万字）" });
+            clip = new ClipItem(NewId(), text);
+            log($"剪贴板发到手机：{text.Length} 个字，等手机来取");
+            return Results.Ok(new { ok = true, message = "手机开着 Reach 就会收到" });
+        });
+
+        api.MapGet("/clipboard/phone", () =>
+            clip is { } c ? Results.Ok(new { id = c.Id, text = c.Text }) : Results.NoContent());
+
+        // 手机取走了，或者不发了。只去掉这一段：取的时候电脑又发了新的，新的留着
+        api.MapDelete("/clipboard/phone/{id}", (string id, HttpContext ctx) =>
+        {
+            if (clip is { } c && c.Id == id && Interlocked.CompareExchange(ref clip, null, c) == c)
+                log(IsLocal(ctx) ? "剪贴板不发了" : "剪贴板手机收到了");
+            return Results.Ok(new { ok = true, message = "好" });
+        });
+
         // 手机传来的存在哪（界面编辑器里显示和修改）
         api.MapGet("/files/folders", () => Results.Ok(new { inbox = Inbox, inboxDefault = DefaultInbox }));
 
@@ -354,4 +389,5 @@ static class PhoneFiles
 
     sealed record FolderChange(string? Inbox);
     sealed record AddRequest(List<string>? Paths);
+    sealed record ClipRequest(string? Text);
 }

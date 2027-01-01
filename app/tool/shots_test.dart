@@ -78,6 +78,14 @@ Future<HttpServer> _proxy() async {
         await res.close();
         return;
       }
+      // 等手机来取的剪贴板也可能是真的内容：换成例子
+      if (path.endsWith('/clipboard/phone')) {
+        await req.drain<void>();
+        res.headers.contentType = ContentType.json;
+        res.write(jsonEncode({'id': 'x', 'text': '明天下午三点，老地方见'}));
+        await res.close();
+        return;
+      }
       // 截图不改电脑上存的任何设置
       if (path.contains('/prefs/') && req.method != 'GET') {
         await req.drain<void>();

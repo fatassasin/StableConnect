@@ -1,12 +1,14 @@
-// 界面编辑器左上角 ≡ 打开的"发文件到手机"面板：
+// 界面编辑器左上角 ≡ 打开的"发到手机"面板：
 // 把照片、视频拖进来（或点"选择文件"），就加进"等手机来取"列表。不复制文件，只记下位置；
 // 手机取走或点 × 只是从列表里去掉，电脑上的原文件不动。手机开着 App 时会自动存进相册。
+// "发送剪贴板"把电脑剪贴板里的文字发过去，手机开着 App 时自动放进手机剪贴板。
 
 import 'dart:async';
 import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stableconnect/api.dart';
 import 'package:stableconnect/ui/neu.dart';
@@ -37,6 +39,7 @@ class SendToPhonePanel extends StatefulWidget {
 class _SendToPhonePanelState extends State<SendToPhonePanel> {
   RemoteApi? _api;
   List<RemoteFile>? _files;
+  ({String id, String text})? _clip;
   PhoneFolders? _folders;
   String? _error;
   bool _dragging = false;
@@ -73,9 +76,16 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
       } on ApiException {
         // 老版本遥控器没有这个接口：不显示文件夹
       }
+      ({String id, String text})? clip;
+      try {
+        clip = await api.phoneClip();
+      } on ApiException {
+        // 老版本遥控器没有这个接口
+      }
       if (mounted) {
         setState(() {
           _files = files;
+          _clip = clip;
           _error = null;
         });
       }
@@ -105,6 +115,31 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
         .showSnackBar(SnackBar(content: Text(message), backgroundColor: failed ? scheme.error : null));
   }
 
+  Future<void> _sendClip() async {
+    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
+    String? error;
+    try {
+      if (text.isEmpty) {
+        error = '电脑剪贴板里没有文字';
+      } else {
+        await _api?.sendClipToPhone(text);
+      }
+    } on ApiException catch (e) {
+      error = e.message;
+    }
+    if (error == null) await _load();
+    if (mounted) setState(() => _error = error);
+  }
+
+  Future<void> _removeClip() async {
+    try {
+      if (_clip case final c?) await _api?.removePhoneClip(c.id);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    }
+    await _load();
+  }
+
   Future<void> _remove(RemoteFile f) async {
     try {
       await _api?.removeFromOutbox(f);
@@ -120,7 +155,7 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     }
-    await _load();
+    await _removeClip();
   }
 
   Widget _folderRow({
@@ -201,6 +236,7 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
   @override
   Widget build(BuildContext context) {
     final files = _files ?? const <RemoteFile>[];
+    final waiting = files.length + (_clip == null ? 0 : 1);
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(22, 18, 18, 18),
@@ -211,7 +247,7 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
               children: [
                 Expanded(
                   child: Text(
-                    '发文件到手机',
+                    '发到手机',
                     style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700, color: Neu.text),
                   ),
                 ),
@@ -276,6 +312,21 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
                       ),
               ),
             ),
+            const SizedBox(height: 14),
+            NeuButton(
+              key: const ValueKey('send-clip'),
+              onTap: _api == null ? null : _sendClip,
+              height: 46,
+              radius: 23,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.content_paste_go_rounded, size: 18, color: Neu.strong),
+                  const SizedBox(width: 8),
+                  Text('发送剪贴板', style: TextStyle(fontSize: 13.5, color: Neu.strong)),
+                ],
+              ),
+            ),
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
@@ -288,13 +339,13 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
                   child: Text(
                     _files == null
                         ? '正在读取…'
-                        : files.isEmpty
-                        ? '没有等手机来取的文件'
-                        : '等手机来取（${files.length} 个）',
+                        : waiting == 0
+                        ? '没有等手机来取的'
+                        : '等手机来取（$waiting 个）',
                     style: Neu.label,
                   ),
                 ),
-                if (files.isNotEmpty)
+                if (waiting > 0)
                   TextButton(
                     key: const ValueKey('outbox-clear'),
                     onPressed: _clear,
@@ -306,6 +357,25 @@ class _SendToPhonePanelState extends State<SendToPhonePanel> {
             Expanded(
               child: ListView(
                 children: [
+                  if (_clip case final c?)
+                    ListTile(
+                      key: const ValueKey('outbox-clip'),
+                      dense: true,
+                      contentPadding: const EdgeInsets.only(left: 4),
+                      leading: Icon(Icons.content_paste_rounded, color: Neu.sub),
+                      title: Text(
+                        c.text.trim().replaceAll(RegExp(r'\s+'), ' '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: Neu.text, fontSize: 13.5),
+                      ),
+                      subtitle: Text('剪贴板', style: TextStyle(color: Neu.faint, fontSize: 11.5)),
+                      trailing: IconButton(
+                        tooltip: '不发了',
+                        icon: Icon(Icons.close, color: Neu.sub, size: 18),
+                        onPressed: _removeClip,
+                      ),
+                    ),
                   for (final f in files)
                     ListTile(
                       key: ValueKey('outbox-${f.name}'),

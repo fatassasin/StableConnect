@@ -46,6 +46,38 @@ void main() {
     DeviceShell.orientations.value = const [];
   }
 
+  testWidgets('左侧栏：上次开着的，打开时就是开的；打开、收起都会记下来', (tester) async {
+    tester.view.physicalSize = const Size(2400, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final saved = <bool>[];
+    Future<void> open(bool sidebar) async {
+      await tester.pumpWidget(
+        SimulatorApp(key: UniqueKey(), autoToken: false, app: _Probe([]), sidebarOpen: sidebar, onSidebar: saved.add),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    await open(false);
+    expect(find.text('发到手机'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('send-menu')));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('发到手机'), findsOneWidget);
+    expect(saved, [true]);
+
+    await open(true);
+    expect(find.text('发到手机'), findsOneWidget);
+    saved.clear();
+    await tester.tap(find.byIcon(Icons.close_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('发到手机'), findsNothing);
+    expect(saved, [false]);
+    await unmount(tester);
+  });
+
   testWidgets('模拟 iPhone：屏幕大小、像素密度、安全区、旋转', (tester) async {
     final seen = <MediaQueryData>[];
     final sim = await pumpSim(tester, seen);

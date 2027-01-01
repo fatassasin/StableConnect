@@ -138,8 +138,8 @@ app.Use(async (ctx, next) =>
         return;
     }
 
-    // 手机每 5 秒查一次状态，不记，免得运行记录全是这个
-    if (!(HttpMethods.IsGet(ctx.Request.Method) && path.Equals("/api/status")))
+    // 手机每 5 秒查一次状态（界面编辑器的侧栏也会一直问剪贴板取走没有），不记，免得运行记录全是这个
+    if (!(HttpMethods.IsGet(ctx.Request.Method) && (path.Equals("/api/status") || path.Equals("/api/clipboard/phone"))))
         Log($"{from} {ctx.Request.Method} {path}");
     await next();
 });

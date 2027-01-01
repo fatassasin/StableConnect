@@ -67,6 +67,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _autoSave = ValueNotifier<bool>(true);
   bool _autoBusy = false;
   String? _autoProblem; // 同一个问题只提示一次
+  String? _gotClip; // 已经放进手机剪贴板的那一段（电脑还没来得及去掉时不再收一次）
+  bool _clipBusy = false;
 
   @override
   void initState() {
@@ -315,6 +317,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           _statusError = null;
           _splash = false;
         });
+        if (s.clip case final id?) unawaited(_receiveClip(api, id));
       }
     } on ApiException catch (e) {
       if (mounted && api == _api) {
@@ -325,6 +328,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
     }
   }
+
+  /// 电脑上点了"发送剪贴板"：放进这台手机的剪贴板。
+  /// 界面编辑器里不做（不然会把要发给手机的抢走）；切到后台时 iPhone 不让写剪贴板，留到回来再收
+  Future<void> _receiveClip(RemoteApi api, String id) async {
+    bool away() => switch (WidgetsBinding.instance.lifecycleState) {
+      AppLifecycleState.paused || AppLifecycleState.hidden || AppLifecycleState.detached => true,
+      _ => false,
+    };
+    if (_clipBusy || AppMode.onServerPc || away()) return;
+    _clipBusy = true;
+    try {
+      if (id != _gotClip) {
+        final clip = await api.phoneClip();
+        if (clip == null || !mounted || away()) return;
+        await Clipboard.setData(ClipboardData(text: clip.text));
+        id = _gotClip = clip.id;
+        if (mounted) _clipToast(clip.text);
+      }
+      await api.removePhoneClip(id);
+    } on ApiException {
+      // 断了：下次问状态时再收
+    } finally {
+      _clipBusy = false;
+    }
+  }
+
+  void _clipToast(String text) => _toast('已复制到手机：${text.length > 40 ? '${text.substring(0, 40)}…' : text}');
 
   Future<void> _loadApps() async {
     final api = _api;
@@ -523,10 +553,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         return;
       }
       await Clipboard.setData(ClipboardData(text: text));
-      if (mounted) {
-        final preview = text.length > 40 ? '${text.substring(0, 40)}…' : text;
-        _toast('已复制到手机：$preview');
-      }
+      if (mounted) _clipToast(text);
     } on ApiException catch (e) {
       if (mounted) _toast(e.message, error: true);
     }

@@ -124,6 +124,30 @@ class RemoteApi {
     return (_decode(res)['message'] as String?) ?? '好';
   }
 
+  /// 界面编辑器把电脑剪贴板里的文字发到手机（手机开着 App 时自动放进手机剪贴板）
+  Future<String> sendClipToPhone(String text) async {
+    final res = await _send(
+      () => _client.post(
+        _uri(['clipboard', 'phone']),
+        headers: {..._headers, 'Content-Type': 'application/json'},
+        body: jsonEncode({'text': text}),
+      ),
+    );
+    return (_decode(res)['message'] as String?) ?? '好';
+  }
+
+  /// 等手机来取的剪贴板文字。没有 = null
+  Future<({String id, String text})?> phoneClip() async {
+    final res = await _send(() => _client.get(_uri(['clipboard', 'phone']), headers: _headers));
+    if (res.statusCode == 204 || res.bodyBytes.isEmpty) return null;
+    final j = _decode(res) as Map<String, dynamic>;
+    return (id: j['id'] as String? ?? '', text: j['text'] as String? ?? '');
+  }
+
+  /// 收到了（或者不发了）
+  Future<void> removePhoneClip(String id) =>
+      _send(() => _client.delete(_uri(['clipboard', 'phone', id]), headers: _headers));
+
   Future<Uint8List> screenshot({double scale = 0.5, int quality = 70}) async {
     final res = await _send(
       () => _client.get(_uri(['screenshot'], {'scale': '$scale', 'quality': '$quality'}), headers: _headers),
@@ -612,6 +636,7 @@ class PcStatus {
     required this.cpuPercent,
     required this.memoryPercent,
     required this.memoryTotalGB,
+    this.clip,
   });
 
   factory PcStatus.fromJson(Map<String, dynamic> j) => PcStatus(
@@ -621,6 +646,7 @@ class PcStatus {
     cpuPercent: (j['cpuPercent'] as num?)?.toDouble() ?? 0,
     memoryPercent: (j['memoryPercent'] as num?)?.toInt() ?? 0,
     memoryTotalGB: (j['memoryTotalGB'] as num?)?.toDouble() ?? 0,
+    clip: j['clip'] as String?,
   );
 
   final String host;
@@ -629,6 +655,9 @@ class PcStatus {
   final double cpuPercent;
   final int memoryPercent;
   final double memoryTotalGB;
+
+  /// 电脑发来的剪贴板等着收 = 它的编号
+  final String? clip;
 }
 
 /// 电脑上开着的一个程序（可能有几个窗口）

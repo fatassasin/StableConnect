@@ -40,7 +40,7 @@ Future<void> main() async {
   SimBinding();
   await Appearance.load(); // 先读深色 / 浅色，外面这一圈一打开就是对的颜色
   MistBackground.glow.value = false; // 编辑器里不要左上角那团光（窗口大，看着像漏光）
-  runApp(const SimulatorApp());
+  runApp(SimulatorApp(sidebarOpen: await SettingsStore.loadSidebarOpen()));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -329,7 +329,14 @@ class _RenderMouseShield extends RenderProxyBox {
 // ═══════════════════════════════════════════════════════════════════════════
 
 class SimulatorApp extends StatefulWidget {
-  const SimulatorApp({super.key, this.initialDevice = 0, this.autoToken = true, this.app});
+  const SimulatorApp({
+    super.key,
+    this.initialDevice = 0,
+    this.autoToken = true,
+    this.app,
+    this.sidebarOpen = false,
+    this.onSidebar = SettingsStore.saveSidebarOpen,
+  });
 
   final int initialDevice;
 
@@ -338,6 +345,12 @@ class SimulatorApp extends StatefulWidget {
 
   /// 要模拟的 App（测试时可以换成别的）
   final Widget? app;
+
+  /// 左侧栏上次是不是开着（开着就一打开就是开的）
+  final bool sidebarOpen;
+
+  /// 左侧栏打开 / 收起了：记下来
+  final void Function(bool open) onSidebar;
 
   @override
   State<SimulatorApp> createState() => SimulatorAppState();
@@ -374,6 +387,9 @@ class SimulatorAppState extends State<SimulatorApp> {
       touch.screenScale = _screenScale;
     }
     if (widget.autoToken) _loadLocalToken();
+    if (widget.sidebarOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scaffoldKey.currentState?.openDrawer());
+    }
   }
 
   @override
@@ -557,7 +573,8 @@ class SimulatorAppState extends State<SimulatorApp> {
       home: Scaffold(
         key: _scaffoldKey,
         backgroundColor: Neu.bg,
-        // 左上角 ≡：发文件到手机
+        onDrawerChanged: widget.onSidebar,
+        // 左上角 ≡：发文件、剪贴板到手机
         drawer: Drawer(
           width: 380,
           backgroundColor: Neu.bg,
@@ -640,7 +657,7 @@ class SimulatorAppState extends State<SimulatorApp> {
                   children: [
                     _roundButton(
                       key: const ValueKey('send-menu'),
-                      tip: '发文件到手机',
+                      tip: '发到手机',
                       icon: Icons.menu_rounded,
                       onTap: () => _scaffoldKey.currentState?.openDrawer(),
                     ),
