@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace StableConnect.Remote;
 
@@ -87,6 +88,43 @@ public static class AppUpdates
         return f.Exists ? f : null;
     }
 
+    /// <summary>
+    /// AltStore 的"来源"：内容是打包时生成的，这里只把下载地址换成这台电脑的（<paramref name="dlBase"/> 下面）。
+    /// 手机不走代理时常常连不上 GitHub 的文件服务器，从电脑拿更稳。还没有、或者和安装包不是同一版 = null
+    /// </summary>
+    public static string? SourceJson(string dlBase)
+    {
+        var c = Current;
+        if (c == null || CurrentFile() == null || !File.Exists(SourcePath)) return null;
+        return LocalSource(File.ReadAllText(SourcePath), c.Number, $"{dlBase}/{c.File}", $"{dlBase}/icon.png");
+    }
+
+    internal static string? LocalSource(string json, int number, string ipaUrl, string iconUrl)
+    {
+        try
+        {
+            var root = JsonNode.Parse(json)!;
+            var app = root["apps"]![0]!;
+            var version = app["versions"]![0]!;
+            if ((string?)version["buildVersion"] != number.ToString()) return null;
+            version["downloadURL"] = ipaUrl;
+            app["iconURL"] = iconUrl;
+            root["iconURL"] = iconUrl;
+            return root.ToJsonString();
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException or NullReferenceException or ArgumentOutOfRangeException)
+        {
+            return null;
+        }
+    }
+
+    public static bool HasSource => Current != null && SourceJson("") != null;
+
+    public static string? IconFile() => File.Exists(IconPath) ? IconPath : null;
+
+    static string SourcePath => Path.Combine(folder, "source.json");
+    static string IconPath => Path.Combine(folder, "icon.png");
+
     public static async Task CheckAsync()
     {
         if (!await Gate.WaitAsync(0)) return; // 正在查
@@ -139,6 +177,11 @@ public static class AppUpdates
 
             string name = $"StableConnect-{number}.ipa";
             File.Move(ipa, Path.Combine(folder, name), overwrite: true);
+            foreach (var extra in new[] { SourcePath, IconPath })
+            {
+                var got = Path.Combine(tmp, Path.GetFileName(extra));
+                if (File.Exists(got)) File.Move(got, extra, overwrite: true);
+            }
             Directory.Delete(tmp, true);
             var build = new Build(number, run.GetProperty("displayTitle").GetString() ?? "",
                 run.GetProperty("createdAt").GetDateTimeOffset(), run.GetProperty("headSha").GetString() ?? "",

@@ -12,7 +12,15 @@ const int appBuild = int.fromEnvironment('SC_BUILD');
 
 /// 电脑上备好的最新安装包（遥控器自动从 GitHub 下载的）
 class UpdateInfo {
-  const UpdateInfo({required this.build, this.title = '', this.time, this.size = 0, this.url, this.problem});
+  const UpdateInfo({
+    required this.build,
+    this.title = '',
+    this.time,
+    this.size = 0,
+    this.url,
+    this.source,
+    this.problem,
+  });
 
   /// 第几版；0 = 电脑上还没有
   final int build;
@@ -25,6 +33,9 @@ class UpdateInfo {
   /// 安装包的下载地址（App 自己下载，再交给 SideStore 安装）
   final String? url;
 
+  /// AltStore "来源"的地址：在 AltStore 里添加后，新版会出现在它的更新里。null = 电脑上还没有
+  final String? source;
+
   /// 电脑那边检查新版时遇到的问题（比如 GitHub 连不上）
   final String? problem;
 
@@ -34,6 +45,7 @@ class UpdateInfo {
     time: DateTime.tryParse(m['time'] as String? ?? '')?.toLocal(),
     size: (m['size'] as num?)?.toInt() ?? 0,
     url: m['url'] as String?,
+    source: m['source'] as String?,
     problem: m['problem'] as String?,
   );
 
@@ -43,6 +55,10 @@ class UpdateInfo {
 
   /// 让 AltStore 下载并安装这个安装包的链接（在家用：AltStore 自己从电脑下载）
   Uri get altStoreUri => Uri(scheme: 'altstore', host: 'install', queryParameters: {'url': url});
+
+  /// 打开 AltStore 添加来源的链接
+  Uri? get addSourceUri =>
+      source == null ? null : Uri(scheme: 'altstore', host: 'source', queryParameters: {'url': source});
 
   /// 下载下来存成什么名字：用地址里的文件名，取不到就用"Reach-第几版.ipa"
   String get fileName {

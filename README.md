@@ -291,6 +291,10 @@ iPhone 16 Pro / iPad Pro 11" / 另一台电脑的窗口里（屏幕大小、像�
   不能像以前那样直接把网址交给 SideStore 下载：它开始安装前就要求 WireGuard 已经连上，这时 Tailscale 断了，电脑上的安装包就下载不到了。
   下载安装包时带不了令牌，所以下载地址 `/dl/下载密钥/文件名` 用配置文件里单独的 `DownloadKey`（自动生成），它只能下载安装包，不能遥控电脑。版本号就是 GitHub 打包的次数，App 的设置页最下面能看到自己是第几版；自己电脑上编译的开发版（包括界面编辑器）不提示更新。
   配置文件里的 `UpdateRepo` 留空即可（自动用项目文件夹对应的 GitHub 仓库）。
+- **在 AltStore 的"来源"里更新**：打包时 `app/tool/make_source.py` 顺便生成来源信息 `source.json`。两个地址，内容一样，加一个就行：
+  - 电脑上的（平时用）：App 设置页最下面点"添加到 AltStore 来源"。地址是 `https://电脑名.xxx.ts.net:18766/dl/下载密钥/source.json`，要开着 Tailscale。
+  - 公开的：`https://github.com/fatassasin/StableConnect/releases/latest/download/source.json`，不用 Tailscale，但国内不走代理时 GitHub 的文件服务器常连不上。每次打包自动发到 GitHub Releases，谁都能下载。
+  添加后要先在来源页里装一次 Reach，AltStore 才会把它和来源对上，以后新版出现在 My Apps 里。安装这一步还是要 AltServer（或 AltStore 设置里的 Remote AltServer）。
 - **电脑端也能下载安装包**：网页遥控器里有“下载 iPhone 安装包”按钮（接口 `/api/ipa`），把电脑上备好的最新安装包（没有就用 `publish\ios\StableConnect.ipa`）发到手机，再用 SideStore 打开安装。
 - **第一次打开**：填电脑的 Tailscale 地址、端口 18765、令牌（在电脑的 `data\config.json` 里），点“测试连接”再保存。令牌存在 iPhone 钥匙串里。
 

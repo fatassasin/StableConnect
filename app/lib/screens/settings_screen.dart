@@ -1,5 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
 import '../app_mode.dart';
@@ -66,6 +68,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// 虚拟屏驱动常驻（只在电脑上的界面编辑器里显示，存在电脑的 prefs-pc.json）。null = 还在读
   bool? _vkeep;
 
+  /// AltStore 来源的添加链接（只在 iPhone / iPad 上，电脑备好了才有）
+  Uri? _addSource;
+
   RemoteApi? get _api => widget.initial.isComplete ? widget.initial.toApi() : null;
 
   @override
@@ -73,6 +78,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.initState();
     if (!widget.firstRun) _loadLive();
     if (!widget.firstRun && AppMode.onServerPc) _loadPc();
+    if (!widget.firstRun && defaultTargetPlatform == TargetPlatform.iOS) _loadSource();
+  }
+
+  Future<void> _loadSource() async {
+    try {
+      final info = await _api?.update();
+      if (mounted) setState(() => _addSource = info?.addSourceUri);
+    } catch (_) {}
   }
 
   Future<void> _loadPc() async {
@@ -572,6 +585,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     style: TextStyle(fontSize: 13, color: Neu.sub),
                   ),
                 ),
+                if (_addSource case final uri?)
+                  NeuRow(
+                    key: const ValueKey('add-source'),
+                    title: '添加到 AltStore 来源',
+                    subtitle: '以后在 AltStore 里更新',
+                    trailing: ReachIcon('chev', size: 18, color: Neu.sub),
+                    onTap: () => launchUrl(uri, mode: LaunchMode.externalApplication),
+                  ),
               ],
             ),
           ],

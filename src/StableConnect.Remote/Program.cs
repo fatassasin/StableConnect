@@ -153,6 +153,17 @@ app.UseStaticFiles();
 app.MapGet("/dl/{key}/{file}", async (HttpContext ctx, string key, string file) =>
 {
     string from = ctx.Connection.RemoteIpAddress?.ToString() ?? "?";
+    // AltStore 里添加的"来源"：它会自己定时来看有没有新版
+    if (config.DownloadKeyMatches(key) && TailscaleHttps.BaseUrl is { } https)
+    {
+        if (file == "source.json" && AppUpdates.SourceJson($"{https}/dl/{config.DownloadKey}") is { } source)
+        {
+            AppUpdates.Poke();
+            Log($"AltStore 来看有没有新版（第 {AppUpdates.Current?.Number} 版）");
+            return Results.Text(source, "application/json");
+        }
+        if (file == "icon.png" && AppUpdates.IconFile() is { } icon) return Results.File(icon, "image/png");
+    }
     var ipa = AppUpdates.CurrentFile();
     if (!config.DownloadKeyMatches(key) || ipa == null || !string.Equals(file, ipa.Name, StringComparison.OrdinalIgnoreCase))
     {
@@ -428,6 +439,8 @@ api.MapGet("/update", (HttpRequest req) =>
             ? $"{https}/dl/{config.DownloadKey}/{b.File}"
             : $"http://{req.Host}/dl/{config.DownloadKey}/{b.File}",
         secure = TailscaleHttps.BaseUrl != null,
+        // 在 AltStore 里添加的"来源"地址
+        source = TailscaleHttps.BaseUrl is { } b2 && AppUpdates.HasSource ? $"{b2}/dl/{config.DownloadKey}/source.json" : null,
         problem = AppUpdates.Problem ?? TailscaleHttps.Problem,
     });
 });

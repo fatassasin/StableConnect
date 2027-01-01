@@ -11,6 +11,8 @@ jobs:
   build:
     runs-on: macos-latest
     timeout-minutes: 40
+    permissions:
+      contents: write # 发布安装包（GitHub Releases）要用
     defaults:
       run:
         working-directory: app
@@ -57,9 +59,31 @@ jobs:
           cp -R build/ios/iphoneos/Runner.app Payload/
           zip -qry StableConnect.ipa Payload
 
+      - name: 生成 AltStore 来源
+        run: |
+          git log -1 --format=%B > notes.txt
+          cp 'ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png' icon.png
+          BASE=https://github.com/$GITHUB_REPOSITORY/releases/download/build-${{ github.run_number }}
+          python3 tool/make_source.py StableConnect.ipa source.json $BASE/StableConnect.ipa $BASE/icon.png notes.txt
+          cat source.json
+
       - name: 上传安装包
+        # 电脑上的遥控器从这里取：安装包给手机更新用，来源信息和图标给 AltStore 用
         uses: actions/upload-artifact@v7
         with:
           name: StableConnect-ipa
-          path: app/StableConnect.ipa
+          path: |
+            app/StableConnect.ipa
+            app/source.json
+            app/icon.png
           retention-days: 30
+
+      - name: 公开发布（AltStore 来源）
+        # AltStore 里填的地址固定是 releases/latest/download/source.json，总是指向最新一版。
+        # 发布失败不影响上面已经传好的安装包
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create build-${{ github.run_number }} StableConnect.ipa source.json icon.png \
+            --target "$GITHUB_SHA" --latest --title "第 ${{ github.run_number }} 版" --notes-file notes.txt

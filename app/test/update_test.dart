@@ -23,6 +23,13 @@ void main() {
     expect(UpdateInfo.fromJson({'build': 0}).isNewerThan(8, platform: TargetPlatform.iOS), isFalse);
   });
 
+  test('AltStore 来源：有地址才给添加链接', () {
+    expect(UpdateInfo.fromJson(json).addSourceUri, isNull);
+    const source = 'https://pc.ts.net:18766/dl/abc/source.json';
+    final uri = UpdateInfo.fromJson({...json, 'source': source}).addSourceUri!;
+    expect((uri.scheme, uri.host, uri.queryParameters['url']), ('altstore', 'source', source));
+  });
+
   test('下载下来的文件名用地址里的，取不到就用 Reach-第几版.ipa', () {
     expect(UpdateInfo.fromJson(json).fileName, 'StableConnect-9.ipa');
     expect(UpdateInfo.fromJson({'build': 3, 'url': 'https://pc/dl/abc/'}).fileName, 'Reach-3.ipa');
